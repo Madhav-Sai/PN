@@ -160,3 +160,11 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Add the membership permission matrix and use it on organization details and roster reads. Test all five human roles, anonymous access and an organization outside the caller's memberships.
 - The permission matrix controls organization detail and roster reads. Owner, lead, analyst and reviewer memberships permit organization details. Only an owner can list members. Unrelated or disabled organizations are hidden.
 - `scripts/check-db.sh` exited 0 with all 20 integration tests passing, including the five role cases and anonymous/unknown/disabled organization checks. `scripts/check.sh` exited 0 with 28 passing unit tests and clean types and lint. M1-06 adds database-side row isolation.
+
+## 2026-12-01 — M1-06 ownership
+
+- Codex, `main`, base `cc35680`. M1-05 is locally verified.
+- Add transaction-local tenant context and PostgreSQL RLS on current tenant and identity tables. Separate authentication from tenant runtime privileges and exercise both through restricted database roles.
+- Added restricted authentication and runtime database roles, transaction-local tenant context, and RLS on the current identity and organization tables. The runtime database role can read authorized rows and has no organization or membership write grant. The authentication role has separate session privileges.
+- `scripts/check-db.sh` exited 0 with all 22 integration tests passing. Application route tests used actual PostgreSQL login roles. Raw reads isolated both tenants, a cross-tenant write and privileged or mismatched logins were denied, and the connection pool did not retain transaction scope.
+- `scripts/check.sh` exited 0 with 28 passing unit tests. The PostgreSQL administrator bootstraps role groups separately from applying migrations. Next task is M1-07.

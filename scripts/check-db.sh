@@ -34,6 +34,9 @@ until docker exec "$container" pg_isready --quiet --host 127.0.0.1 --dbname pn_t
     sleep 1
 done
 
+docker exec -i "$container" psql --quiet --username pn_test --dbname pn_test \
+    --set ON_ERROR_STOP=1 < infra/postgres/bootstrap-roles.sql
+
 binding=$(docker port "$container" 5432/tcp)
 port=${binding##*:}
 printf 'postgresql+psycopg://pn_test:%s@127.0.0.1:%s/pn_test\n' \

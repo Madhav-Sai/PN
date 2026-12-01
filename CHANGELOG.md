@@ -14,3 +14,4 @@
 - M1-03 creates the PostgreSQL organization, user and membership schema and verifies its constraints.
 - M1-04 adds OIDC authorization code with PKCE, server-side sessions, guarded logout and synthetic protocol tests.
 - M1-05 adds a membership permission matrix and protected organization details and roster endpoints.
+- M1-06 adds PostgreSQL row-level isolation for the current tenant records and separate restricted database pools.

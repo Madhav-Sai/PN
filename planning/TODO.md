@@ -79,6 +79,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-06 — Implement tenant transaction context and RLS**
   - Dependency: M1-05
   - Acceptance: Cross-tenant reads/writes blocked with runtime DB role.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-07 — Create engagement draft API**
   - Dependency: M1-06

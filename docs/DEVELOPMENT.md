@@ -22,7 +22,9 @@ The verifier checks the archived blueprint. `scripts/check.sh` checks the live b
 
 ## Database migrations
 
-Use the dedicated migration credentials for the intended private PostgreSQL instance. Set `DATABASE_URL_FILE` to a restricted file containing a `postgresql+psycopg` URL, then run `uv run --locked alembic upgrade head` from the repository root. Check the applied revision with `uv run --locked alembic current`. Validate any downgrade in the disposable test database before operating on a database with retained data.
+On the intended private PostgreSQL instance, have the database administrator run `infra/postgres/bootstrap-roles.sql` with `psql`. It provisions the `sentinel_auth` and `sentinel_runtime` role groups. Use separate login roles for these groups and dedicated credentials for migrations. The application pools check that their login belongs to the intended group and lacks elevated privileges and schema ownership.
+
+Set `DATABASE_URL_FILE` to a restricted file containing the migration `postgresql+psycopg` URL while running `uv run --locked alembic upgrade head` from the repository root. Check the applied revision with `uv run --locked alembic current`. Validate any downgrade in the disposable test database before operating on a database with retained data.
 
 ## Local development processes
 
@@ -40,7 +42,7 @@ The API returns `{"status":"ok"}` at `/health/live`. The web shell is at `http:/
 
 ## Authentication configuration
 
-Configure a private HTTPS origin for `PUBLIC_BASE_URL` and register its `/v1/auth/callback` URL with the intended OIDC provider. Set `OIDC_ISSUER`, `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT` and `OIDC_JWKS_URI` from that provider's verified configuration. The client uses authorization code with S256 PKCE, RS256 ID tokens and `client_secret_basic`. Supply `OIDC_CLIENT_ID` and a restricted `OIDC_CLIENT_SECRET_FILE`, plus the runtime database connection. Apply the migrations before starting the configured API.
+Configure a private HTTPS origin for `PUBLIC_BASE_URL` and register its `/v1/auth/callback` URL with the intended OIDC provider. Set `OIDC_ISSUER`, `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT` and `OIDC_JWKS_URI` from that provider's verified configuration. The client uses authorization code with S256 PKCE, RS256 ID tokens and `client_secret_basic`. Supply `OIDC_CLIENT_ID` and a restricted `OIDC_CLIENT_SECRET_FILE`. Apply the migrations and use `AUTH_DATABASE_URL_FILE` for the `sentinel_auth` login and `DATABASE_URL_FILE` for the `sentinel_runtime` login when running the API.
 
 Provision the user's exact issuer and subject in `sentinel.users` through a trusted administration path. Authentication grants an identity. Membership and tenant authorization are separate checks. Browser sessions use Secure cookies and require HTTPS. POST logout requires the configured origin and the `X-CSRF-Token` header with the CSRF cookie value. Keep access logging of callback query strings disabled throughout the ingress path.
 
