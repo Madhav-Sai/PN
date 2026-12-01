@@ -32,3 +32,9 @@ Last verified gate: none
 The user reported an Acer Helios Neo 16 with a 13th-generation Intel Core i7 HX processor and 24 GB DDR5 RAM. The exact CPU SKU and GPU are unverified. The reported GPU possibilities are RTX 5080 and RTX 4090.
 
 Open inventory inputs include OS version, available RAM, disk capacity and free space, and whether the Acer replaces either of the originally listed Dell and Mac hosts. M0-02 remains pending.
+
+## 2026-12-01 — M0-01 reviewer handoff prepared
+
+- Review checkpoint: `274c2713a4748c428e97d14d7b34793e29d57618`. A Git bundle for that checkpoint is available in the Codex workspace at `/workspace/scratch/PN-M0-01-review.bundle`.
+- `git bundle verify` and a clean clone of the bundle exited 0. In the clone, the blueprint verifier, checklist check, all 3 unit tests and commit whitespace check exited 0.
+- The independent review and physical host inventory are still pending. G0 remains open.
