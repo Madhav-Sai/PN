@@ -94,3 +94,8 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - Added synthetic IPv4 and IPv6 observations, a duplicate service observation, a candidate, a version-only observation needing evidence, an out-of-scope record and an invalid-port artifact.
 - `sha256sum -c SHA256SUMS` from `fixtures/network/v1` exited 0 for both inputs. `scripts/check.sh` exited 0 and all 9 tests passed, including 3 fixture integrity and consistency tests. These checks exercise the dataset. Runtime adapters are later backlog tasks.
 - M0-07 is locally verified. Next implementation task is M0-08.
+
+## 2026-12-01 — M0-08 ownership
+
+- Codex, `main`, base `d4f376a`. M0-07 is locally verified.
+- Add a pinned CI workflow for the clean-checkout checks and secret scanner. Verify the scanner rejects a synthetic canary and inspect the hosted workflow result.
