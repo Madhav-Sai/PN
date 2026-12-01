@@ -192,3 +192,17 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - `scripts/check-db.sh` exited 0 with 25 tests. The scope integration test covered replay, conflicting replay, concurrent revisions, isolation, safe error output and DB rejection of changes or deletions after an approved state was seeded. `scripts/check.sh` exited 0 with 75 passing unit tests.
 - GitHub Actions run 46696817216 reported a scanner finding on a historical static HTTP 409 message. The scanner now excludes that exact fingerprint and continued to detect the synthetic canary. The error message was also reworded.
 - Independent review remains pending during the Claude Code limit. M1-10 is next. The approval governance choice is whether a second lead must approve the scope or the assigned lead may record and activate written authorization.
+
+## 2026-12-01 — Independent review of M0-01 to M1-09 (Claude Code)
+
+- Reviewer: Claude Code. Base: `bcedcdb` on branch `claude/magical-tesla-wk928m`. Writer for all reviewed tasks: Codex.
+- Reproduced in a fresh Claude Code Cloud container (Python 3.12, uv, Docker 29): `python3 design/verify_blueprint.py`, `python3 planning/generate_todo.py --check`, `uv run --locked pytest` (75 passed) and `scripts/check-db.sh` (25 PostgreSQL integration tests passed on a disposable PostgreSQL 17 container). GitHub Actions run 46698730959 at `bcedcdb` succeeded.
+- Code read line by line: database role guard, tenant transaction, RLS policies (0004–0006), OIDC code flow with PKCE, nonce, issuer, audience and `azp` checks, session and CSRF handling, permission matrix, engagement and scope routes, target canonicalization and rules-of-engagement model, and the scope revision immutability trigger.
+- Result: no critical or high defects in M0-01, M0-02, M0-04 to M0-09 and M1-01 to M1-09. These are marked Done.
+- **M0-03 blocked (high):** the acceptance requires a private repository. `gh api repos/Madhav-Sai/PN` reports `"visibility":"public"`. The blueprint, schema and security design are publicly readable. Branch protection could not be read with the available token (HTTP 403). The owner must make the repository private and confirm branch rules. G0 cannot close until then.
+- Lower-severity notes for later tasks, not defects against current acceptance:
+  - Medium: a scope may contain `0.0.0.0/0` or `::/0`. M1-11 policy should cap or flag very broad ranges.
+  - Low: scope revisions can be created for an engagement in any status. Harmless now because only drafts exist; M1-10 must check status.
+  - Low: the ID token `iat` is not bounded against the future. Expiry is enforced.
+- Decision ADR-013 records lead approval of scope revisions from the design text, unblocking M1-10.
+- Next task: M1-10 with Claude Code as writer.

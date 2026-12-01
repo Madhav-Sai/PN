@@ -4,97 +4,80 @@ CSV is canonical. Update both via generation; record actual test evidence before
 
 ## M0
 
-- [ ] **M0-01 — Confirm product boundaries and ADRs**
+- [x] **M0-01 — Confirm product boundaries and ADRs**
   - Dependency: None
   - Acceptance: Write accepted MVP scope and unresolved decisions.
-  - Status: Verified, awaiting review
 
-- [ ] **M0-02 — Inventory the selected development host**
+- [x] **M0-02 — Inventory the selected development host**
   - Dependency: M0-01
   - Acceptance: Record CPU, RAM, disk, OS and baseline free resources.
-  - Status: Verified, awaiting review
 
 - [ ] **M0-03 — Create private repository and branch rules**
   - Dependency: M0-02
   - Acceptance: Clean initial commit; no secrets or client files.
-  - Status: Verified, awaiting review
+  - Status: Blocked: GitHub repository is public
 
-- [ ] **M0-04 — Initialize Python/TypeScript workspaces**
+- [x] **M0-04 — Initialize Python/TypeScript workspaces**
   - Dependency: M0-03
   - Acceptance: Pinned lockfiles and reproducible installation.
-  - Status: Verified, awaiting review
 
-- [ ] **M0-05 — Configure lint/type/test tooling**
+- [x] **M0-05 — Configure lint/type/test tooling**
   - Dependency: M0-04
   - Acceptance: Clean lint, type checks and sample tests.
-  - Status: Verified, awaiting review
 
-- [ ] **M0-06 — Create dev Compose skeleton**
+- [x] **M0-06 — Create dev Compose skeleton**
   - Dependency: M0-05
   - Acceptance: Private services boot; only intended ingress accessible.
-  - Status: Verified, awaiting review
 
-- [ ] **M0-07 — Build synthetic fixture dataset**
+- [x] **M0-07 — Build synthetic fixture dataset**
   - Dependency: M0-06
   - Acceptance: Expected inventory, candidates, rejected cases and metadata documented.
-  - Status: Verified, awaiting review
 
-- [ ] **M0-08 — Configure CI and secret scanning**
+- [x] **M0-08 — Configure CI and secret scanning**
   - Dependency: M0-07
   - Acceptance: CI succeeds on clean checkout; simulated secret rejected.
-  - Status: Verified, awaiting review
 
-- [ ] **M0-09 — Write developer setup and ADR template**
+- [x] **M0-09 — Write developer setup and ADR template**
   - Dependency: M0-08
   - Acceptance: Second clean setup documented; G0 evidence recorded.
-  - Status: Verified, awaiting review
 
 ## M1
 
-- [ ] **M1-01 — Define domain IDs and typed status enums**
+- [x] **M1-01 — Define domain IDs and typed status enums**
   - Dependency: M0-09
   - Acceptance: Schema tests reject invalid states and IDs.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-02 — Initialize Postgres and migrations**
+- [x] **M1-02 — Initialize Postgres and migrations**
   - Dependency: M1-01
   - Acceptance: Empty DB migrates and migration rollback tested.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-03 — Create org/user/membership schema**
+- [x] **M1-03 — Create org/user/membership schema**
   - Dependency: M1-02
   - Acceptance: Unique membership and role constraints enforced.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-04 — Integrate OIDC and session handling**
+- [x] **M1-04 — Integrate OIDC and session handling**
   - Dependency: M1-03
   - Acceptance: Login/logout, expired session and CSRF tests pass.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-05 — Implement role matrix**
+- [x] **M1-05 — Implement role matrix**
   - Dependency: M1-04
   - Acceptance: Each role can only use intended endpoints.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-06 — Implement tenant transaction context and RLS**
+- [x] **M1-06 — Implement tenant transaction context and RLS**
   - Dependency: M1-05
   - Acceptance: Cross-tenant reads/writes blocked with runtime DB role.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-07 — Create engagement draft API**
+- [x] **M1-07 — Create engagement draft API**
   - Dependency: M1-06
   - Acceptance: Draft cannot start work before approval.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-08 — Implement target canonicalization**
+- [x] **M1-08 — Implement target canonicalization**
   - Dependency: M1-07
   - Acceptance: Valid identifiers normalized; malformed/ambiguous entries rejected.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-09 — Implement rules-of-engagement revisions**
+- [x] **M1-09 — Implement rules-of-engagement revisions**
   - Dependency: M1-08
   - Acceptance: Immutable approved revision, exclusions and expiry recorded.
-  - Status: Verified, awaiting review
 
 - [ ] **M1-10 — Implement lead authorization and revocation**
   - Dependency: M1-09
