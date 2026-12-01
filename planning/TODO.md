@@ -178,6 +178,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-14 — Create artifact access/download endpoint**
   - Dependency: M2-13
   - Acceptance: Cross-tenant and expired access denied.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-15 — Implement parser error and retry behavior**
   - Dependency: M2-14

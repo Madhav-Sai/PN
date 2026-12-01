@@ -671,3 +671,28 @@ class ArtifactDerivative(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     details: Mapped[dict[str, object] | None] = mapped_column(JSONB())
+
+
+class DownloadGrant(Base):
+    __tablename__ = "download_grants"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+    )
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    user_id: Mapped[UserUUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

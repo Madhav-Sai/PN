@@ -43,6 +43,7 @@ from packages.database.audit import record_event, verify_chain
 from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
+from packages.database.downloads import create_grant
 from packages.database.inventory import acknowledge_quarantine, service_labels
 from packages.database.models import (
     Approval,
@@ -51,6 +52,7 @@ from packages.database.models import (
     Asset,
     AssetAlias,
     AuditEvent,
+    DownloadGrant,
     Engagement,
     GlobalControl,
     GlobalControlEvent,
@@ -3100,3 +3102,135 @@ def test_redaction_refuses_unsupported_derived_and_unauthorized_requests(
             upload_client.get(f"/v1/artifacts/{xml}/preview", headers=own).status_code
             == 404
         )
+
+
+# --- M2-14 artifact download -------------------------------------------------
+
+
+def second_lead(organizations):
+    with organizations.admin.begin() as connection:
+        existing = connection.scalar(
+            select(User.id).where(User.oidc_subject == "second-lead")
+        )
+        if existing is not None:
+            return existing
+        user = connection.scalar(
+            insert(User)
+            .values(
+                oidc_issuer=ISSUER,
+                oidc_subject="second-lead",
+                display_name="Second lead",
+            )
+            .returning(User.id)
+        )
+        connection.execute(
+            insert(Membership).values(
+                org_id=organizations.org, user_id=user, role=MembershipRole.LEAD
+            )
+        )
+        return user
+
+
+def test_download_is_single_use_user_bound_and_never_rendered(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "download")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    data = b"<svg onload=alert(1)>synthetic</svg>"
+    artifact = uploaded(upload_client, headers, engagement, data, "text/plain")
+
+    granted = upload_client.post(
+        f"/v1/artifacts/{artifact}/download-grants", headers=plain
+    )
+    assert granted.status_code == 201, granted.text
+    url = granted.json()["url"]
+    assert granted.json()["sha256"] == hashlib.sha256(data).hexdigest()
+    response = upload_client.get(url)
+    assert response.status_code == 200
+    assert response.content == data
+    assert response.headers["content-type"] == "application/octet-stream"
+    assert (
+        response.headers["content-disposition"]
+        == f'attachment; filename="artifact-{artifact}"'
+    )
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in response.headers["content-security-policy"]
+    assert response.headers["x-artifact-sha256"] == hashlib.sha256(data).hexdigest()
+    assert response.headers["cache-control"] == "no-store"
+
+    replay = upload_client.get(url)
+    assert replay.status_code == 410
+    assert replay.json()["detail"]["code"] == "grant_used"
+    actions = [e["action"] for e in audit_page(upload_client, organizations)]
+    assert actions.count("artifact.downloaded") >= 1
+
+
+def test_download_denies_expired_other_user_other_tenant_and_forged_tokens(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "download-deny"
+    )
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    artifact = uploaded(upload_client, headers, engagement, b"evidence", "text/plain")
+
+    with as_member(organizations, "lead") as (connection, _):
+        token, _ = create_grant(
+            connection,
+            org_id=organizations.org,
+            artifact_id=UUID(artifact),
+            user=organizations.people["lead"],
+            lifetime=timedelta(seconds=1),
+        )
+    time.sleep(1.5)
+    expired = upload_client.get(f"/v1/artifact-downloads/{token}")
+    assert expired.status_code == 410
+    assert expired.json()["detail"]["code"] == "grant_expired"
+
+    url = upload_client.post(
+        f"/v1/artifacts/{artifact}/download-grants", headers=plain
+    ).json()["url"]
+    second_lead(organizations)
+    with other_session(upload_client, organizations, "second-lead"):
+        assert upload_client.get(url).status_code == 404
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead"):
+        assert upload_client.get(url).status_code == 404
+        swapped = url.replace(str(organizations.org), str(organizations.unrelated))
+        assert upload_client.get(swapped).status_code == 404
+    for forged in ("not-a-token", url.rsplit("/", 1)[1][:-1] + "A", "../../etc/passwd"):
+        assert upload_client.get(f"/v1/artifact-downloads/{forged}").status_code == 404
+
+    # A failed integrity check consumes nothing; the same grant works once fixed.
+    with as_member(organizations, "lead") as (connection, _):
+        key = connection.scalar(
+            select(Artifact.object_key).where(Artifact.id == UUID(artifact))
+        )
+    path = artifact_store.root / key
+    path.write_bytes(b"tampered")
+    assert upload_client.get(url).status_code == 409
+    path.write_bytes(b"evidence")
+    assert upload_client.get(url).content == b"evidence"
+
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        plain_analyst = {k: v for k, v in analyst.items() if k != "Idempotency-Key"}
+        assert (
+            upload_client.post(
+                f"/v1/artifacts/{artifact}/download-grants", headers=plain_analyst
+            ).status_code
+            == 403
+        )
+    upload_client.cookies.clear()
+    assert upload_client.get(url).status_code == 401
+
+    with as_member(organizations, "lead") as (connection, _):
+        for statement in (
+            update(DownloadGrant).values(used_at=None),
+            update(DownloadGrant).values(expires_at=datetime(2099, 1, 1, tzinfo=UTC)),
+            delete(DownloadGrant),
+        ):
+            with (
+                pytest.raises((ProgrammingError, IntegrityError)),
+                connection.begin_nested(),
+            ):
+                connection.execute(statement)

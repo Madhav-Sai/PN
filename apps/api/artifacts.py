@@ -23,6 +23,12 @@ from packages.database.artifacts import (
     store_artifact,
 )
 from packages.database.audit import record_denial
+from packages.database.downloads import (
+    GrantRejected,
+    create_grant,
+    parse_token,
+    redeem_grant,
+)
 from packages.database.imports import (
     ImportRejected,
     ParseRunner,
@@ -85,6 +91,13 @@ class PreviewResult(BaseModel):
     truncated: bool
     ambiguous: bool
     report: dict[str, Any]
+
+
+class DownloadGrantResult(BaseModel):
+    url: str
+    expires_in_seconds: int
+    sha256: str
+    size_bytes: int
 
 
 STATUS = {
@@ -443,6 +456,78 @@ def artifacts_router(
                 headers=PRIVATE_HEADERS,
             )
         return PreviewResult.model_validate(result, from_attributes=True)
+
+    @router.post("/v1/artifacts/{artifact_id}/download-grants", status_code=201)
+    def grant(
+        request: Request,
+        response: Response,
+        artifact_id: ArtifactId,
+        org_id: OrgHeader,
+    ) -> DownloadGrantResult:
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.DOWNLOAD_ARTIFACT,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                token, artifact = create_grant(
+                    connection,
+                    org_id=access.org_id,
+                    artifact_id=artifact_id,
+                    user=principal.id,
+                )
+        except ArtifactUnavailable:
+            raise HTTPException(
+                404, "artifact unavailable", headers=PRIVATE_HEADERS
+            ) from None
+        return DownloadGrantResult(
+            url=f"/v1/artifact-downloads/{token}",
+            expires_in_seconds=300,
+            sha256=artifact.sha256,
+            size_bytes=artifact.size_bytes,
+        )
+
+    @router.get("/v1/artifact-downloads/{token}")
+    def download(request: Request, token: str) -> Response:
+        """Single use, same user only, re-authorized now; never rendered by the browser."""
+        try:
+            org_id, secret = parse_token(token)
+            with organization_access(
+                request, store, engine, org_id, Permission.DOWNLOAD_ARTIFACT
+            ) as (connection, _, principal):
+                artifact, data = redeem_grant(
+                    connection, objects, secret=secret, user=principal.id
+                )
+        except GrantRejected as rejected:
+            raise HTTPException(
+                404 if rejected.reason == "grant_invalid" else 410,
+                {"detail": "download unavailable", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        except ArtifactUnavailable:
+            raise HTTPException(
+                404, "artifact unavailable", headers=PRIVATE_HEADERS
+            ) from None
+        except StorageError:
+            raise HTTPException(
+                409, "artifact failed integrity verification", headers=PRIVATE_HEADERS
+            ) from None
+        return Response(
+            content=data,
+            media_type="application/octet-stream",
+            headers={
+                **PRIVATE_HEADERS,
+                "Content-Disposition": f'attachment; filename="artifact-{artifact.id}"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "X-Artifact-SHA256": artifact.sha256,
+                "X-Artifact-Media-Type": artifact.media_type,
+            },
+        )
 
     @router.get("/v1/artifacts/{artifact_id}")
     def metadata(

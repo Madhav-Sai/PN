@@ -22,6 +22,7 @@ class Permission(StrEnum):
     READ_ARTIFACT = "read_artifact"
     IMPORT_ARTIFACT = "import_artifact"
     REDACT_ARTIFACT = "redact_artifact"
+    DOWNLOAD_ARTIFACT = "download_artifact"
 
 
 ROLE_PERMISSIONS = {
@@ -44,6 +45,7 @@ ROLE_PERMISSIONS = {
             Permission.READ_ARTIFACT,
             Permission.IMPORT_ARTIFACT,
             Permission.REDACT_ARTIFACT,
+            Permission.DOWNLOAD_ARTIFACT,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),
