@@ -71,3 +71,10 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - `uv lock`, `uv sync --locked`, `uv lock --check`, `npm --prefix apps/web ci` and `npm --prefix apps/web run build` exited 0 with Python 3.12.14 and Node 24.22.3. Uvicorn returned HTTP 200 with `{"status":"ok"}` on `/health/live` and shut down cleanly.
 - `npm --prefix apps/web audit --audit-level=high` exited 0 and reported zero advisories. FastAPI, React and Next.js report MIT licenses, Uvicorn reports BSD-3-Clause and TypeScript reports Apache-2.0. Full dependency/license qualification remains a release task.
 - M0-04 is verified locally. Next implementation task is M0-05.
+
+## 2026-12-01 — M0-05 ownership
+
+- Codex, `main`, base `1ad30f7`. M0-04 is locally verified.
+- Add local lint, type checking and automated tests with pinned tooling. Exercise the API health contract and the web shell through their normal checks.
+- `uv sync --locked`, `npm --prefix apps/web ci` and `scripts/check.sh` exited 0. The check ran blueprint and checklist verification, Ruff lint and formatting, mypy, pytest, ESLint with Next.js rules, and Next.js route type generation with TypeScript.
+- Pytest collected and passed all 6 tests, including the API success and missing-route cases. Next implementation task is M0-06.

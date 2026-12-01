@@ -4,3 +4,4 @@
 
 - M0-01 records the v4.0 MVP scope, architecture decisions and open choices. The repository preserves the original verified blueprint and generates the live checklist from the canonical backlog. Local verification passed and independent review is pending.
 - M0-04 adds pinned FastAPI and Next.js workspaces, an API liveness endpoint and a web development shell.
+- M0-05 adds pinned lint, type and test tooling with a single local check command.

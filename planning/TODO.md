@@ -27,6 +27,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M0-05 — Configure lint/type/test tooling**
   - Dependency: M0-04
   - Acceptance: Clean lint, type checks and sample tests.
+  - Status: Verified, awaiting review
 
 - [ ] **M0-06 — Create dev Compose skeleton**
   - Dependency: M0-05

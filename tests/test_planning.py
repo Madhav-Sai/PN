@@ -22,13 +22,39 @@ class ChecklistTests(unittest.TestCase):
             backlog = Path(directory) / "BACKLOG.csv"
             with backlog.open("w", encoding="utf-8", newline="") as output:
                 writer = csv.writer(output)
-                writer.writerow(["ID", "Milestone", "Depends on", "Task", "Acceptance criteria", "Status"])
-                writer.writerow(["M0-01", "M0", "", "Record scope", "Scope documented", "Done"])
-                writer.writerow([
-                    "M0-02", "M0", "M0-01", "Inventory hardware", "Measurements recorded",
-                    "Verified, awaiting review",
-                ])
-                writer.writerow(["M0-03", "M0", "M0-02", "Configure repository", "Private", "Not started"])
+                writer.writerow(
+                    [
+                        "ID",
+                        "Milestone",
+                        "Depends on",
+                        "Task",
+                        "Acceptance criteria",
+                        "Status",
+                    ]
+                )
+                writer.writerow(
+                    ["M0-01", "M0", "", "Record scope", "Scope documented", "Done"]
+                )
+                writer.writerow(
+                    [
+                        "M0-02",
+                        "M0",
+                        "M0-01",
+                        "Inventory hardware",
+                        "Measurements recorded",
+                        "Verified, awaiting review",
+                    ]
+                )
+                writer.writerow(
+                    [
+                        "M0-03",
+                        "M0",
+                        "M0-02",
+                        "Configure repository",
+                        "Private",
+                        "Not started",
+                    ]
+                )
 
             checklist = render_checklist(backlog)
 

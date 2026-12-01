@@ -22,12 +22,14 @@ def render_checklist(backlog: Path) -> str:
             status = task["Status"]
             check = "x" if status == "Done" else " "
             dependency = task["Depends on"] or "None"
-            lines.extend([
-                "",
-                f"- [{check}] **{task['ID']} — {task['Task']}**",
-                f"  - Dependency: {dependency}",
-                f"  - Acceptance: {task['Acceptance criteria']}",
-            ])
+            lines.extend(
+                [
+                    "",
+                    f"- [{check}] **{task['ID']} — {task['Task']}**",
+                    f"  - Dependency: {dependency}",
+                    f"  - Acceptance: {task['Acceptance criteria']}",
+                ]
+            )
             if status not in {"Not started", "Done"}:
                 lines.append(f"  - Status: {status}")
 
@@ -36,7 +38,9 @@ def render_checklist(backlog: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Fail if TODO.md needs regeneration.")
+    parser.add_argument(
+        "--check", action="store_true", help="Fail if TODO.md needs regeneration."
+    )
     args = parser.parse_args()
 
     planning = Path(__file__).resolve().parent
@@ -44,7 +48,9 @@ def main() -> None:
     expected = render_checklist(planning / "BACKLOG.csv")
     if args.check:
         if not todo.exists() or todo.read_text(encoding="utf-8") != expected:
-            parser.exit(1, "TODO.md is out of date. Run python3 planning/generate_todo.py.\n")
+            parser.exit(
+                1, "TODO.md is out of date. Run python3 planning/generate_todo.py.\n"
+            )
         print("PASS: TODO.md matches BACKLOG.csv")
     else:
         todo.write_text(expected, encoding="utf-8")
