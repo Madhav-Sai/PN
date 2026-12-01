@@ -26,15 +26,16 @@ def cookie(value: str | None) -> str | None:
     return value if value is not None and OPAQUE.fullmatch(value) else None
 
 
+def current_session(request: Request, store: AuthStore) -> tuple[str, Principal]:
+    token = cookie(request.cookies.get(SESSION_COOKIE))
+    principal = store.principal(token) if token is not None else None
+    if token is None or principal is None:
+        raise HTTPException(401, "authentication required", headers=PRIVATE_HEADERS)
+    return token, principal
+
+
 def auth_router(oidc: OIDCClient, store: AuthStore) -> APIRouter:
     router = APIRouter()
-
-    def current_session(request: Request) -> tuple[str, Principal]:
-        token = cookie(request.cookies.get(SESSION_COOKIE))
-        principal = store.principal(token) if token is not None else None
-        if token is None or principal is None:
-            raise HTTPException(401, "authentication required", headers=PRIVATE_HEADERS)
-        return token, principal
 
     @router.get("/v1/auth/login")
     def login() -> RedirectResponse:
@@ -112,7 +113,7 @@ def auth_router(oidc: OIDCClient, store: AuthStore) -> APIRouter:
 
     @router.get("/v1/me")
     def me(request: Request) -> JSONResponse:
-        _, principal = current_session(request)
+        _, principal = current_session(request, store)
         return JSONResponse(
             {"id": str(principal.id), "display_name": principal.display_name},
             headers=PRIVATE_HEADERS,
@@ -120,7 +121,7 @@ def auth_router(oidc: OIDCClient, store: AuthStore) -> APIRouter:
 
     @router.post("/v1/auth/logout", status_code=204)
     def logout(request: Request) -> Response:
-        token, principal = current_session(request)
+        token, principal = current_session(request, store)
         csrf = cookie(request.headers.get("X-CSRF-Token"))
         if (
             request.headers.get("Origin") != oidc.settings.public_origin

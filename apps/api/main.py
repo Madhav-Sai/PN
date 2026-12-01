@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from sqlalchemy import create_engine
 
 from apps.api.auth import auth_router
+from apps.api.organizations import organizations_router
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.connection import database_url
@@ -27,6 +28,7 @@ def create_app(
         )
     if oidc is not None and auth_store is not None:
         app.include_router(auth_router(oidc, auth_store))
+        app.include_router(organizations_router(auth_store))
     return app
 
 

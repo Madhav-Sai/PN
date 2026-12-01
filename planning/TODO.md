@@ -74,6 +74,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-05 — Implement role matrix**
   - Dependency: M1-04
   - Acceptance: Each role can only use intended endpoints.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-06 — Implement tenant transaction context and RLS**
   - Dependency: M1-05

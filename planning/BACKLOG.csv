@@ -12,7 +12,7 @@ M1-01,M1,P0,M0-09,Define domain IDs and typed status enums,Schema tests reject i
 M1-02,M1,P0,M1-01,Initialize Postgres and migrations,Empty DB migrates and migration rollback tested.,"Verified, awaiting review","alembic.ini, migrations/versions/0001_schema.py and scripts/check-db.sh; PostgreSQL upgrade, rollback and upgrade passed"
 M1-03,M1,P0,M1-02,Create org/user/membership schema,Unique membership and role constraints enforced.,"Verified, awaiting review","0002_identity migration; PostgreSQL verified unique membership, role and foreign key constraints"
 M1-04,M1,P0,M1-03,Integrate OIDC and session handling,"Login/logout, expired session and CSRF tests pass.","Verified, awaiting review",Provider-neutral OAuth code + PKCE; nine PostgreSQL-backed OIDC/session integration cases
-M1-05,M1,P0,M1-04,Implement role matrix,Each role can only use intended endpoints.,Not started,
+M1-05,M1,P0,M1-04,Implement role matrix,Each role can only use intended endpoints.,"Verified, awaiting review",Organization detail and roster routes; six PostgreSQL-backed authorization cases
 M1-06,M1,P0,M1-05,Implement tenant transaction context and RLS,Cross-tenant reads/writes blocked with runtime DB role.,Not started,
 M1-07,M1,P0,M1-06,Create engagement draft API,Draft cannot start work before approval.,Not started,
 M1-08,M1,P0,M1-07,Implement target canonicalization,Valid identifiers normalized; malformed/ambiguous entries rejected.,Not started,

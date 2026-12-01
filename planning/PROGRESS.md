@@ -153,3 +153,10 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Added code-flow OIDC with S256 PKCE, a one-time login attempt, RS256 issuer/audience/nonce/expiry validation and server-side opaque sessions. Existing active identity records are required. Logout validates the origin and CSRF token and revokes the persisted session.
 - `scripts/check-db.sh` exited 0 with 14 PostgreSQL integration tests, including 9 auth cases with a synthetic signed issuer. `scripts/check.sh` exited 0 with 28 passing unit tests. The rebuilt non-root Compose API passed its health check and the published ports were unchanged.
 - Real-provider verification and production issuer choice remain open. No live identity service was contacted. Next task is M1-05.
+
+## 2026-12-01 — M1-05 ownership
+
+- Codex, `main`, base `dbff26b`. M1-04 is locally verified with a synthetic issuer.
+- Add the membership permission matrix and use it on organization details and roster reads. Test all five human roles, anonymous access and an organization outside the caller's memberships.
+- The permission matrix controls organization detail and roster reads. Owner, lead, analyst and reviewer memberships permit organization details. Only an owner can list members. Unrelated or disabled organizations are hidden.
+- `scripts/check-db.sh` exited 0 with all 20 integration tests passing, including the five role cases and anonymous/unknown/disabled organization checks. `scripts/check.sh` exited 0 with 28 passing unit tests and clean types and lint. M1-06 adds database-side row isolation.
