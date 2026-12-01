@@ -72,3 +72,5 @@ scripts/check-compose.sh
 ## Work on a task
 
 Use [the backlog](../planning/BACKLOG.csv), [progress tracker](../planning/PROGRESS.md) and [Git workflow](../planning/GIT-WORKFLOW.md). Record architectural changes with the [ADR template](adr/TEMPLATE.md). Use the [versioned synthetic fixture](../fixtures/network/v1/README.md) when developing import or review features.
+
+The engagement draft API accepts `POST /v1/engagements` with `{"name":"Synthetic review","assessment_type":"network"}`. Supply the selected organization in `X-Organization-ID`, a per-operation `Idempotency-Key` and the same trusted origin and CSRF header used for logout. The caller needs an active lead membership. Follow the response's `Location` with the same organization header to read the draft. The draft remains inactive pending scope authorization.

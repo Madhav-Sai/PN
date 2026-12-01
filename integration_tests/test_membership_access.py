@@ -15,7 +15,7 @@ from apps.api.main import create_app
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.connection import database_url
-from packages.database.models import Membership, Organization, User
+from packages.database.models import Engagement, Membership, Organization, User
 from packages.database.roles import restricted_engine
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.domain.identity import MembershipRole, OrganizationStatus
@@ -236,3 +236,78 @@ def test_role_pools_reject_privileged_and_wrong_logins(organizations):
     ):
         connection.execute(select(Organization.id))
     assert denied.value.orig.sqlstate == "42501"
+
+
+def draft_session(client, organizations, role):
+    token, csrf = organizations.store.create_session(ISSUER, role)
+    client.cookies.set(SESSION_COOKIE, token, domain="sentinel.example.test", path="/")
+    return {
+        "X-Organization-ID": str(organizations.org),
+        "Idempotency-Key": "synthetic-draft",
+        "Origin": ORIGIN,
+        "X-CSRF-Token": csrf,
+    }
+
+
+def test_draft_is_inert_and_create_is_idempotent(client, organizations):
+    headers = draft_session(client, organizations, "lead")
+    draft_input = {"name": "Synthetic network review"}
+    created = client.post("/v1/engagements", json=draft_input, headers=headers)
+    assert created.status_code == 201, created.text
+    draft = created.json()
+    assert draft["status"] == "draft"
+    assert draft["version"] == 1
+    assert draft["assessment_type"] == "network"
+    route = created.headers["location"]
+    assert client.get(route, headers=headers).json() == draft
+
+    repeated = client.post("/v1/engagements", json=draft_input, headers=headers)
+    assert repeated.status_code == 201
+    assert repeated.json() == draft
+    conflict = client.post(
+        "/v1/engagements", json={"name": "Different draft"}, headers=headers
+    )
+    assert conflict.status_code == 409
+    assert client.post(route + "/runs", headers=headers).status_code == 404
+
+    with tenant_transaction(
+        organizations.runtime, organizations.people["lead"], organizations.org
+    ) as (connection, _):
+        assert len(connection.scalars(select(Engagement.id)).all()) == 1
+        with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
+            connection.execute(update(Engagement).values(status="active"))
+        assert denied.value.orig.sqlstate == "42501"
+
+
+def test_draft_rejects_role_csrf_tenant_and_status_input(client, organizations):
+    draft_input = {"name": "Synthetic restricted draft"}
+    analyst_headers = draft_session(client, organizations, "analyst")
+    assert (
+        client.post(
+            "/v1/engagements", json=draft_input, headers=analyst_headers
+        ).status_code
+        == 403
+    )
+
+    lead_headers = draft_session(client, organizations, "lead")
+    no_csrf = {
+        name: value for name, value in lead_headers.items() if name != "X-CSRF-Token"
+    }
+    assert (
+        client.post("/v1/engagements", json=draft_input, headers=no_csrf).status_code
+        == 403
+    )
+
+    other_org = {**lead_headers, "X-Organization-ID": str(organizations.unrelated)}
+    assert (
+        client.post("/v1/engagements", json=draft_input, headers=other_org).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/v1/engagements",
+            json={**draft_input, "status": "active"},
+            headers=lead_headers,
+        ).status_code
+        == 422
+    )

@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from sqlalchemy.engine import Engine
 
 from apps.api.auth import auth_router
+from apps.api.engagements import engagements_router
 from apps.api.organizations import organizations_router
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
@@ -33,6 +34,11 @@ def create_app(
         app.include_router(auth_router(oidc, auth_store))
         if tenant_engine is not None:
             app.include_router(organizations_router(auth_store, tenant_engine))
+            app.include_router(
+                engagements_router(
+                    auth_store, tenant_engine, oidc.settings.public_origin
+                )
+            )
     return app
 
 

@@ -5,19 +5,25 @@ from enum import StrEnum
 from uuid import uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
+    Integer,
     MetaData,
     String,
     UniqueConstraint,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from packages.domain.identity import (
+    AssessmentType,
+    EngagementStatus,
+    EngagementUUID,
     MembershipRole,
     OrganizationStatus,
     OrganizationUUID,
@@ -122,3 +128,35 @@ class AuthSession(Base):
         Uuid(), ForeignKey("sentinel.users.id"), index=True
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class Engagement(Base):
+    __tablename__ = "engagements"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "lead_id", "idempotency_key", name="uq_engagement_create_key"
+        ),
+        CheckConstraint("btrim(name) <> ''", name="ck_engagement_name_present"),
+        CheckConstraint("version >= 1", name="ck_engagement_positive_version"),
+    )
+
+    id: Mapped[EngagementUUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    lead_id: Mapped[UserUUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    name: Mapped[str] = mapped_column(String(255))
+    assessment_type: Mapped[AssessmentType] = mapped_column(
+        constrained_enum(AssessmentType, "ck_engagement_assessment_type")
+    )
+    status: Mapped[EngagementStatus] = mapped_column(
+        constrained_enum(EngagementStatus, "ck_engagement_status"),
+        server_default="draft",
+    )
+    stop_flag: Mapped[bool] = mapped_column(Boolean(), server_default=false())
+    version: Mapped[int] = mapped_column(Integer(), server_default="1")
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_digest: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

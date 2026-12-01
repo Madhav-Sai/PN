@@ -34,6 +34,16 @@ def current_session(request: Request, store: AuthStore) -> tuple[str, Principal]
     return token, principal
 
 
+def require_csrf(request: Request, principal: Principal, origin: str) -> None:
+    csrf = cookie(request.headers.get("X-CSRF-Token"))
+    if (
+        request.headers.get("Origin") != origin
+        or csrf is None
+        or not hmac.compare_digest(digest(csrf), principal.csrf_hash)
+    ):
+        raise HTTPException(403, "CSRF validation failed", headers=PRIVATE_HEADERS)
+
+
 def auth_router(oidc: OIDCClient, store: AuthStore) -> APIRouter:
     router = APIRouter()
 
@@ -122,13 +132,7 @@ def auth_router(oidc: OIDCClient, store: AuthStore) -> APIRouter:
     @router.post("/v1/auth/logout", status_code=204)
     def logout(request: Request) -> Response:
         token, principal = current_session(request, store)
-        csrf = cookie(request.headers.get("X-CSRF-Token"))
-        if (
-            request.headers.get("Origin") != oidc.settings.public_origin
-            or csrf is None
-            or not hmac.compare_digest(digest(csrf), principal.csrf_hash)
-        ):
-            raise HTTPException(403, "CSRF validation failed", headers=PRIVATE_HEADERS)
+        require_csrf(request, principal, oidc.settings.public_origin)
         store.end_session(token)
         response = Response(status_code=204, headers=PRIVATE_HEADERS)
         response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True)

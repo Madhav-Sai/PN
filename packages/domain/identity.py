@@ -63,3 +63,7 @@ class ScopeRevisionStatus(StrEnum):
     DRAFT = "draft"
     APPROVED = "approved"
     REVOKED = "revoked"
+
+
+class AssessmentType(StrEnum):
+    NETWORK = "network"

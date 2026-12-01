@@ -84,6 +84,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-07 — Create engagement draft API**
   - Dependency: M1-06
   - Acceptance: Draft cannot start work before approval.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-08 — Implement target canonicalization**
   - Dependency: M1-07

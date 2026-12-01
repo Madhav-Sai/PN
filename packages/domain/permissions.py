@@ -8,13 +8,21 @@ from packages.domain.identity import MembershipRole
 class Permission(StrEnum):
     READ_ORGANIZATION = "read_organization"
     LIST_MEMBERS = "list_members"
+    CREATE_ENGAGEMENT_DRAFT = "create_engagement_draft"
+    READ_ENGAGEMENT_DRAFT = "read_engagement_draft"
 
 
 ROLE_PERMISSIONS = {
     MembershipRole.OWNER: frozenset(
         {Permission.READ_ORGANIZATION, Permission.LIST_MEMBERS}
     ),
-    MembershipRole.LEAD: frozenset({Permission.READ_ORGANIZATION}),
+    MembershipRole.LEAD: frozenset(
+        {
+            Permission.READ_ORGANIZATION,
+            Permission.CREATE_ENGAGEMENT_DRAFT,
+            Permission.READ_ENGAGEMENT_DRAFT,
+        }
+    ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),
     MembershipRole.REVIEWER: frozenset({Permission.READ_ORGANIZATION}),
     MembershipRole.CLIENT: frozenset(),

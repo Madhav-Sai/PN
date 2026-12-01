@@ -168,3 +168,11 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Added restricted authentication and runtime database roles, transaction-local tenant context, and RLS on the current identity and organization tables. The runtime database role can read authorized rows and has no organization or membership write grant. The authentication role has separate session privileges.
 - `scripts/check-db.sh` exited 0 with all 22 integration tests passing. Application route tests used actual PostgreSQL login roles. Raw reads isolated both tenants, a cross-tenant write and privileged or mismatched logins were denied, and the connection pool did not retain transaction scope.
 - `scripts/check.sh` exited 0 with 28 passing unit tests. The PostgreSQL administrator bootstraps role groups separately from applying migrations. Next task is M1-07.
+
+## 2026-12-01 — M1-07 ownership
+
+- Codex, `main`, base `a3b3ed1`. M1-06 is locally verified.
+- Add tenant-scoped creation and retrieval of network engagement drafts. Require session, CSRF, role and idempotency checks. Keep all submitted drafts inert until a later approval flow.
+- Added lead-only network draft creation and detail routes. Create requests require the trusted origin, a CSRF token and an idempotency key. The selected organization is checked against the authenticated actor's membership.
+- `scripts/check-db.sh` exited 0 with 24 tests. Tests covered draft creation, replay, conflicting idempotency keys, wrong role, missing CSRF, unrecognized organization, submitted active status and direct status updates. The runtime role can insert only its own drafts, and the run endpoint remains unregistered.
+- `scripts/check.sh` passed with 28 unit tests. Next task is M1-08.

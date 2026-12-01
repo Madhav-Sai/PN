@@ -15,3 +15,4 @@
 - M1-04 adds OIDC authorization code with PKCE, server-side sessions, guarded logout and synthetic protocol tests.
 - M1-05 adds a membership permission matrix and protected organization details and roster endpoints.
 - M1-06 adds PostgreSQL row-level isolation for the current tenant records and separate restricted database pools.
+- M1-07 adds a lead-only, tenant-scoped API for creating and reading network assessment drafts.
