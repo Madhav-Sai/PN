@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError
 
 from packages.database.audit import record_event
 from packages.database.inventory import service_labels
@@ -486,4 +487,71 @@ def set_cvss(
         object_id=finding_id,
         object_revision=expected_revision + 1,
         reason=f"{score.vector} = {score.score}" if score else "score cleared",
+    )
+
+
+class ReviewRejected(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+REVIEW_DECISIONS = {
+    "confirm": "confirmed",
+    "reject": "rejected",
+    "needs_evidence": "needs_evidence",
+}
+
+
+def review_finding(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    finding_id: UUID,
+    decision: Literal["confirm", "reject", "needs_evidence"],
+    reason: str,
+    expected_revision: int,
+    actor: UserId,
+) -> None:
+    """Record a reviewer decision. The database enforces who, why and on what evidence."""
+    if len(reason.strip()) < 10:
+        raise ReviewRejected("reason_required")
+    current = connection.execute(
+        select(Finding.revision, Finding.status, Finding.created_by).where(
+            Finding.id == finding_id
+        )
+    ).one_or_none()
+    if current is None:
+        raise ReviewRejected("finding_unavailable")
+    if current.revision != expected_revision:
+        raise ReviewRejected("stale_revision")
+    if current.status in ("confirmed", "rejected", "duplicate"):
+        raise ReviewRejected("already_decided")
+    if current.created_by == actor:
+        raise ReviewRejected("author_cannot_review")
+    status = REVIEW_DECISIONS[decision]
+    try:
+        with connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == finding_id)
+                .values(
+                    status=status,
+                    reviewed_by=actor,
+                    review_reason=reason.strip(),
+                    revision=expected_revision + 1,
+                )
+            )
+    except IntegrityError:
+        # Missing supporting evidence, version-only advisories or a non-reviewer.
+        raise ReviewRejected("confirmation_requirements_unmet") from None
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action=f"finding.{status}",
+        object_type="finding",
+        object_id=finding_id,
+        object_revision=expected_revision + 1,
+        reason=reason.strip()[:500],
     )

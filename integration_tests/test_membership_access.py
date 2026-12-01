@@ -4841,3 +4841,194 @@ def test_findings_store_only_server_computed_cvss_scores(
             ).status_code
             == 403
         )
+
+
+# --- M3-11 review and rejection --------------------------------------------------
+
+
+def review(client, organizations, finding, decision, reason, revision, role="reviewer"):
+    with other_session(client, organizations, role) as headers:
+        return client.post(
+            f"/v1/findings/{finding['id']}/review",
+            json={"decision": decision, "reason": reason, "revision": revision},
+            headers=headers,
+        )
+
+
+def test_reviewer_confirms_only_with_reason_and_supporting_evidence(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "review"
+    )
+    route = f"/v1/engagements/{engagement}/findings"
+    supported = upload_client.post(
+        route, json=draft_body(asset_id, service_id, observation), headers=plain
+    ).json()
+    unsupported = upload_client.post(
+        route,
+        json=draft_body(asset_id, service_id, observation, "context"),
+        headers=plain,
+    ).json()
+
+    assert (
+        review(
+            upload_client, organizations, supported, "confirm", "too short", 1
+        ).status_code
+        == 422
+    )
+    stale = review(
+        upload_client,
+        organizations,
+        supported,
+        "confirm",
+        "Evidence reviewed in full",
+        7,
+    )
+    assert stale.status_code == 409
+    for role in ("lead", "analyst", "owner"):
+        assert (
+            review(
+                upload_client,
+                organizations,
+                supported,
+                "confirm",
+                "Evidence reviewed in full",
+                1,
+                role,
+            ).status_code
+            == 403
+        )
+
+    confirmed = review(
+        upload_client,
+        organizations,
+        supported,
+        "confirm",
+        "Configuration export reviewed",
+        1,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    body = confirmed.json()
+    assert body["status"] == "confirmed"
+    assert body["reviewed_by"] == str(organizations.people["reviewer"])
+    assert body["review_reason"] == "Configuration export reviewed"
+    assert body["reviewed_at"] is not None and body["revision"] == 2
+    again = review(
+        upload_client, organizations, supported, "reject", "Changed my mind later", 2
+    )
+    assert (
+        again.status_code == 409 and again.json()["detail"]["code"] == "already_decided"
+    )
+
+    refused = review(
+        upload_client,
+        organizations,
+        unsupported,
+        "confirm",
+        "Looks plausible enough",
+        2,
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "confirmation_requirements_unmet"
+    returned = review(
+        upload_client,
+        organizations,
+        unsupported,
+        "needs_evidence",
+        "Need the config export",
+        2,
+    )
+    assert returned.status_code == 200 and returned.json()["status"] == "needs_evidence"
+    rejected = review(
+        upload_client,
+        organizations,
+        unsupported,
+        "reject",
+        "Not reproducible from evidence",
+        3,
+    )
+    assert rejected.json()["status"] == "rejected"
+    actions = [e["action"] for e in audit_page(upload_client, organizations)]
+    assert {"finding.confirmed", "finding.rejected", "finding.needs_evidence"} <= set(
+        actions
+    )
+
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead") as foreign:
+        own = {**foreign, "X-Organization-ID": str(organizations.unrelated)}
+        assert (
+            upload_client.post(
+                f"/v1/findings/{supported['id']}/review",
+                json={
+                    "decision": "reject",
+                    "reason": "Cross tenant attempt",
+                    "revision": 2,
+                },
+                headers=own,
+            ).status_code
+            == 403
+        )
+
+
+def test_version_only_advisory_cannot_be_confirmed_through_review(
+    upload_client, organizations, artifact_store
+):
+    finding_id, basis = advisory_case(
+        upload_client, organizations, "review-advisory", BANNER_ONLY
+    )
+    assert basis is Basis.VERSION_ONLY
+    response = review(
+        upload_client,
+        organizations,
+        {"id": str(finding_id)},
+        "confirm",
+        "Version matches the advisory range",
+        1,
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "confirmation_requirements_unmet"
+
+
+def test_database_requires_a_real_reviewer_for_decisions(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "review-db"
+    )
+    finding = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    finding_id = UUID(finding["id"])
+    with as_member(organizations, "reviewer") as (connection, _):
+        # Refused by the reviewer-role trigger or, failing that, row security.
+        with (
+            pytest.raises((ProgrammingError, IntegrityError)) as impersonated,
+            connection.begin_nested(),
+        ):
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == finding_id)
+                .values(
+                    status="rejected",
+                    reviewed_by=organizations.people["owner"],
+                    review_reason="Signed as someone else",
+                    revision=2,
+                )
+            )
+        assert impersonated.value.orig.sqlstate in {"42501", "23514"}
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError) as not_reviewer, connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == finding_id)
+                .values(
+                    status="rejected",
+                    reviewed_by=organizations.people["owner"],
+                    review_reason="Owner is not a reviewer",
+                    revision=2,
+                )
+            )
+        assert "only an organization reviewer" in str(not_reviewer.value.orig)

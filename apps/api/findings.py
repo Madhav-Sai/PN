@@ -19,10 +19,12 @@ from packages.database.findings import (
     EvidenceInput,
     InstanceInput,
     MergeRejected,
+    ReviewRejected,
     ScoreRejected,
     draft_finding,
     finding_detail,
     merge_duplicate,
+    review_finding,
     set_cvss,
     suggest_duplicates,
 )
@@ -123,6 +125,25 @@ SCORE_STATUS = {
     "finding_unavailable": 404,
     "stale_revision": 409,
     "finding_closed": 409,
+}
+
+
+class ReviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["confirm", "reject", "needs_evidence"]
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)
+    ]
+    revision: Annotated[int, Field(ge=1)]
+
+
+REVIEW_STATUS = {
+    "reason_required": 422,
+    "finding_unavailable": 404,
+    "stale_revision": 409,
+    "already_decided": 409,
+    "author_cannot_review": 403,
+    "confirmation_requirements_unmet": 422,
 }
 
 
@@ -289,6 +310,43 @@ def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
             raise HTTPException(
                 SCORE_STATUS.get(rejected.reason, 409),
                 {"detail": "score refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return FindingOut.model_validate(detail)
+
+    @router.post("/v1/findings/{finding_id}/review")
+    def review(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: ReviewBody,
+        org_id: OrgHeader,
+    ) -> FindingOut:
+        """Reviewer only. Confirmation needs a reason and supporting evidence."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.REVIEW_FINDINGS,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                review_finding(
+                    connection,
+                    org_id=access.org_id,
+                    finding_id=finding_id,
+                    decision=body.decision,
+                    reason=body.reason,
+                    expected_revision=body.revision,
+                    actor=principal.id,
+                )
+                detail = finding_detail(connection, finding_id)
+        except ReviewRejected as rejected:
+            raise HTTPException(
+                REVIEW_STATUS.get(rejected.reason, 409),
+                {"detail": "review refused", "code": rejected.reason},
                 headers=PRIVATE_HEADERS,
             ) from None
         return FindingOut.model_validate(detail)

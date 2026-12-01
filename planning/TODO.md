@@ -231,6 +231,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-11 — Implement review and rejection workflow**
   - Dependency: M3-10
   - Acceptance: Authorized reviewer, reason and evidence required for confirmation.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-12 — Implement immutable finding revisions**
   - Dependency: M3-11

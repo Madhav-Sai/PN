@@ -580,3 +580,12 @@ With the owner's standing direction, work continues to M3.
 - Tests: `tests/test_cvss.py` (27). 14 published reference vectors match, including 9.8, 10.0, 6.1, 5.9, 7.8, 8.8, 7.5, 9.1, 5.3, 1.6 and 0.0 with their severities. 12 malformed or incomplete vectors are unscored, and round-up edge cases are covered. Database: an unscored draft, scoring 5.9/medium, three refused vectors, a forged score field, a stale revision, clearing, an administrator's score-without-vector refused, and reviewer 403. `scripts/check.sh` exited 0, and `scripts/check-db.sh` passed 113.
 - Limitations: v3.1 base metrics only. Temporal, environmental and CVSS 4.0 are not supported. A reviewer should confirm the vector choice, since a score is only as good as its vector.
 - Next task: M3-11 review and rejection workflow.
+
+## 2026-12-01 — M3-11 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `cb71271`.
+- Acceptance: an authorized reviewer, a reason and evidence are required for confirmation.
+- Migration `0026_finding_review`: a trigger requires any move to `confirmed` or `rejected` to name a decider who holds the `reviewer` role in the organization, with a reason of at least 10 characters, and the database sets `reviewed_at`. A reviewer-only RLS update policy requires `reviewed_by` to be the acting reviewer. The earlier rules still apply: not the author, at least one supporting evidence link, and an advisory basis beyond version-only.
+- `review_finding` and `POST /v1/findings/{id}/review {decision: confirm|reject|needs_evidence, reason, revision}` need the reviewer role (`review_findings`) and CSRF. They give 422 for a short reason or unmet confirmation requirements, 409 for a stale revision or an already decided finding, and 403 for the author, a lead, an analyst, an owner or a foreign tenant. Decisions are audited as `finding.confirmed`, `finding.rejected` or `finding.needs_evidence`.
+- Tests: `scripts/check-db.sh` passed 116, including 3 new. Confirmation with supporting evidence and a reason works, with reviewer, reason, time and revision recorded. Re-deciding gives 409. A finding with only context evidence cannot be confirmed, but can be returned for evidence and then rejected. A version-only advisory finding cannot be confirmed through review. A reviewer cannot sign as someone else, and an administrator cannot record a non-reviewer as decider. `scripts/check.sh` exited 0.
+- Next task: M3-12 immutable finding revisions.
