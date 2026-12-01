@@ -128,6 +128,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-04 — Build synthetic fixture adapter**
   - Dependency: M2-03
   - Acceptance: Expected output deterministic across repeated imports.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-05 — Build Nmap XML import adapter**
   - Dependency: M2-04

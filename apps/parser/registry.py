@@ -25,6 +25,16 @@ def byte_summary(data: bytes) -> object:
     }
 
 
-PARSERS: dict[str, Parser] = {
-    parser.name: parser for parser in (Parser("byte_summary", "1", byte_summary),)
-}
+def _parsers() -> dict[str, Parser]:
+    from apps.parser import synthetic_network
+
+    return {
+        parser.name: parser
+        for parser in (
+            Parser("byte_summary", "1", byte_summary),
+            Parser("synthetic_network_v1", "1", synthetic_network.parse),
+        )
+    }
+
+
+PARSERS: dict[str, Parser] = _parsers()
