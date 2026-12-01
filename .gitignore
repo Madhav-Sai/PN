@@ -16,3 +16,6 @@ node_modules/
 .env.*
 !.env.example
 /local-data/
+
+# Generated Next.js type declarations
+/apps/web/next-env.d.ts

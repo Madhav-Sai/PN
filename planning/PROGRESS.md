@@ -63,3 +63,11 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - `scripts/init-private-git.sh` created the owner-only local remote at `/workspace/shared/PN.git`. The initial repository commit contained only a README. The implementation base contains the blueprint, synthetic planning files and tests. The public GitHub `main` is the shared code checkpoint selected by the owner.
 - `git fsck --strict`, `git check-ignore .env local-data/sample.txt` and `git diff --cached --check` exited 0. The POSIX Git test verified a work-branch push succeeds and direct main updates, rewinds and deletions fail. `python3 -B -m unittest discover -s tests -v` exited 0 with 4 passing tests.
 - M0-03 is verified locally. Hosted branch protection and independent review are pending. Next implementation task is M0-04.
+
+## 2026-12-01 — M0-04 ownership
+
+- Codex, `main`, base `4e32bae`. M0-03 is locally verified.
+- Add the Python API and TypeScript web workspaces with reproducible dependency locks. Verify both locked installations and their normal entry points.
+- `uv lock`, `uv sync --locked`, `uv lock --check`, `npm --prefix apps/web ci` and `npm --prefix apps/web run build` exited 0 with Python 3.12.14 and Node 24.22.3. Uvicorn returned HTTP 200 with `{"status":"ok"}` on `/health/live` and shut down cleanly.
+- `npm --prefix apps/web audit --audit-level=high` exited 0 and reported zero advisories. FastAPI, React and Next.js report MIT licenses, Uvicorn reports BSD-3-Clause and TypeScript reports Apache-2.0. Full dependency/license qualification remains a release task.
+- M0-04 is verified locally. Next implementation task is M0-05.

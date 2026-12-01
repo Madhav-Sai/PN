@@ -2,7 +2,7 @@ ID,Milestone,Priority,Depends on,Task,Acceptance criteria,Status,Evidence/commit
 M0-01,M0,P0,,Confirm product boundaries and ADRs,Write accepted MVP scope and unresolved decisions.,"Verified, awaiting review",planning/DECISIONS.md; M0-01 handover in planning/PROGRESS.md
 M0-02,M0,P0,M0-01,Inventory the selected development host,"Record CPU, RAM, disk, OS and baseline free resources.","Verified, awaiting review",planning/HARDWARE.md; M0-02 verification in planning/PROGRESS.md
 M0-03,M0,P0,M0-02,Create private repository and branch rules,Clean initial commit; no secrets or client files.,"Verified, awaiting review",planning/GIT-WORKFLOW.md; private Git rule tests in tests/test_private_git.py
-M0-04,M0,P0,M0-03,Initialize Python/TypeScript workspaces,Pinned lockfiles and reproducible installation.,Not started,
+M0-04,M0,P0,M0-03,Initialize Python/TypeScript workspaces,Pinned lockfiles and reproducible installation.,"Verified, awaiting review","pyproject.toml, uv.lock and apps/web/package-lock.json; locked install and build results in planning/PROGRESS.md"
 M0-05,M0,P0,M0-04,Configure lint/type/test tooling,"Clean lint, type checks and sample tests.",Not started,
 M0-06,M0,P0,M0-05,Create dev Compose skeleton,Private services boot; only intended ingress accessible.,Not started,
 M0-07,M0,P0,M0-06,Build synthetic fixture dataset,"Expected inventory, candidates, rejected cases and metadata documented.",Not started,

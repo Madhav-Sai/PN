@@ -22,6 +22,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M0-04 — Initialize Python/TypeScript workspaces**
   - Dependency: M0-03
   - Acceptance: Pinned lockfiles and reproducible installation.
+  - Status: Verified, awaiting review
 
 - [ ] **M0-05 — Configure lint/type/test tooling**
   - Dependency: M0-04
