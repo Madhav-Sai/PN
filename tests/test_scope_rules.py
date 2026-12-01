@@ -1,0 +1,52 @@
+import pytest
+from pydantic import ValidationError
+
+from packages.domain.scope import RulesOfEngagement
+
+VALID_RULES = {
+    "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+    "emergency_contact": "Synthetic lead",
+    "starts_at": "2027-01-01T00:00:00Z",
+    "expires_at": "2027-01-02T00:00:00Z",
+    "targets": ["Review.Example.Test.", "192.0.2.0/24"],
+    "exclusions": ["192.0.2.10"],
+    "allowed_activities": ["local_analysis", "fixture_import"],
+    "retention_days": 14,
+}
+
+
+def test_scope_digest_uses_canonical_identifiers_order_and_utc():
+    rules = RulesOfEngagement.model_validate(VALID_RULES)
+    equivalent = RulesOfEngagement.model_validate(
+        {
+            **VALID_RULES,
+            "starts_at": "2027-01-01T02:00:00+02:00",
+            "targets": ["192.0.2.0/24", "review.example.test", "review.example.test"],
+            "allowed_activities": ["fixture_import", "local_analysis"],
+        }
+    )
+
+    assert rules.snapshot() == equivalent.snapshot()
+    assert rules.digest() == equivalent.digest()
+    assert rules.snapshot()["exclusions"] == ["192.0.2.10"]
+    assert rules.snapshot()["schema_version"] == 1
+    changed = RulesOfEngagement.model_validate({**VALID_RULES, "exclusions": []})
+    assert changed.digest() != rules.digest()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"authorization_reference": " "},
+        {"starts_at": "2027-01-01T00:00:00"},
+        {"expires_at": "2026-12-31T00:00:00Z"},
+        {"targets": ["192.0.2.10/24"]},
+        {"targets": []},
+        {"allowed_activities": ["network_scan"]},
+        {"retention_days": 0},
+        {"status": "approved"},
+    ],
+)
+def test_scope_rules_reject_invalid_input(change):
+    with pytest.raises(ValidationError):
+        RulesOfEngagement.model_validate({**VALID_RULES, **change})

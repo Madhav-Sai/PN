@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     MetaData,
     String,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     false,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from packages.domain.identity import (
@@ -27,6 +29,8 @@ from packages.domain.identity import (
     MembershipRole,
     OrganizationStatus,
     OrganizationUUID,
+    ScopeRevisionStatus,
+    ScopeRevisionUUID,
     UserStatus,
     UserUUID,
 )
@@ -137,6 +141,7 @@ class Engagement(Base):
             "org_id", "lead_id", "idempotency_key", name="uq_engagement_create_key"
         ),
         CheckConstraint("btrim(name) <> ''", name="ck_engagement_name_present"),
+        UniqueConstraint("org_id", "id", name="uq_engagement_org_id"),
         CheckConstraint("version >= 1", name="ck_engagement_positive_version"),
     )
 
@@ -160,3 +165,55 @@ class Engagement(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ScopeRevision(Base):
+    __tablename__ = "scope_revisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        UniqueConstraint(
+            "org_id", "engagement_id", "revision", name="uq_scope_revision_number"
+        ),
+        UniqueConstraint(
+            "org_id",
+            "engagement_id",
+            "idempotency_key",
+            name="uq_scope_revision_create_key",
+        ),
+        CheckConstraint("revision >= 1", name="ck_scope_revision_positive"),
+        CheckConstraint("expires_at > starts_at", name="ck_scope_revision_time_window"),
+        CheckConstraint(
+            "(status = 'draft' AND approved_by IS NULL AND approved_at IS NULL) OR "
+            "(status IN ('approved', 'revoked') AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",
+            name="ck_scope_revision_approval_metadata",
+        ),
+    )
+
+    id: Mapped[ScopeRevisionUUID] = mapped_column(
+        Uuid(), primary_key=True, default=uuid4
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    revision: Mapped[int] = mapped_column(Integer())
+    rules: Mapped[dict[str, object]] = mapped_column(JSONB())
+    rules_hash: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    created_by: Mapped[UserUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[ScopeRevisionStatus] = mapped_column(
+        constrained_enum(ScopeRevisionStatus, "ck_scope_revision_status"),
+        server_default="draft",
+    )
+    approved_by: Mapped[UserUUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

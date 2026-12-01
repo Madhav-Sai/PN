@@ -1,6 +1,6 @@
 # Implementation progress
 
-Current milestone: M0
+Current milestone: M1 (implementation)
 Last verified gate: none
 
 ## 2026-12-01 — M0-01 ownership
@@ -183,3 +183,12 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Add deterministic target parsing for IPs, CIDRs, fully qualified hostnames and HTTP(S) URLs. Verify normalization and deny ambiguous inputs without resolving names or contacting targets.
 - Added deterministic IP, CIDR, internationalized hostname and HTTP(S) URL normalization. The parser rejects ambiguous numeric hosts, noncanonical scope ranges, credentials and ambiguous URL components without resolving names.
 - `uv run --locked pytest tests/test_target_canonicalization.py` passed all 38 cases. `scripts/check.sh` exited 0 with 66 passing unit tests. Next task is M1-09.
+
+## 2026-12-01 — M1-09 ownership
+
+- Codex, `main`, base `c2596a7`. M1-08 is locally verified. The owner asked Codex to continue while Claude Code is unavailable.
+- Store versioned rules-of-engagement drafts with canonical target and exclusion lists, a UTC authorization window and a stable digest. Keep the snapshot immutable and test the approved-state database guard.
+- Added normalized rules, exclusions, authorization reference, UTC window, classification and retention with revision numbering and a stable digest. The database rejects edits to the snapshot, reverse approved transitions and deletion of approved revisions.
+- `scripts/check-db.sh` exited 0 with 25 tests. The scope integration test covered replay, conflicting replay, concurrent revisions, isolation, safe error output and DB rejection of changes or deletions after an approved state was seeded. `scripts/check.sh` exited 0 with 75 passing unit tests.
+- GitHub Actions run 46696817216 reported a scanner finding on a historical static HTTP 409 message. The scanner now excludes that exact fingerprint and continued to detect the synthetic canary. The error message was also reworded.
+- Independent review remains pending during the Claude Code limit. M1-10 is next. The approval governance choice is whether a second lead must approve the scope or the assigned lead may record and activate written authorization.

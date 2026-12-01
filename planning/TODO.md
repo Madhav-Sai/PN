@@ -94,6 +94,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-09 — Implement rules-of-engagement revisions**
   - Dependency: M1-08
   - Acceptance: Immutable approved revision, exclusions and expiry recorded.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-10 — Implement lead authorization and revocation**
   - Dependency: M1-09

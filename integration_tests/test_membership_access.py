@@ -1,21 +1,29 @@
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from psycopg import sql
-from sqlalchemy import create_engine, insert, select, text, update
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy import create_engine, delete, insert, select, text, update
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.connection import database_url
-from packages.database.models import Engagement, Membership, Organization, User
+from packages.database.models import (
+    Engagement,
+    Membership,
+    Organization,
+    ScopeRevision,
+    User,
+)
 from packages.database.roles import restricted_engine
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.domain.identity import MembershipRole, OrganizationStatus
@@ -273,7 +281,16 @@ def test_draft_is_inert_and_create_is_idempotent(client, organizations):
     with tenant_transaction(
         organizations.runtime, organizations.people["lead"], organizations.org
     ) as (connection, _):
-        assert len(connection.scalars(select(Engagement.id)).all()) == 1
+        assert (
+            len(
+                connection.scalars(
+                    select(Engagement.id).where(
+                        Engagement.idempotency_key == "synthetic-draft"
+                    )
+                ).all()
+            )
+            == 1
+        )
         with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
             connection.execute(update(Engagement).values(status="active"))
         assert denied.value.orig.sqlstate == "42501"
@@ -311,3 +328,92 @@ def test_draft_rejects_role_csrf_tenant_and_status_input(client, organizations):
         ).status_code
         == 422
     )
+
+
+def test_scope_revisions_pin_rules_exclusions_expiry_and_approval_immutability(
+    client, organizations
+):
+    headers = draft_session(client, organizations, "lead")
+    created = client.post(
+        "/v1/engagements",
+        json={"name": "Synthetic scope parent"},
+        headers={**headers, "Idempotency-Key": "scope-parent"},
+    )
+    assert created.status_code == 201
+    route = created.headers["location"] + "/scope-revisions"
+    scope_headers = {**headers, "Idempotency-Key": "synthetic-revision"}
+    rules = {
+        "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+        "emergency_contact": "Synthetic lead",
+        "starts_at": "2027-01-01T01:00:00+01:00",
+        "expires_at": "2027-01-02T00:00:00Z",
+        "targets": ["192.0.2.0/24", "Review.Example.Test."],
+        "exclusions": ["192.0.2.10"],
+        "allowed_activities": ["fixture_import", "local_analysis"],
+        "retention_days": 14,
+    }
+    initial = client.post(route, json=rules, headers=scope_headers)
+    assert initial.status_code == 201, initial.text
+    first = initial.json()
+    assert first["status"] == "draft"
+    assert first["revision"] == 1
+    assert first["rules"]["targets"] == ["192.0.2.0/24", "review.example.test"]
+    assert first["rules"]["exclusions"] == ["192.0.2.10"]
+    assert first["rules"]["starts_at"] == "2027-01-01T00:00:00Z"
+    assert first["rules"]["expires_at"] == rules["expires_at"]
+    assert client.get(initial.headers["location"], headers=headers).json() == first
+
+    equivalent = {**rules, "targets": list(reversed(rules["targets"]))}
+    assert client.post(route, json=equivalent, headers=scope_headers).json() == first
+    updated = {**rules, "exclusions": ["192.0.2.11"]}
+    assert client.post(route, json=updated, headers=scope_headers).status_code == 409
+    wrong_org = {**scope_headers, "X-Organization-ID": str(organizations.unrelated)}
+    assert client.post(route, json=rules, headers=wrong_org).status_code == 404
+
+    def next_revision(index):
+        return client.post(
+            route,
+            json=updated,
+            headers={**scope_headers, "Idempotency-Key": f"parallel-{index}"},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        revisions = list(pool.map(next_revision, (1, 2)))
+    assert [response.status_code for response in revisions] == [201, 201]
+    assert {response.json()["revision"] for response in revisions} == {2, 3}
+    assert {response.json()["rules_hash"] for response in revisions} != {
+        first["rules_hash"]
+    }
+
+    invalid = {
+        **rules,
+        "targets": ["https://user:synthetic-private-value@review.example.test/"],
+    }
+    error = client.post(route, json=invalid, headers=scope_headers)
+    assert error.status_code == 422
+    assert "synthetic-private-value" not in error.text
+
+    scope_id = UUID(first["id"])
+    with organizations.admin.begin() as connection:
+        # Seed an approved state to verify the database guard before the approval API exists.
+        connection.execute(
+            update(ScopeRevision)
+            .where(ScopeRevision.id == scope_id)
+            .values(
+                status="approved",
+                approved_by=organizations.people["lead"],
+                approved_at=datetime.now(UTC),
+            )
+        )
+        with pytest.raises(IntegrityError) as edit, connection.begin_nested():
+            connection.execute(
+                update(ScopeRevision)
+                .where(ScopeRevision.id == scope_id)
+                .values(rules={**first["rules"], "exclusions": []})
+            )
+        assert edit.value.orig.sqlstate == "23514"
+        with pytest.raises(IntegrityError) as removal, connection.begin_nested():
+            connection.execute(
+                delete(ScopeRevision).where(ScopeRevision.id == scope_id)
+            )
+        assert removal.value.orig.sqlstate == "23514"

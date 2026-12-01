@@ -109,7 +109,9 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 )
                 if row["request_digest"] != digest:
                     raise HTTPException(
-                        409, "request conflicts with a prior create", headers=PRIVATE_HEADERS
+                        409,
+                        "request conflicts with a prior create",
+                        headers=PRIVATE_HEADERS,
                     )
             summary = EngagementSummary.model_validate(row)
             response.headers["Location"] = f"/v1/engagements/{summary.id}"

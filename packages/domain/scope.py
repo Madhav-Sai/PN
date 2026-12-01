@@ -1,0 +1,79 @@
+"""Rules-of-engagement input for evidence import and local analysis."""
+
+import hashlib
+import json
+from datetime import UTC
+from enum import StrEnum
+from typing import Annotated, Self
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+from packages.domain.targets import canonicalize_target
+
+type Text = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+]
+type TargetText = Annotated[str, StringConstraints(min_length=1, max_length=2048)]
+
+
+class Activity(StrEnum):
+    FIXTURE_IMPORT = "fixture_import"
+    EVIDENCE_IMPORT = "evidence_import"
+    LOCAL_ANALYSIS = "local_analysis"
+    DRAFT_REPORT = "draft_report"
+
+
+class Classification(StrEnum):
+    PUBLIC = "public"
+    INTERNAL = "internal"
+    CONFIDENTIAL = "confidential"
+    RESTRICTED = "restricted"
+
+
+class RulesOfEngagement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    authorization_reference: Text
+    emergency_contact: Text
+    starts_at: AwareDatetime
+    expires_at: AwareDatetime
+    targets: Annotated[list[TargetText], Field(min_length=1, max_length=100)]
+    exclusions: Annotated[list[TargetText], Field(max_length=100)] = Field(
+        default_factory=list
+    )
+    allowed_activities: Annotated[list[Activity], Field(min_length=1, max_length=4)]
+    classification: Classification = Classification.CONFIDENTIAL
+    retention_days: Annotated[int, Field(strict=True, ge=1, le=3650)]
+
+    @field_validator("targets", "exclusions")
+    @classmethod
+    def canonical_targets(cls, values: list[str]) -> list[str]:
+        return sorted({canonicalize_target(value).value for value in values})
+
+    @field_validator("allowed_activities")
+    @classmethod
+    def unique_activities(cls, values: list[Activity]) -> list[Activity]:
+        return sorted(set(values))
+
+    @model_validator(mode="after")
+    def chronological_window(self) -> Self:
+        self.starts_at = self.starts_at.astimezone(UTC)
+        self.expires_at = self.expires_at.astimezone(UTC)
+        if self.expires_at <= self.starts_at:
+            raise ValueError("expiry must be later than the start time")
+        return self
+
+    def snapshot(self) -> dict[str, object]:
+        return {"schema_version": 1, **self.model_dump(mode="json")}
+
+    def digest(self) -> str:
+        canonical = json.dumps(self.snapshot(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
