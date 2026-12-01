@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,8 +18,10 @@ from apps.api.scopes import scopes_router
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.connection import database_url
+from packages.database.imports import ParseRunner
 from packages.database.roles import restricted_engine
 from packages.storage.objects import ObjectStore, artifact_store_from_environment
+from packages.storage.parse_jobs import spool_runner
 
 DEFAULT_MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
 
@@ -29,6 +32,7 @@ def create_app(
     tenant_engine: Engine | None = None,
     artifact_store: ObjectStore | None = None,
     max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
+    parse_runner: ParseRunner | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="PN Sentinel",
@@ -70,6 +74,7 @@ def create_app(
                         oidc.settings.public_origin,
                         artifact_store,
                         max_artifact_bytes,
+                        parse_runner,
                     )
                 )
             app.include_router(
@@ -102,6 +107,9 @@ def configured_app() -> FastAPI:
         tenant_engine,
         artifact_store_from_environment() if os.environ.get("ARTIFACT_ROOT") else None,
         int(limit),
+        spool_runner(Path(os.environ["PARSER_SPOOL"]), timeout=120.0)
+        if os.environ.get("PARSER_SPOOL")
+        else None,
     )
 
 

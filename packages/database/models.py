@@ -393,3 +393,129 @@ class Artifact(Base):
     created_by: Mapped[UserUUID] = mapped_column(
         Uuid(), ForeignKey("sentinel.users.id")
     )
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        UniqueConstraint(
+            "org_id",
+            "engagement_id",
+            "asset_type",
+            "canonical_identifier",
+            name="uq_asset_identity",
+        ),
+        UniqueConstraint("org_id", "engagement_id", "id", name="uq_asset_binding"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    asset_type: Mapped[str] = mapped_column(String(2))
+    canonical_identifier: Mapped[str] = mapped_column(String(64))
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Observation(Base):
+    __tablename__ = "observations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "asset_id"],
+            [
+                "sentinel.assets.org_id",
+                "sentinel.assets.engagement_id",
+                "sentinel.assets.id",
+            ],
+        ),
+        UniqueConstraint(
+            "org_id",
+            "engagement_id",
+            "artifact_id",
+            "source_observation_id",
+            name="uq_observation_source",
+        ),
+        Index(
+            "ix_sentinel_observations_asset",
+            "org_id",
+            "engagement_id",
+            "asset_id",
+            "observed_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    asset_id: Mapped[UUID] = mapped_column(Uuid())
+    source_observation_id: Mapped[str] = mapped_column(String(128))
+    parser: Mapped[str] = mapped_column(String(64))
+    parser_version: Mapped[str] = mapped_column(String(32))
+    protocol: Mapped[str] = mapped_column(String(4))
+    port: Mapped[int] = mapped_column(Integer())
+    state: Mapped[str | None] = mapped_column(String(64))
+    service: Mapped[dict[str, object] | None] = mapped_column(JSONB())
+    attributes: Mapped[dict[str, object] | None] = mapped_column(JSONB())
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    locator: Mapped[str] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class AssetAlias(Base):
+    __tablename__ = "asset_aliases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "asset_id"],
+            [
+                "sentinel.assets.org_id",
+                "sentinel.assets.engagement_id",
+                "sentinel.assets.id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+        UniqueConstraint(
+            "asset_id",
+            "alias_type",
+            "alias",
+            "artifact_id",
+            name="uq_asset_alias_source",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    asset_id: Mapped[UUID] = mapped_column(Uuid())
+    alias_type: Mapped[str] = mapped_column(String(8))
+    alias: Mapped[str] = mapped_column(String(253))
+    artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    locator: Mapped[str] = mapped_column(String(256))
+    confidence: Mapped[str] = mapped_column(String(6))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

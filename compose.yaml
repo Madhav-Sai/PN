@@ -30,6 +30,8 @@ services:
       - ALL
     group_add:
       - "10003"
+    environment:
+      PARSER_SPOOL: /spool
     volumes:
       - parser-spool:/spool
     networks:

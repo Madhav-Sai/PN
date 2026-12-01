@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -34,3 +35,14 @@ def result(
             return data
         time.sleep(poll)
     raise ParseJobError("parser result not available in time")
+
+
+def spool_runner(
+    spool: Path, timeout: float
+) -> Callable[[str, bytes], dict[str, object]]:
+    """A parse runner backed by the isolated worker. Raises ParseJobError if unavailable."""
+
+    def run(parser: str, data: bytes) -> dict[str, object]:
+        return result(spool, submit(spool, parser, data), timeout=timeout)
+
+    return run

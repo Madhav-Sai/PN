@@ -153,6 +153,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-09 — Normalize scoped assets and aliases**
   - Dependency: M2-08
   - Acceptance: Duplicate observations preserve provenance and stable asset IDs.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-10 — Normalize services and relationships**
   - Dependency: M2-09

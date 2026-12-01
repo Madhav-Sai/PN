@@ -3,7 +3,7 @@
 import hashlib
 import io
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -22,6 +22,12 @@ from packages.database.artifacts import (
     store_artifact,
 )
 from packages.database.audit import record_denial
+from packages.database.imports import (
+    ImportRejected,
+    ParseRunner,
+    prepare_import,
+    record_import,
+)
 from packages.domain.identity import (
     ArtifactId,
     ArtifactSource,
@@ -32,7 +38,8 @@ from packages.domain.identity import (
 from packages.domain.permissions import Permission
 from packages.domain.scope import Classification
 from packages.domain.uploads import UploadRejection, check_content, media_type
-from packages.storage.objects import ObjectStore
+from packages.storage.objects import ObjectStore, StorageError
+from packages.storage.parse_jobs import ParseJobError
 
 API_SOURCES = {ArtifactSource.UPLOAD, ArtifactSource.MANUAL}
 MAX_NOTE_CHARACTERS = 100_000
@@ -46,6 +53,22 @@ class NoteInput(BaseModel):
     title: Annotated[str, StringConstraints(max_length=255)] | None = None
     text: Annotated[str, Field(min_length=1, max_length=MAX_NOTE_CHARACTERS)]
     classification: Classification = Classification.CONFIDENTIAL
+
+
+class ImportInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
+class ImportResult(BaseModel):
+    artifact_id: ArtifactId
+    state: ArtifactState
+    adapter: str
+    assets: int
+    observations: int
+    aliases: int
+    reason: str | None
 
 
 STATUS = {
@@ -83,6 +106,7 @@ def artifacts_router(
     origin: str,
     objects: ObjectStore,
     max_bytes: int,
+    parse: ParseRunner | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -269,6 +293,77 @@ def artifacts_router(
         )
         response.headers["Location"] = f"/v1/artifacts/{record.id}"
         return ArtifactSummary.of(record)
+
+    @router.post("/v1/artifacts/{artifact_id}/imports")
+    def run_import(
+        request: Request,
+        response: Response,
+        artifact_id: ArtifactId,
+        body: ImportInput,
+        org_id: OrgHeader,
+    ) -> ImportResult:
+        """Parse a quarantined artifact in the isolated worker and record its inventory."""
+        response.headers.update(PRIVATE_HEADERS)
+        if parse is None:
+            raise HTTPException(503, "parser unavailable", headers=PRIVATE_HEADERS)
+
+        def access() -> Any:
+            return organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.IMPORT_ARTIFACT,
+                csrf_origin=origin,
+            )
+
+        try:
+            with access() as (connection, _, _):
+                artifact, adapter, data = prepare_import(
+                    connection, objects, artifact_id, body.adapter
+                )
+            # No transaction is held while untrusted bytes are parsed.
+            try:
+                result = parse(adapter.parser, data)
+            except ParseJobError:
+                raise HTTPException(
+                    503,
+                    "parser unavailable; artifact left quarantined",
+                    headers=PRIVATE_HEADERS,
+                ) from None
+            with access() as (connection, _, principal):
+                summary = record_import(
+                    connection,
+                    artifact_id=artifact.id,
+                    adapter=adapter,
+                    result=result,
+                    actor=principal.id,
+                )
+        except ArtifactUnavailable:
+            raise HTTPException(
+                404, "artifact unavailable", headers=PRIVATE_HEADERS
+            ) from None
+        except ImportRejected as rejected:
+            raise HTTPException(
+                409,
+                {"detail": "import refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        except EngagementNotWritable as blocked:
+            raise HTTPException(
+                409 if blocked.visible else 404,
+                "engagement is stopped"
+                if blocked.visible
+                else "engagement unavailable",
+                headers=PRIVATE_HEADERS,
+            ) from None
+        except StorageError:
+            raise HTTPException(
+                409,
+                {"detail": "import refused", "code": "artifact_integrity_failure"},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return ImportResult.model_validate(summary, from_attributes=True)
 
     @router.get("/v1/artifacts/{artifact_id}")
     def metadata(

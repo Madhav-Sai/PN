@@ -4,7 +4,9 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -18,6 +20,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
+from apps.parser.sandbox import Limits, run_parser
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.approvals import (
@@ -42,6 +45,8 @@ from packages.database.controls import main as controls_main
 from packages.database.models import (
     Approval,
     Artifact,
+    Asset,
+    AssetAlias,
     AuditEvent,
     Engagement,
     GlobalControl,
@@ -51,6 +56,7 @@ from packages.database.models import (
     ScopeRevision,
     User,
 )
+from packages.database.models import Observation as ObservationRow
 from packages.database.roles import restricted_engine
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
@@ -64,6 +70,7 @@ from packages.domain.identity import (
 from packages.domain.policy import Action
 from packages.domain.scope import Classification
 from packages.storage.objects import IntegrityFailure, LocalObjectStore, ObjectTooLarge
+from packages.storage.parse_jobs import ParseJobError
 
 ORIGIN = "https://sentinel.example.test"
 ISSUER = "https://identity.example.test"
@@ -1830,6 +1837,16 @@ def test_artifact_metadata_is_immutable_and_state_moves_once(
 
 @pytest.fixture
 def upload_client(organizations, artifact_store):
+    with make_client(organizations, artifact_store, sandbox_runner, 4096) as client:
+        yield client
+
+
+def sandbox_runner(parser, data):
+    return asdict(run_parser(parser, data, Limits(seconds=10)))
+
+
+@contextmanager
+def make_client(organizations, artifact_store, runner, max_bytes=1024 * 1024):
     settings = OIDCSettings(
         issuer=ISSUER,
         authorization_endpoint=ISSUER + "/authorize",
@@ -1844,7 +1861,8 @@ def upload_client(organizations, artifact_store):
         organizations.store,
         organizations.runtime,
         artifact_store,
-        max_artifact_bytes=4096,
+        max_artifact_bytes=max_bytes,
+        parse_runner=runner,
     )
     with TestClient(app, base_url=ORIGIN) as client:
         yield client
@@ -2147,3 +2165,259 @@ def test_analyst_notes_keep_exact_text_and_reject_unsafe_input(
         == 403
     )
     assert len(list(artifact_store.keys())) == 1
+
+
+# --- M2-09 inventory import ------------------------------------------------
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+NMAP_FIXTURE = (ROOT_DIR / "fixtures/nmap/v1/imports/nmap-scan.xml").read_bytes()
+SYNTHETIC_FIXTURE = (
+    ROOT_DIR / "fixtures/network/v1/imports/network-summary.json"
+).read_bytes()
+INVALID_PORT_FIXTURE = (
+    ROOT_DIR / "fixtures/network/v1/imports/invalid-port.json"
+).read_bytes()
+
+
+def uploaded(client, headers, engagement, data, content_type):
+    response = upload(client, headers, engagement, data, content_type)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def run_import(client, headers, artifact_id, adapter):
+    return client.post(
+        f"/v1/artifacts/{artifact_id}/imports",
+        json={"adapter": adapter},
+        headers={k: v for k, v in headers.items() if k != "Idempotency-Key"},
+    )
+
+
+def inventory(organizations, engagement):
+    with as_member(organizations, "lead") as (connection, _):
+        assets = {
+            row.canonical_identifier: row
+            for row in connection.execute(
+                select(Asset).where(Asset.engagement_id == engagement)
+            ).all()
+        }
+        observations = connection.execute(
+            select(ObservationRow).where(ObservationRow.engagement_id == engagement)
+        ).all()
+        aliases = connection.execute(
+            select(AssetAlias).where(AssetAlias.engagement_id == engagement)
+        ).all()
+    return assets, observations, aliases
+
+
+def test_nmap_import_creates_stable_assets_with_full_provenance(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "import-nmap")
+    first = uploaded(
+        upload_client, headers, engagement, NMAP_FIXTURE, "application/xml"
+    )
+    response = run_import(upload_client, headers, first, "nmap_xml")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "artifact_id": first,
+        "state": "accepted",
+        "adapter": "nmap_xml",
+        "assets": 4,
+        "observations": 5,
+        "aliases": 3,
+        "reason": None,
+    }
+    assets, observations, aliases = inventory(organizations, engagement)
+    assert set(assets) == {"192.0.2.10", "192.0.2.11", "198.51.100.20", "2001:db8::20"}
+    https = next(
+        o for o in observations if o.source_observation_id == "192.0.2.10-tcp-443"
+    )
+    assert https.artifact_id == UUID(first)
+    assert https.asset_id == assets["192.0.2.10"].id
+    assert https.parser == "nmap_xml" and https.parser_version == "1"
+    assert https.locator == "/nmaprun/host[1]/ports/port[2]"
+    assert https.service["product"] == "Example Gateway"
+    assert {(a.alias_type, a.alias, a.confidence) for a in aliases} == {
+        ("hostname", "gateway.example.test", "medium"),
+        ("hostname", "gw.example.test", "medium"),
+        ("mac", "00:00:5e:00:53:01", "high"),
+    }
+    assert all(a.artifact_id == UUID(first) for a in aliases)
+    assert assets["192.0.2.11"].first_seen is not None
+
+    again = run_import(upload_client, headers, first, "nmap_xml")
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "artifact_accepted"
+
+    # The same evidence uploaded again reuses every asset and keeps both provenances.
+    second = uploaded(
+        upload_client, headers, engagement, NMAP_FIXTURE, "application/xml"
+    )
+    assert run_import(upload_client, headers, second, "nmap_xml").status_code == 200
+    assets_after, observations_after, aliases_after = inventory(
+        organizations, engagement
+    )
+    assert {k: v.id for k, v in assets_after.items()} == {
+        k: v.id for k, v in assets.items()
+    }
+    assert len(observations_after) == 10
+    assert {o.artifact_id for o in observations_after} == {UUID(first), UUID(second)}
+    assert len(aliases_after) == 6
+    assert assets_after["192.0.2.10"].first_seen == assets["192.0.2.10"].first_seen
+
+    events = [e["action"] for e in audit_page(upload_client, organizations)]
+    assert events.count("artifact.imported") >= 2
+
+
+def test_synthetic_import_keeps_duplicate_observations_and_rejects_bad_ports(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "import-synth"
+    )
+    good = uploaded(
+        upload_client, headers, engagement, SYNTHETIC_FIXTURE, "application/json"
+    )
+    response = run_import(upload_client, headers, good, "synthetic_network_v1")
+    assert response.status_code == 200, response.text
+    assets, observations, _ = inventory(organizations, engagement)
+    on_443 = [
+        o.source_observation_id
+        for o in observations
+        if o.asset_id == assets["192.0.2.10"].id and o.port == 443
+    ]
+    assert sorted(on_443) == ["tls-configuration", "tls-service-banner"]
+    assert len(assets) == 3
+
+    bad = uploaded(
+        upload_client, headers, engagement, INVALID_PORT_FIXTURE, "application/json"
+    )
+    failed = run_import(upload_client, headers, bad, "synthetic_network_v1")
+    assert failed.status_code == 200
+    assert failed.json()["state"] == "rejected"
+    assert (
+        failed.json()["reason"] == "invalid_input: port_out_of_range at observations[0]"
+    )
+    assert upload_client.get(f"/v1/artifacts/{bad}", headers=headers).json()[
+        "state"
+    ] == ("rejected")
+    assert len(inventory(organizations, engagement)[1]) == len(observations)
+    actions = [e["action"] for e in audit_page(upload_client, organizations)]
+    assert "artifact.import_failed" in actions
+
+
+def test_import_refuses_wrong_adapters_and_keeps_transient_failures_quarantined(
+    organizations, artifact_store
+):
+    def unavailable(parser, data):
+        raise ParseJobError("worker down")
+
+    with make_client(organizations, artifact_store, unavailable) as client:
+        engagement, _, headers = approved_scope(client, organizations, "import-refused")
+        xml = uploaded(client, headers, engagement, NMAP_FIXTURE, "application/xml")
+        for adapter, code in (
+            ("synthetic_network_v1", "media_type_not_accepted"),
+            ("scanrunner", "adapter_blocked"),
+            ("nessus", "unknown_adapter"),
+        ):
+            refused = run_import(client, headers, xml, adapter)
+            assert refused.status_code == 409
+            assert refused.json()["detail"]["code"] == code
+        down = run_import(client, headers, xml, "nmap_xml")
+        assert down.status_code == 503
+        assert client.get(f"/v1/artifacts/{xml}", headers=headers).json()["state"] == (
+            "quarantined"
+        )
+
+        with as_member(organizations, "lead") as (connection, _):
+            key = connection.scalar(
+                select(Artifact.object_key).where(Artifact.id == UUID(xml))
+            )
+        (artifact_store.root / key).write_bytes(NMAP_FIXTURE.replace(b"443", b"444"))
+        tampered = run_import(client, headers, xml, "nmap_xml")
+        assert tampered.status_code == 409
+        assert tampered.json()["detail"]["code"] == "artifact_integrity_failure"
+
+        with other_session(client, organizations, "analyst") as analyst:
+            assert run_import(client, analyst, xml, "nmap_xml").status_code == 403
+        assert run_import(client, headers, uuid4(), "nmap_xml").status_code == 404
+    assert inventory(organizations, engagement) == ({}, [], [])
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"),
+    [
+        (
+            {"status": "completed", "version": "1", "output": {"format": "x"}},
+            "output_contract_violation",
+        ),
+        ("wrong-hash", "input_hash_mismatch"),
+        (
+            {"status": "timeout", "error": "parser exceeded its time limit"},
+            "timeout: parser exceeded its time limit",
+        ),
+        ({"status": "failed", "error": None}, "failed: parser failed"),
+    ],
+)
+def test_untrusted_parser_results_are_validated_before_storage(
+    organizations, artifact_store, result, reason
+):
+    def runner(parser, data):
+        if result == "wrong-hash":
+            real = sandbox_runner(parser, data)
+            real["output"]["input_sha256"] = "0" * 64
+            return real
+        return result
+
+    with make_client(organizations, artifact_store, runner) as client:
+        engagement, _, headers = approved_scope(
+            client,
+            organizations,
+            f"import-contract-{reason[:12].replace(' ', '-').replace(':', '')}",
+        )
+        xml = uploaded(client, headers, engagement, NMAP_FIXTURE, "application/xml")
+        response = run_import(client, headers, xml, "nmap_xml")
+        assert response.status_code == 200
+        assert response.json()["state"] == "rejected"
+        assert response.json()["reason"] == reason
+    assert inventory(organizations, engagement) == ({}, [], [])
+
+
+def test_inventory_is_tenant_isolated_and_immutable(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "import-locked"
+    )
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (
+        connection,
+        _,
+    ):
+        for model in (Asset, ObservationRow, AssetAlias):
+            assert connection.execute(select(model.id)).all() == []
+    with as_member(organizations, "analyst") as (connection, _):
+        assert connection.execute(select(Asset.id)).all() == []
+
+    with as_member(organizations, "lead") as (connection, _):
+        for statement in (
+            update(ObservationRow).values(port=1),
+            delete(ObservationRow),
+            update(Asset).values(canonical_identifier="192.0.2.99"),
+            delete(Asset),
+            update(AssetAlias).values(alias="evil.example.test"),
+        ):
+            with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
+                connection.execute(statement)
+            assert denied.value.orig.sqlstate == "42501"
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(update(ObservationRow).values(port=1))
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(update(Asset).values(canonical_identifier="192.0.2.99"))

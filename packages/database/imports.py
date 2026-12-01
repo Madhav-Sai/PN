@@ -1,0 +1,277 @@
+"""Turn a quarantined artifact into normalized inventory, keeping full provenance.
+
+Three steps so no database transaction stays open while untrusted input is parsed:
+prepare_import (read verified bytes), the isolated parser, then record_import.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from ipaddress import ip_address
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import Connection
+
+from packages.database.artifacts import (
+    ArtifactRecord,
+    EngagementNotWritable,
+    get_artifact,
+    read_artifact,
+)
+from packages.database.audit import Outcome, record_event
+from packages.database.controls import global_stop_active
+from packages.database.models import Artifact, Asset, AssetAlias, Engagement
+from packages.database.models import Observation as ObservationRow
+from packages.domain.identity import ArtifactId, ArtifactState, EngagementStatus, UserId
+from packages.domain.imports import (
+    Adapter,
+    AdapterUnavailable,
+    ParsedImport,
+    adapter_for,
+)
+from packages.storage.objects import ObjectStore
+
+# parser name, input bytes -> {"status", "version", "output", "error"}
+type ParseRunner = Callable[[str, bytes], Mapping[str, Any]]
+
+
+class ImportRejected(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class ImportSummary:
+    artifact_id: ArtifactId
+    state: ArtifactState
+    adapter: str
+    assets: int
+    observations: int
+    aliases: int
+    reason: str | None = None
+
+
+def _timestamp(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+
+
+def _writable(connection: Connection, artifact: ArtifactRecord) -> None:
+    engagement = connection.execute(
+        select(Engagement.status, Engagement.stop_flag).where(
+            Engagement.id == artifact.engagement_id
+        )
+    ).one_or_none()
+    if engagement is None:
+        raise EngagementNotWritable(visible=False)
+    if (
+        engagement.stop_flag
+        or engagement.status in {EngagementStatus.STOPPED, EngagementStatus.CLOSED}
+        or global_stop_active(connection)
+    ):
+        raise EngagementNotWritable(visible=True)
+
+
+def prepare_import(
+    connection: Connection,
+    store: ObjectStore,
+    artifact_id: ArtifactId,
+    adapter_name: str,
+) -> tuple[ArtifactRecord, Adapter, bytes]:
+    artifact = get_artifact(connection, artifact_id)
+    if artifact.state is not ArtifactState.QUARANTINED:
+        raise ImportRejected(f"artifact_{artifact.state.value}")
+    try:
+        adapter = adapter_for(adapter_name, artifact.media_type)
+    except AdapterUnavailable as unavailable:
+        raise ImportRejected(unavailable.reason) from None
+    _writable(connection, artifact)
+    _, data = read_artifact(connection, store, artifact_id)
+    return artifact, adapter, data
+
+
+def _reject(
+    connection: Connection,
+    artifact: ArtifactRecord,
+    actor: UserId,
+    adapter: Adapter,
+    reason: str,
+) -> ImportSummary:
+    connection.execute(
+        update(Artifact)
+        .where(Artifact.id == artifact.id)
+        .values(state=ArtifactState.REJECTED, state_reason=reason[:500])
+    )
+    record_event(
+        connection,
+        org_id=artifact.org_id,
+        actor=actor,
+        action="artifact.import_failed",
+        object_type="artifact",
+        object_id=artifact.id,
+        outcome=Outcome.FAILED,
+        reason=f"{adapter.name}: {reason}"[:500],
+    )
+    return ImportSummary(
+        artifact.id, ArtifactState.REJECTED, adapter.name, 0, 0, 0, reason
+    )
+
+
+def record_import(
+    connection: Connection,
+    *,
+    artifact_id: ArtifactId,
+    adapter: Adapter,
+    result: Mapping[str, Any],
+    actor: UserId,
+) -> ImportSummary:
+    """Persist a parser result atomically. Only complete, valid output is accepted."""
+    locked = connection.execute(
+        select(Artifact.id).where(Artifact.id == artifact_id).with_for_update()
+    ).one_or_none()
+    if locked is None:
+        raise ImportRejected("artifact_unavailable")
+    artifact = get_artifact(connection, artifact_id)
+    if artifact.state is not ArtifactState.QUARANTINED:
+        raise ImportRejected(f"artifact_{artifact.state.value}")
+    _writable(connection, artifact)
+
+    status = result.get("status")
+    if status != "completed":
+        error = str(result.get("error") or "parser failed")
+        return _reject(connection, artifact, actor, adapter, f"{status}: {error}")
+    try:
+        parsed = ParsedImport.model_validate(result.get("output"))
+    except ValidationError:
+        return _reject(
+            connection, artifact, actor, adapter, "output_contract_violation"
+        )
+    if parsed.input_sha256 != artifact.sha256:
+        return _reject(connection, artifact, actor, adapter, "input_hash_mismatch")
+    version = str(result.get("version") or "unknown")[:32]
+
+    # Every address the import mentions becomes (or reuses) one stable asset.
+    seen: dict[str, list[datetime]] = {}
+    for item in parsed.observations:
+        moment = _timestamp(item.observed_at)
+        seen.setdefault(item.asset, []).extend([moment] if moment else [])
+    hosts = [host for host in parsed.hosts if isinstance(host.get("address"), str)]
+    try:
+        for host in hosts:
+            address = str(host["address"])
+            if str(ip_address(address)) != address:
+                raise ValueError("non-canonical host address")
+            observed = host.get("observed_at")
+            moment = _timestamp(observed) if isinstance(observed, str) else None
+            seen.setdefault(address, []).extend([moment] if moment else [])
+    except ValueError:
+        return _reject(
+            connection, artifact, actor, adapter, "output_contract_violation"
+        )
+
+    asset_ids: dict[str, Any] = {}
+    for address, moments in sorted(seen.items()):
+        statement = insert(Asset).values(
+            org_id=artifact.org_id,
+            engagement_id=artifact.engagement_id,
+            asset_type="ip",
+            canonical_identifier=address,
+            first_seen=min(moments) if moments else None,
+            last_seen=max(moments) if moments else None,
+        )
+        asset_ids[address] = connection.execute(
+            statement.on_conflict_do_update(
+                constraint="uq_asset_identity",
+                set_={
+                    "first_seen": func.least(
+                        Asset.first_seen, statement.excluded.first_seen
+                    ),
+                    "last_seen": func.greatest(
+                        Asset.last_seen, statement.excluded.last_seen
+                    ),
+                },
+            ).returning(Asset.id)
+        ).scalar_one()
+
+    if parsed.observations:
+        connection.execute(
+            insert(ObservationRow),
+            [
+                {
+                    "org_id": artifact.org_id,
+                    "engagement_id": artifact.engagement_id,
+                    "artifact_id": artifact.id,
+                    "asset_id": asset_ids[item.asset],
+                    "source_observation_id": item.observation_id,
+                    "parser": adapter.parser,
+                    "parser_version": version,
+                    "protocol": item.protocol,
+                    "port": item.port,
+                    "state": item.state,
+                    "service": item.service,
+                    "attributes": item.attributes,
+                    "observed_at": _timestamp(item.observed_at),
+                    "locator": item.locator,
+                }
+                for item in parsed.observations
+            ],
+        )
+
+    aliases = []
+    for host in hosts:
+        locator = str(host.get("locator") or "/")[:256]
+        names = host.get("hostnames")
+        for name in names if isinstance(names, list) else []:
+            if isinstance(name, str) and 0 < len(name) <= 253:
+                aliases.append(("hostname", name, "medium", host, locator))
+        mac = host.get("mac")
+        if isinstance(mac, str) and len(mac) == 17:
+            aliases.append(("mac", mac, "high", host, locator))
+    if aliases:
+        connection.execute(
+            insert(AssetAlias).on_conflict_do_nothing(
+                constraint="uq_asset_alias_source"
+            ),
+            [
+                {
+                    "org_id": artifact.org_id,
+                    "engagement_id": artifact.engagement_id,
+                    "asset_id": asset_ids[str(host["address"])],
+                    "alias_type": kind,
+                    "alias": value,
+                    "artifact_id": artifact.id,
+                    "locator": locator,
+                    "confidence": confidence,
+                }
+                for kind, value, confidence, host, locator in aliases
+            ],
+        )
+
+    connection.execute(
+        update(Artifact)
+        .where(Artifact.id == artifact.id)
+        .values(state=ArtifactState.ACCEPTED)
+    )
+    record_event(
+        connection,
+        org_id=artifact.org_id,
+        actor=actor,
+        action="artifact.imported",
+        object_type="artifact",
+        object_id=artifact.id,
+        reason=(
+            f"{adapter.name} v{version}: {len(asset_ids)} assets, "
+            f"{len(parsed.observations)} observations, {len(aliases)} aliases"
+        ),
+    )
+    return ImportSummary(
+        artifact.id,
+        ArtifactState.ACCEPTED,
+        adapter.name,
+        len(asset_ids),
+        len(parsed.observations),
+        len(aliases),
+    )
