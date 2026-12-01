@@ -7,7 +7,7 @@ from enum import StrEnum
 from sqlalchemy import func, select, text
 from sqlalchemy.engine import Connection
 
-from packages.database.controls import global_stop_active
+from packages.database.controls import global_stop_active, hold_global_stop_shared
 from packages.database.models import Engagement, ScopeRevision
 from packages.domain.identity import (
     EngagementId,
@@ -54,8 +54,9 @@ def authorized_scope(
     are visible. Time comes from the database clock so every check agrees.
     """
     if lock:
-        # Hold off stop (row lock) and scope decisions (advisory lock) until commit,
-        # so a check made here cannot be invalidated before the caller's write lands.
+        # Hold off stops (global advisory lock, engagement row lock) and scope decisions
+        # (advisory lock) until commit, so this check cannot go stale before the write.
+        hold_global_stop_shared(connection)
         connection.execute(
             text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
             {"key": f"sentinel.scope:{engagement_id}"},

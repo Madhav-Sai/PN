@@ -153,3 +153,18 @@ def test_spool_results_are_bounded_unlinked_and_cleaned(tmp_path, monkeypatch):
     with pytest.raises(ParseJobError):
         result(tmp_path, abandoned, timeout=0.2)
     assert not (tmp_path / "in" / abandoned).exists()
+
+
+def test_uncollected_results_are_swept(tmp_path):
+    from packages.storage.parse_jobs import sweep
+
+    for name in ("in", "work", "out"):
+        (tmp_path / name).mkdir()
+    old = tmp_path / "out" / ("a" * 32)
+    old.mkdir()
+    (old / "result.json").write_text("{}")
+    fresh = tmp_path / "out" / ("b" * 32)
+    fresh.mkdir()
+    os.utime(old, (0, 0))
+    assert sweep(tmp_path, older_than=60) == 1
+    assert not old.exists() and fresh.exists()

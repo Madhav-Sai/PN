@@ -55,12 +55,31 @@ def result(
     raise ParseJobError("parser result not available in time")
 
 
+def sweep(spool: Path, *, older_than: float = 600.0) -> int:
+    """Delete results nobody collected (for example after a caller timed out)."""
+    removed = 0
+    cutoff = time.time() - older_than
+    for entry in (spool / "out").iterdir():
+        try:
+            stale = entry.lstat().st_mtime < cutoff
+        except OSError:
+            continue
+        if stale:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
 def spool_runner(
     spool: Path, timeout: float
 ) -> Callable[[str, bytes], dict[str, object]]:
     """A parse runner backed by the isolated worker. Raises ParseJobError if unavailable."""
 
     def run(parser: str, data: bytes) -> dict[str, object]:
+        sweep(spool)
         return result(spool, submit(spool, parser, data), timeout=timeout)
 
     return run

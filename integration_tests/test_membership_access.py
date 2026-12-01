@@ -4073,3 +4073,38 @@ def test_not_applicable_and_blocked_need_rationale_and_versions_prevent_lost_upd
         ):
             with pytest.raises(ProgrammingError), connection.begin_nested():
                 connection.execute(statement)
+
+
+def test_f5_global_stop_waits_for_an_in_flight_authorized_write(client, organizations):
+    engagement, _, _ = approved_scope(client, organizations, "f5")
+    timeline = []
+    held = threading.Event()
+    release = threading.Event()
+
+    def in_flight():
+        with as_member(organizations, "lead") as (connection, _):
+            authorized_scope(connection, engagement, lock=True)
+            held.set()
+            release.wait(5)
+            timeline.append("write committed")
+
+    def operator_stop():
+        with organizations.admin.begin() as connection:
+            set_global_stop(connection, stopped=True, operator="f5", reason="Drill")
+        timeline.append("global stop")
+
+    worker = threading.Thread(target=in_flight)
+    worker.start()
+    assert held.wait(5)
+    stopper = threading.Thread(target=operator_stop)
+    stopper.start()
+    try:
+        time.sleep(1.0)
+        assert timeline == []
+        release.set()
+        worker.join(5)
+        stopper.join(5)
+        assert timeline == ["write committed", "global stop"]
+    finally:
+        with organizations.admin.begin() as connection:
+            set_global_stop(connection, stopped=False, operator="f5", reason="Done")

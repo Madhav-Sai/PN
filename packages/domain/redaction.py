@@ -56,17 +56,28 @@ class Redaction:
 
 SECRET_KEYS = (
     r"pass(?:word|wd|phrase)?|pwd|secret|client[_-]?secret|token|access[_-]?token"
-    r"|auth[_-]?token|api[_-]?key|apikey|private[_-]?key|session[_-]?id|cookie"
+    r"|auth[_-]?token|api[_-]?key|apikey|private[_-]?key|session[_-]?id|credentials?"
 )
+SECRET_WORDS = r"password|passwd|secret|token|api[_-]?key|apikey|credential"
 
-# Order matters: whole blocks first, then specific token formats, then generic assignments.
+# Order matters: whole blocks first, then specific formats, then generic assignments.
+# Every quantifier is bounded, so matching stays linear in the input size.
 PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "private_key",
         re.compile(
-            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]{0,20000}?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
+            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]{0,20000}?"
+            r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
         ),
         0,
+    ),
+    # secretsdump / hashdump: user:rid:LM:NT:::
+    (
+        "ntlm_hash",
+        re.compile(
+            r"(?m)^([^:\s]{1,256}:\d{1,10}:)([0-9A-Fa-f]{32}:[0-9A-Fa-f]{32})(:::)"
+        ),
+        2,
     ),
     ("aws_access_key_id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), 0),
     (
@@ -87,31 +98,67 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "authorization_header",
         re.compile(
-            r"(?i)\b(authorization|proxy-authorization)(\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|ntlm)\s+([^\s\"',;]{4,4096})"
+            r"(?i)\b(authorization|proxy-authorization)(\s*[:=]\s*)"
+            r"(?:bearer|basic|token|digest|negotiate|ntlm)\s+([^\s\"',;]{4,4096})"
         ),
         3,
     ),
     (
+        "cookie_header",
+        re.compile(r"(?im)^[ \t]*(?:set-)?cookie[ \t]*:[ \t]*([^\r\n]{1,8192})"),
+        1,
+    ),
+    (
         "url_credentials",
         re.compile(
-            r"(?i)\b[a-z][a-z0-9+.-]{1,20}://([^\s:/@\"']{1,256}):([^\s@/\"']{1,256})@"
+            r"(?i)\b[a-z][a-z0-9+.-]{1,20}://([^\s:/@\"']{0,256}):([^\s@/\"']{1,256})@"
         ),
         2,
     ),
     (
-        "assigned_secret",
+        "xml_secret_element",
         re.compile(
-            # Underscore and dot count as separators so db_password and API_TOKEN match.
-            rf"(?i)(?<![A-Za-z0-9])(?:{SECRET_KEYS})(?![A-Za-z0-9])"
-            rf"(\"?\s*[:=]\s*\"?)(?!\[REDACTED:)([^\s\"',;&<>]{{4,4096}})"
+            rf"(?is)<((?:[a-z0-9_.-]{{0,64}}:)?[a-z0-9_.-]{{0,64}}(?:{SECRET_WORDS})"
+            rf"[a-z0-9_.-]{{0,64}})(?:\s[^<>]{{0,512}})?>(?!\[REDACTED:)([^<]{{1,4096}})</\1>"
         ),
         2,
     ),
+    (
+        "network_device_secret",
+        re.compile(
+            r"(?im)^[ \t]*(?:enable[ \t]+(?:secret|password)"
+            r"|username[ \t]+\S{1,64}(?:[ \t]+privilege[ \t]+\d{1,2})?[ \t]+(?:secret|password)"
+            r"|snmp-server[ \t]+community)[ \t]+(?:\d[ \t]+)?(\S{1,512})"
+        ),
+        1,
+    ),
+    (
+        "cli_password",
+        re.compile(r"(?i)\bmysql(?:dump|admin)?\b[^\n]{0,512}?[ \t]-p(\S{1,256})"),
+        1,
+    ),
+    (
+        "assigned_secret_quoted",
+        re.compile(
+            rf"(?i)(?:{SECRET_KEYS})(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
+            r"(?:\"(?!\[REDACTED:)([^\"\r\n]{1,4096})\"|'(?!\[REDACTED:)([^'\r\n]{1,4096})')"
+        ),
+        -1,
+    ),
+    (
+        "assigned_secret",
+        re.compile(
+            # No left boundary so dbPassword, db_password and API_TOKEN all match.
+            rf"(?i)(?:{SECRET_KEYS})(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
+            r"(?![\"'\[])(?!\[REDACTED:)([^\s\"'<>&]{4,4096})"
+        ),
+        1,
+    ),
 )
 HIGH_ENTROPY = re.compile(r"[A-Za-z0-9+/=_-]{32,4096}")
-HEX_DIGEST = re.compile(
-    r"[0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}|[0-9a-fA-F]{128}"
-)
+LONG_DIGEST = re.compile(r"[0-9a-fA-F]{64}|[0-9a-fA-F]{128}")
+SHORT_HEX = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{40}")
+MAX_RECORDED_HITS = 10_000
 
 
 def _entropy(value: str) -> float:
@@ -119,33 +166,58 @@ def _entropy(value: str) -> float:
     return -sum(c / len(value) * math.log2(c / len(value)) for c in counts.values())
 
 
-def _line(text: str, index: int) -> int:
-    return text.count("\n", 0, index) + 1
+class _Lines:
+    """Line numbers for increasing offsets in one pass over the text."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.position = 0
+        self.line = 1
+
+    def at(self, index: int) -> int:
+        self.line += self.text.count("\n", self.position, index)
+        self.position = index
+        return self.line
 
 
 def redact_text(text: str) -> Redaction:
     hits: list[Hit] = []
+    overflow = 0
+
+    def record(hit: Hit) -> None:
+        nonlocal overflow
+        if len(hits) < MAX_RECORDED_HITS:
+            hits.append(hit)
+        else:
+            overflow += 1
+
     for kind, pattern, group in PATTERNS:
         pieces: list[str] = []
         last = 0
+        lines = _Lines(text)
         for match in pattern.finditer(text):
-            start, end = match.span(group)
+            chosen = group
+            if group == -1:  # Whichever quoting alternative matched.
+                chosen = 1 if match.group(1) is not None else 2
+            start, end = match.span(chosen)
             pieces.append(text[last:start])
-            pieces.append(f"[REDACTED:{kind}]")
+            pieces.append(f"[REDACTED:{kind.removesuffix('_quoted')}]")
             last = end
-            hits.append(Hit(kind, _line(text, start), Action.MASKED))
+            record(Hit(kind.removesuffix("_quoted"), lines.at(start), Action.MASKED))
         pieces.append(text[last:])
         text = "".join(pieces)
 
-    # Long random-looking strings may be secrets we cannot classify: flag, do not guess.
+    # Values that may be secrets but match no known format are flagged, not guessed.
+    lines = _Lines(text)
     for match in HIGH_ENTROPY.finditer(text):
         value = match.group()
-        if "REDACTED" in value or HEX_DIGEST.fullmatch(value):
-            continue  # Hashes are expected in evidence and are not credentials.
-        if _entropy(value) >= 4.0:
-            hits.append(
-                Hit("high_entropy_string", _line(text, match.start()), Action.FLAGGED)
-            )
+        if "REDACTED" in value or LONG_DIGEST.fullmatch(value):
+            continue  # SHA-256/512 digests are routine in evidence.
+        if SHORT_HEX.fullmatch(value) or _entropy(value) >= 4.0:
+            # 32/40 hex may be NT hashes or API keys as easily as MD5/SHA-1 digests.
+            record(Hit("high_entropy_string", lines.at(match.start()), Action.FLAGGED))
+    if overflow:
+        hits.append(Hit("too_many_hits", 0, Action.FLAGGED))
     hits.sort(key=lambda hit: (hit.line, hit.kind))
     return Redaction(text, tuple(hits))
 

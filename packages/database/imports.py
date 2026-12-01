@@ -24,7 +24,7 @@ from packages.database.artifacts import (
     store_derivative,
 )
 from packages.database.audit import Outcome, record_event
-from packages.database.controls import global_stop_active
+from packages.database.controls import global_stop_active, hold_global_stop_shared
 from packages.database.models import (
     Artifact,
     Asset,
@@ -78,6 +78,7 @@ def _writable(
     )
     if lock:
         # A stop or scope decision cannot commit between this check and the import.
+        hold_global_stop_shared(connection)
         connection.execute(
             text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
             {"key": f"sentinel.scope:{artifact.engagement_id}"},

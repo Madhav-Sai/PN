@@ -138,3 +138,53 @@ def test_redaction_is_linear_on_hostile_input():
     started = time.monotonic()
     redact_text(hostile)
     assert time.monotonic() - started < 5
+
+
+NT = filler("nt", 32, "0123456789abcdef")
+LM = filler("lm", 32, "0123456789abcdef")
+SPACED = "correct horse " + filler("spaced", 10, MIXED)
+
+
+@pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        (f"Administrator:500:{LM}:{NT}:::", NT),
+        (f"Administrator:500:{LM}:{NT}:::", LM),
+        (f"<config><password>{PASSWORD}</password></config>", PASSWORD),
+        (f'<ns:apiKey type="x">{PASSWORD}</ns:apiKey>', PASSWORD),
+        (f'password = "{SPACED}"', SPACED),
+        (f"password='{SPACED}'", SPACED),
+        (f"password=ab;{PASSWORD}", PASSWORD),
+        (f"password=ab,{PASSWORD}", PASSWORD),
+        (f"username admin password 0 {PASSWORD}", PASSWORD),
+        (f"username admin privilege 15 secret 5 $1${PASSWORD}", PASSWORD),
+        (f"enable secret 5 $1${PASSWORD}", PASSWORD),
+        (f"snmp-server community {PASSWORD} RO", PASSWORD),
+        (f"Cookie: a=1; sessid={PASSWORD}", PASSWORD),
+        (f"dbPassword={PASSWORD}", PASSWORD),
+        (f"https://:{PASSWORD}@192.0.2.10/", PASSWORD),
+        (f"mysql -h 192.0.2.10 -u root -p{PASSWORD} app", PASSWORD),
+    ],
+)
+def test_review_finding_f2_formats_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, line
+
+
+def test_short_hex_runs_are_flagged_long_digests_kept():
+    result = redact_text(f"api_value {NT}\nsha256 {hashlib.sha256(b'x').hexdigest()}\n")
+    assert [h.kind for h in result.hits] == ["high_entropy_string"]
+    assert result.ambiguous and result.hits[0].line == 1
+
+
+def test_redaction_scales_linearly_with_many_hits():
+    import time
+
+    big = "".join(f"password={PASSWORD}{i}\n" for i in range(300_000))  # ~7 MB
+    started = time.monotonic()
+    result = redact_text(big)
+    elapsed = time.monotonic() - started
+    assert PASSWORD not in result.text
+    assert len(result.hits) == 10_001  # Capped, with a too_many_hits flag.
+    assert result.ambiguous
+    assert elapsed < 30, elapsed
