@@ -658,3 +658,15 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - `packages/ai/router.py` `ModelRouter`: the local slot accepts only local providers and the cloud slot only remote ones. With a local provider, only that provider is tried. A `ProviderError` or any response that did not finish with `stop` returns rule-only mode (`degraded`, with a reason such as `ollama_unavailable` or `mock_length`). Cloud is considered only when no local provider is configured, cloud is enabled, this request is approved and the data is not restricted. Otherwise the result is rule-only with `no_provider`, `cloud_not_approved` or `restricted_data`.
 - Tests: `tests/test_model_router.py` (8). A spy cloud provider received zero calls on a local outage or truncation, even with cloud enabled and approved. Each missing condition blocks cloud, cloud runs only when all hold, and slot typing is enforced. `scripts/check.sh` exited 0.
 - Next task: M4-06 data classification and outbound policy.
+
+## 2026-12-01 — M4-06 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `aa43e31`.
+- Acceptance: restricted or unauthorized inputs never leave the approved boundary.
+- `packages/ai/outbound.py` `prepare_outbound` is the only path to a remote provider.
+  - It requires the engagement policy to allow cloud (off by default), data that is not restricted and within the policy's classification ceiling (a policy can never allow restricted data), every untrusted message to redact without ambiguity, and a human-approved SHA-256 digest of the exact redacted payload.
+  - It returns the redacted request and the masked count, or a refusal with reasons. Local providers stay inside the boundary.
+  - `ModelRouter` applies the gate on its cloud path and returns rule-only mode with the refusal reason.
+- Tests: `tests/test_outbound_policy.py` and the updated router test (15). An approved payload is sent with the AWS key and password masked and the host kept, and a spy provider confirms what it received. Policy-off, restricted, above-ceiling and ambiguous payloads never reach the spy. A missing or mismatched approval is refused, and restricted cannot be configured as allowed. `scripts/check.sh` exited 0.
+- Limitations: the approval digest is passed by the caller. Binding it to the M1-12 one-time approval for `cloud_processing` comes with the cloud adapter (M8-14). The policy evaluator still disables `cloud_processing` entirely.
+- Next task: M4-07 provider budget ledger and reservations.

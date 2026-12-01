@@ -278,6 +278,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-06 — Implement data classification and outbound policy**
   - Dependency: M4-05
   - Acceptance: Restricted/unauthorized inputs never leave approved boundary.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-07 — Create provider budget ledger and reservations**
   - Dependency: M4-06

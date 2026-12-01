@@ -10,6 +10,7 @@ from packages.ai.contracts import (
     Usage,
 )
 from packages.ai.mock import MockProvider
+from packages.ai.outbound import OutboundPolicy, prepare_outbound
 from packages.ai.router import Mode, ModelRouter
 
 
@@ -92,8 +93,15 @@ def test_cloud_needs_enablement_approval_and_unrestricted_data(
 
 def test_cloud_runs_only_when_every_condition_holds():
     cloud = SpyCloud()
-    routed = ModelRouter(None, cloud, cloud_enabled=True).run(
-        request(), cloud_approved=True
+    policy = OutboundPolicy(cloud_allowed=True, max_classification="confidential")
+    digest = prepare_outbound(request(), policy, approved_digest=None).digest
+    router = ModelRouter(None, cloud, cloud_enabled=True)
+    assert (
+        router.run(request(), cloud_approved=True).reason
+        == "cloud_not_allowed_by_policy"
+    )
+    routed = router.run(
+        request(), cloud_approved=True, policy=policy, approved_digest=digest
     )
     assert routed.mode is Mode.MODEL and cloud.calls == 1
 

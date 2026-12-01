@@ -15,6 +15,7 @@ from packages.ai.contracts import (
     Provider,
     ProviderError,
 )
+from packages.ai.outbound import OutboundPolicy, prepare_outbound
 
 
 class Mode(StrEnum):
@@ -50,7 +51,14 @@ class ModelRouter:
         self.cloud = cloud
         self.cloud_enabled = cloud_enabled and cloud is not None
 
-    def run(self, request: ModelRequest, *, cloud_approved: bool = False) -> Routed:
+    def run(
+        self,
+        request: ModelRequest,
+        *,
+        cloud_approved: bool = False,
+        policy: OutboundPolicy | None = None,
+        approved_digest: str | None = None,
+    ) -> Routed:
         if self.local is not None:
             return self._attempt(self.local, request)
         if (
@@ -59,7 +67,12 @@ class ModelRouter:
             and cloud_approved
             and request.classification != "restricted"
         ):
-            return self._attempt(self.cloud, request)
+            decision = prepare_outbound(
+                request, policy or OutboundPolicy(), approved_digest=approved_digest
+            )
+            if not decision.allowed or decision.request is None:
+                return Routed(Mode.RULE_ONLY, decision.reasons[0])
+            return self._attempt(self.cloud, decision.request)
         reason = "no_provider"
         if self.cloud is not None and request.classification == "restricted":
             reason = "restricted_data"
