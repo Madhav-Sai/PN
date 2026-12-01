@@ -59,6 +59,7 @@ class DraftBody(BaseModel):
     evidence: Annotated[list[EvidenceBody], Field(max_length=200)] = Field(
         default_factory=list
     )
+    uncertainty: Literal["low", "medium", "high", "unknown"] = "unknown"
 
 
 class FindingOut(BaseModel):
@@ -77,8 +78,10 @@ class FindingOut(BaseModel):
     revision: int
     created_by: UUID
     created_at: datetime
+    uncertainty: str
     instances: list[dict[str, object]] = []
     evidence: list[dict[str, object]] = []
+    conflicts: dict[str, object] | None = None
 
 
 def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
@@ -122,6 +125,7 @@ def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                     summary=body.summary,
                     cwe=body.cwe,
                     check_id=body.check_id,
+                    uncertainty=body.uncertainty,
                     instances=[
                         InstanceInput(i.asset_id, i.service_id) for i in body.instances
                     ],

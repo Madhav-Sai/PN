@@ -61,7 +61,11 @@ ROLE_PERMISSIONS = {
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),
     MembershipRole.REVIEWER: frozenset(
-        {Permission.READ_ORGANIZATION, Permission.DECIDE_APPROVAL}
+        {
+            Permission.READ_ORGANIZATION,
+            Permission.DECIDE_APPROVAL,
+            Permission.READ_FINDINGS,
+        }
     ),
     MembershipRole.CLIENT: frozenset(),
 }

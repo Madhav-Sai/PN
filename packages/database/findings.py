@@ -1,5 +1,6 @@
 """Draft findings with affected instances and cited evidence. Drafts are never confirmed."""
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
@@ -8,6 +9,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection
 
 from packages.database.audit import record_event
+from packages.database.inventory import service_labels
 from packages.database.models import (
     AdvisoryMatch,
     EvidenceLink,
@@ -48,6 +50,7 @@ def draft_finding(
     evidence: list[EvidenceInput],
     cwe: str | None = None,
     check_id: UUID | None = None,
+    uncertainty: Literal["low", "medium", "high", "unknown"] = "unknown",
 ) -> UUID:
     """A draft with supporting evidence is a candidate; without it, it needs evidence."""
     status = (
@@ -66,6 +69,7 @@ def draft_finding(
             cwe=cwe,
             check_id=check_id,
             origin=origin,
+            uncertainty=uncertainty,
             created_by=actor,
         )
         .returning(Finding.id)
@@ -139,10 +143,55 @@ def finding_detail(
         .where(EvidenceLink.finding_id == finding_id)
         .order_by(EvidenceLink.created_at, EvidenceLink.id)
     ).mappings()
+    evidence_rows = [dict(row) for row in evidence]
+    instance_rows = [dict(row) for row in instances]
+    relations = Counter(row["relation"] for row in evidence_rows)
+    # Every service label disagreement on an affected service is shown as well.
+    label_conflicts = []
+    for instance in instance_rows:
+        if instance["service_id"] is None:
+            continue
+        labels = service_labels(connection, instance["service_id"])
+        if len(labels) > 1:
+            label_conflicts.append(
+                {
+                    "service_id": instance["service_id"],
+                    "labels": [
+                        {
+                            "name": label.name,
+                            "product": label.product,
+                            "version": label.version,
+                        }
+                        for label in labels
+                    ],
+                }
+            )
+    advisory_bases = sorted(
+        {
+            row.basis
+            for row in connection.execute(
+                select(AdvisoryMatch.basis).where(
+                    AdvisoryMatch.finding_id == finding_id
+                )
+            )
+        }
+    )
     return {
         **dict(finding),
-        "instances": [dict(row) for row in instances],
-        "evidence": [dict(row) for row in evidence],
+        "instances": instance_rows,
+        "evidence": evidence_rows,
+        "conflicts": {
+            "supporting": relations["supports"],
+            "contradicting": relations["contradicts"],
+            "contradictions": [
+                row for row in evidence_rows if row["relation"] == "contradicts"
+            ],
+            "service_label_conflicts": label_conflicts,
+            "advisory_bases": advisory_bases,
+            "has_conflicts": bool(
+                relations["contradicts"] or label_conflicts or len(advisory_bases) > 1
+            ),
+        },
     }
 
 

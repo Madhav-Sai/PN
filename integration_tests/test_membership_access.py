@@ -4492,3 +4492,107 @@ def test_configuration_evidence_allows_independent_confirmation(
             select(Finding.status, Finding.reviewed_at).where(Finding.id == finding_id)
         ).one()
     assert row.status == "confirmed" and row.reviewed_at is not None
+
+
+# --- M3-08 contradictions and uncertainty ------------------------------------
+
+
+def test_conflicting_evidence_is_visible_to_the_reviewer(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "conflicts", SCOPE_TARGETS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    for data in (
+        SYNTHETIC_FIXTURE,
+        synthetic("2026-01-16T10:00:00Z", [endpoint("plain-http", "http")]),
+    ):
+        artifact = uploaded(
+            upload_client, headers, engagement, data, "application/json"
+        )
+        assert (
+            run_import(
+                upload_client, headers, artifact, "synthetic_network_v1"
+            ).status_code
+            == 200
+        )
+    items = upload_client.get(
+        f"/v1/engagements/{engagement}/assets", headers=plain
+    ).json()["items"]
+    host = next(i for i in items if i["canonical_identifier"] == "192.0.2.10")
+    service = upload_client.get(f"/v1/assets/{host['id']}", headers=plain).json()[
+        "services"
+    ][0]
+    by_source = {o["source_observation_id"]: o for o in service["observations"]}
+
+    def link(observation, relation):
+        return {
+            "artifact_id": observation["artifact_id"],
+            "observation_id": observation["id"],
+            "locator": observation["locator"],
+            "relation": relation,
+        }
+
+    body = {
+        "title": "Legacy TLS accepted on the gateway",
+        "category": "encryption",
+        "summary": "Configuration shows legacy TLS; a later scan reports plain HTTP instead.",
+        "uncertainty": "high",
+        "instances": [{"asset_id": host["id"], "service_id": service["id"]}],
+        "evidence": [
+            link(by_source["tls-configuration"], "supports"),
+            link(by_source["plain-http"], "contradicts"),
+            link(by_source["tls-service-banner"], "context"),
+        ],
+    }
+    created = upload_client.post(
+        f"/v1/engagements/{engagement}/findings", json=body, headers=plain
+    )
+    assert created.status_code == 201, created.text
+    finding = created.json()
+    assert finding["uncertainty"] == "high"
+    bad = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json={**body, "uncertainty": "certain"},
+        headers=plain,
+    )
+    assert bad.status_code == 422
+
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        seen = upload_client.get(f"/v1/findings/{finding['id']}", headers=reviewer)
+        assert seen.status_code == 200, seen.text
+        conflicts = seen.json()["conflicts"]
+        assert conflicts["has_conflicts"] is True
+        assert (conflicts["supporting"], conflicts["contradicting"]) == (1, 1)
+        assert (
+            conflicts["contradictions"][0]["observation_id"]
+            == by_source["plain-http"]["id"]
+        )
+        (label_conflict,) = conflicts["service_label_conflicts"]
+        assert sorted(label["name"] for label in label_conflict["labels"]) == [
+            "http",
+            "https",
+        ]
+        # Reviewers see findings, not the raw inventory or the drafting API.
+        assert (
+            upload_client.get(
+                f"/v1/engagements/{engagement}/assets", headers=reviewer
+            ).status_code
+            == 403
+        )
+        assert (
+            upload_client.post(
+                f"/v1/engagements/{engagement}/findings", json=body, headers=reviewer
+            ).status_code
+            == 403
+        )
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert (
+            upload_client.get(
+                f"/v1/findings/{finding['id']}", headers=analyst
+            ).status_code
+            == 403
+        )

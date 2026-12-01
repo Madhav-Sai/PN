@@ -549,3 +549,13 @@ With the owner's standing direction, work continues to M3.
 - Tests: `tests/test_advisories.py` (13). Database (2): a banner-only service gives `version_only`, observed product "Example Gateway" and version "1.0". Confirmation by an independent reviewer with a reason and supporting evidence is still refused (23514), the finding stays `candidate`, and the match cannot be edited. With the fixture's configuration observation the basis is `configuration`, and the same confirmation succeeds with a database time. `scripts/check.sh` exited 0, and `scripts/check-db.sh` passed 109.
 - Limitations: no API endpoint for advisory linking yet (with the review screens, M3-13). A real advisory source needs the curated knowledge pipeline (M4-09/M4-10). Version comparison handles dotted numeric versions only and treats anything else as unknown.
 - Next task: M3-08 contradiction and uncertainty fields.
+
+## 2026-12-01 — M3-08 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `a6328f7`.
+- Acceptance: conflicting evidence is visible to the reviewer.
+- Migration `0023_finding_uncertainty` adds `uncertainty` (low, medium, high or unknown) to findings, settable when drafting. Reviewers (the org-wide deciding role, ADR-014) get read-only RLS access to findings, instances, evidence links, advisory matches and the normalized evidence they cite (observations, services, assets). Raw artifacts, uploads, previews and downloads stay lead-only, and the reviewer's API permissions add only `read_findings`.
+- The finding detail now carries `conflicts`: counts of supporting and contradicting links, the contradicting links themselves, service-label conflicts on affected services (via `service_labels`), the distinct advisory bases, and `has_conflicts`.
+- Found while testing: reviewers could not see observations, so label conflicts silently came back empty for them. Fixed by the normalized-evidence read access above.
+- Tests: `scripts/check-db.sh` passed 110. A finding with supporting, contradicting and context evidence on a service labelled both https and http shows 1/1, the contradiction and the label conflict to a reviewer. Reviewers still get 403 for inventory and drafting, analysts 403, and an invalid uncertainty 422. `scripts/check.sh` exited 0.
+- Next task: M3-09 duplicate suggestion and manual merge.

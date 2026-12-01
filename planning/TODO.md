@@ -216,6 +216,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-08 — Add contradiction and uncertainty fields**
   - Dependency: M3-07
   - Acceptance: Conflicting evidence visible to reviewer.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-09 — Implement duplicate suggestion and manual merge**
   - Dependency: M3-08

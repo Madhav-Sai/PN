@@ -28,7 +28,7 @@ EXPECTED = {
         "read_findings",
     },
     MembershipRole.ANALYST: {"read_organization"},
-    MembershipRole.REVIEWER: {"read_organization", "decide_approval"},
+    MembershipRole.REVIEWER: {"read_organization", "decide_approval", "read_findings"},
     MembershipRole.CLIENT: set(),
 }
 
