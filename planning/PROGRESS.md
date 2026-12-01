@@ -497,3 +497,19 @@ With the owner's standing direction, work continues to M3.
 - Tests: `tests/test_methodology.py` (14). `scripts/check.sh` exited 0 with 316 unit tests, and `scripts/check-db.sh` passed 101.
 - Limitations: the catalog is not yet stored per engagement, and statuses arrive in M3-03. The catalog wording should be reviewed by the owner (a penetration tester) before client use.
 - Next task: M3-03 applicability and status rules.
+
+## 2026-12-01 — M3-03 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `814911b`.
+- Acceptance: not-applicable requires reviewer rationale, and blocked remains incomplete.
+- Migration `0020_methodology_checks` adds per-engagement checks pinned to catalog name, version and SHA-256 and to the check version, targeting the engagement, an asset or a service. They are unique per target (`NULLS NOT DISTINCT`).
+- Database rules: `not_applicable` and `blocked` need a rationale of at least 10 characters. Every non-pending status needs a decider, who must be the caller, and the decision time is set by the database. The identity is immutable. Each change must bump `version` by exactly one, or it fails with 40001, so stale updates cannot overwrite each other. Rows cannot be deleted.
+- Service and API: `POST /v1/engagements/{id}/checks/sync` plans checks from the current in-scope inventory only (effective scope) using each service's current observation. It is idempotent and audited as `checks.synced`. `GET /v1/engagements/{id}/checks` filters by status. `POST /v1/checks/{id}/status {status, rationale, version}` gives 422 `rationale_required`, 409 `stale_version` or 404, and is audited as `check.status_changed`. Lead-only permissions (`manage_checks`, `read_checks`). The catalog now ships in the API image (`.dockerignore` and Dockerfile).
+- Also fixed: insert counts with `ON CONFLICT DO NOTHING` returned −1 per statement. Sync and the relationship count in import audit text now count `RETURNING` rows.
+- Tests: `scripts/check-db.sh` passed 103, including 2 new. 12 checks are planned for the two in-scope assets plus the engagement-level segmentation check, with none for out-of-scope or excluded hosts, and a repeat sync creates 0. Rationale is enforced for both statuses, versioning catches the stale write, pending clears the decider, and filters work. Unknown checks give 404 and unknown statuses 422, analyst 403, foreign tenant 404. Direct database writes are refused for a missing rationale (23514), a forged decider (42501), a stale version (40001), and identity changes and deletes. `scripts/check.sh` exited 0.
+
+## 2026-12-01 — Second independent review (R1–R7 fixes, M2-13 to M2-16)
+
+- The reviewer worked on a clean snapshot of `06d37fe` (302 unit and 100 database tests passed). It judged R1–R7 resolved and accepted M2-14, M2-15 and M2-16. M1-12, M2-05, M2-09, M2-11, M2-14, M2-15 and M2-16 are marked Done.
+- M2-13 was not accepted. F1: redaction time is quadratic in hit count (`_line` rescans the text; 5.4 MB took 226 s). F2: common credential forms leak: XML elements, quoted values with spaces, values with `;` or `,`, Cisco `password 0` / `secret 5`, later cookies, camelCase keys, empty-user URL credentials, `mysql -p`, and NTLM/LM hashes and hex API keys exempted as "digests". Fixes follow next.
+- Low findings: F3 (ambiguous redacted copies are downloadable; leads can download originals anyway), F4 (a worker result for a timed-out job stays in the spool), F5 (the global stop is not serialized by the R5 locks), F6 (download token in the URL path; failed redemptions are not audited).

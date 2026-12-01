@@ -63,6 +63,7 @@ from packages.database.models import (
     GlobalControlEvent,
     ImportAttempt,
     Membership,
+    MethodologyCheck,
     Organization,
     Relationship,
     ScopeRevision,
@@ -3919,3 +3920,156 @@ def test_g2_golden_fixtures_end_to_end(upload_client, organizations, artifact_st
                 ).hexdigest()
                 == digest
             )
+
+
+# --- M3-03 methodology check status rules ------------------------------------
+
+
+def checks_engagement(client, organizations, key):
+    headers = draft_session(client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        client, headers, key, SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(client, headers, xml, "nmap_xml").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    return engagement, plain
+
+
+def list_checks(client, plain, engagement, **params):
+    response = client.get(
+        f"/v1/engagements/{engagement}/checks", params=params, headers=plain
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_checks_are_planned_for_in_scope_targets_only_and_sync_is_idempotent(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "checks-plan")
+    synced = upload_client.post(
+        f"/v1/engagements/{engagement}/checks/sync", headers=plain
+    )
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["created"] == 12
+    assert synced.json()["catalog"] == "pn-network-review 1.0.0"
+    again = upload_client.post(
+        f"/v1/engagements/{engagement}/checks/sync", headers=plain
+    )
+    assert again.json()["created"] == 0
+
+    checks = list_checks(upload_client, plain, engagement)
+    assert len(checks) == 12 and {c["status"] for c in checks} == {"pending"}
+    assets = {
+        item["id"]: item["canonical_identifier"]
+        for item in upload_client.get(
+            f"/v1/engagements/{engagement}/assets", headers=plain
+        ).json()["items"]
+    }
+    targeted = {assets[c["asset_id"]] for c in checks if c["asset_id"]}
+    assert targeted == {"192.0.2.10", "2001:db8::20"}  # Never out of scope or excluded.
+    assert [c["check_id"] for c in checks if c["asset_id"] is None] == ["NET-SEG-001"]
+    assert all(
+        len(c["catalog_version"]) and c["check_version"] == "1.0.0" for c in checks
+    )
+
+
+def test_not_applicable_and_blocked_need_rationale_and_versions_prevent_lost_updates(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "checks-rules")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    checks = list_checks(upload_client, plain, engagement)
+    first, second = checks[0], checks[1]
+
+    def set_status(check, status, version, rationale=None, headers=plain):
+        body = {"status": status, "version": version}
+        if rationale is not None:
+            body["rationale"] = rationale
+        return upload_client.post(
+            f"/v1/checks/{check['id']}/status", json=body, headers=headers
+        )
+
+    for status in ("not_applicable", "blocked"):
+        missing = set_status(first, status, 1)
+        assert missing.status_code == 422
+        assert missing.json()["detail"]["code"] == "rationale_required"
+        assert set_status(first, status, 1, "too short").status_code == 422
+
+    blocked = set_status(first, "blocked", 1, "Host was offline during the window")
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json()["status"] == "blocked" and blocked.json()["version"] == 2
+    assert blocked.json()["decided_by"] == str(organizations.people["lead"])
+    assert blocked.json()["decided_at"] is not None
+    stale = set_status(first, "pass", 1)
+    assert (
+        stale.status_code == 409 and stale.json()["detail"]["code"] == "stale_version"
+    )
+    assert set_status(first, "pass", 2).json()["status"] == "pass"
+    reopened = set_status(first, "pending", 3).json()
+    assert (reopened["decided_by"], reopened["decided_at"]) == (None, None)
+    na = set_status(second, "not_applicable", 1, "Service is a lab decoy per client")
+    assert na.json()["status"] == "not_applicable"
+    assert (
+        len(list_checks(upload_client, plain, engagement, status="not_applicable")) == 1
+    )
+    assert set_status({"id": uuid4()}, "pass", 1).status_code == 404
+    assert (
+        upload_client.post(
+            f"/v1/checks/{first['id']}/status",
+            json={"status": "confirmed", "version": 4},
+            headers=plain,
+        ).status_code
+        == 422
+    )
+
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert set_status(first, "pass", 4, headers=analyst).status_code == 403
+        assert (
+            upload_client.get(
+                f"/v1/engagements/{engagement}/checks", headers=analyst
+            ).status_code
+            == 403
+        )
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead") as foreign:
+        own = {**foreign, "X-Organization-ID": str(organizations.unrelated)}
+        assert set_status(first, "pass", 4, headers=own).status_code == 404
+        assert (
+            upload_client.get(
+                f"/v1/engagements/{engagement}/checks", headers=own
+            ).status_code
+            == 404
+        )
+
+    check_id = UUID(first["id"])
+    with as_member(organizations, "lead") as (connection, _):
+        version = connection.scalar(
+            select(MethodologyCheck.version).where(MethodologyCheck.id == check_id)
+        )
+        for values, code in (
+            (
+                {
+                    "status": "not_applicable",
+                    "decided_by": organizations.people["lead"],
+                },
+                "23514",
+            ),
+            ({"status": "pass", "decided_by": organizations.people["owner"]}, "42501"),
+            ({"status": "pass", "decided_by": organizations.people["lead"]}, "40001"),
+        ):
+            with pytest.raises(Exception) as refused, connection.begin_nested():
+                connection.execute(
+                    update(MethodologyCheck)
+                    .where(MethodologyCheck.id == check_id)
+                    .values(**values, version=version + (0 if code == "40001" else 1))
+                )
+            assert refused.value.orig.sqlstate == code
+        for statement in (
+            update(MethodologyCheck).values(check_id="NET-XXX-999"),
+            delete(MethodologyCheck),
+        ):
+            with pytest.raises(ProgrammingError), connection.begin_nested():
+                connection.execute(statement)

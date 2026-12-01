@@ -86,10 +86,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M1-10
   - Acceptance: Table-driven default deny, role/scope/data checks pass.
 
-- [ ] **M1-12 — Create approval schema and exact-input binding**
+- [x] **M1-12 — Create approval schema and exact-input binding**
   - Dependency: M1-11
   - Acceptance: Stale, changed or replayed approval rejected.
-  - Status: Verified, awaiting review
 
 - [x] **M1-13 — Implement audit event service**
   - Dependency: M1-12
@@ -121,10 +120,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M2-03
   - Acceptance: Expected output deterministic across repeated imports.
 
-- [ ] **M2-05 — Build Nmap XML import adapter**
+- [x] **M2-05 — Build Nmap XML import adapter**
   - Dependency: M2-04
   - Acceptance: Host/service fixture parsed; external entities disabled.
-  - Status: Verified, awaiting review
 
 - [x] **M2-06 — Implement manual evidence import**
   - Dependency: M2-05
@@ -140,19 +138,17 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Versioned fixture passes; otherwise explicitly mark blocked.
   - Status: Blocked: depends on M2-07 ScanRunner inspection
 
-- [ ] **M2-09 — Normalize scoped assets and aliases**
+- [x] **M2-09 — Normalize scoped assets and aliases**
   - Dependency: M2-08
   - Acceptance: Duplicate observations preserve provenance and stable asset IDs.
-  - Status: Verified, awaiting review
 
 - [x] **M2-10 — Normalize services and relationships**
   - Dependency: M2-09
   - Acceptance: Ports/protocols correct; conflicting labels retained.
 
-- [ ] **M2-11 — Quarantine out-of-scope observations**
+- [x] **M2-11 — Quarantine out-of-scope observations**
   - Dependency: M2-10
   - Acceptance: No automatic scope expansion; review status visible.
-  - Status: Verified, awaiting review
 
 - [x] **M2-12 — Add immutable originals and derived records**
   - Dependency: M2-11
@@ -163,20 +159,17 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Known token/secret fixtures masked; ambiguity flagged.
   - Status: Verified, awaiting review
 
-- [ ] **M2-14 — Create artifact access/download endpoint**
+- [x] **M2-14 — Create artifact access/download endpoint**
   - Dependency: M2-13
   - Acceptance: Cross-tenant and expired access denied.
-  - Status: Verified, awaiting review
 
-- [ ] **M2-15 — Implement parser error and retry behavior**
+- [x] **M2-15 — Implement parser error and retry behavior**
   - Dependency: M2-14
   - Acceptance: Truncated input never reported as complete.
-  - Status: Verified, awaiting review
 
-- [ ] **M2-16 — Build inventory list/detail API**
+- [x] **M2-16 — Build inventory list/detail API**
   - Dependency: M2-15
   - Acceptance: Pagination, filters and source timestamps tested.
-  - Status: Verified, awaiting review
 
 - [ ] **M2-17 — Run G2 with golden fixtures**
   - Dependency: M2-16
@@ -198,6 +191,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-03 — Implement applicability and status rules**
   - Dependency: M3-02
   - Acceptance: Not-applicable requires reviewer rationale; blocked remains incomplete.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-04 — Compute coverage deterministically**
   - Dependency: M3-03

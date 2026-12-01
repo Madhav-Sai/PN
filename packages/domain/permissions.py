@@ -25,6 +25,8 @@ class Permission(StrEnum):
     DOWNLOAD_ARTIFACT = "download_artifact"
     READ_INVENTORY = "read_inventory"
     REVIEW_SCOPE = "review_scope"
+    MANAGE_CHECKS = "manage_checks"
+    READ_CHECKS = "read_checks"
 
 
 ROLE_PERMISSIONS = {
@@ -49,6 +51,8 @@ ROLE_PERMISSIONS = {
             Permission.DOWNLOAD_ARTIFACT,
             Permission.READ_INVENTORY,
             Permission.REVIEW_SCOPE,
+            Permission.MANAGE_CHECKS,
+            Permission.READ_CHECKS,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),

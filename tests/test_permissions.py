@@ -22,6 +22,8 @@ EXPECTED = {
         "download_artifact",
         "read_inventory",
         "review_scope",
+        "manage_checks",
+        "read_checks",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {"read_organization", "decide_approval"},

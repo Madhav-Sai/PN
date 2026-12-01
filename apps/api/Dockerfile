@@ -8,6 +8,6 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     if [ -s /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
     cp /source/pyproject.toml /source/uv.lock ./ && \
     uv sync --locked --no-dev --no-install-project --no-cache && \
-    cp -R /source/apps /source/packages ./ && chmod -R a+rX apps packages
+    cp -R /source/apps /source/packages /source/methodologies ./ && chmod -R a+rX apps packages methodologies
 USER 10001:10001
 CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

@@ -14,3 +14,9 @@ packages/**
 !apps/parser/
 apps/parser/*
 !apps/parser/*.py
+!methodologies/
+methodologies/*
+!methodologies/SHA256SUMS
+!methodologies/*/
+methodologies/*/*
+!methodologies/*/*.json

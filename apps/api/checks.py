@@ -1,0 +1,159 @@
+"""Methodology check planning, listing and status decisions."""
+
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+
+from apps.api.access import organization_access
+from apps.api.auth import PRIVATE_HEADERS
+from apps.api.engagements import OrgHeader
+from packages.auth.store import AuthStore
+from packages.database.checks import (
+    CheckRejected,
+    CheckStatus,
+    decide_check,
+    sync_checks,
+)
+from packages.database.models import Engagement, MethodologyCheck
+from packages.domain.identity import EngagementId
+from packages.domain.methodology import LoadedCatalog
+from packages.domain.permissions import Permission
+
+
+class CheckOut(BaseModel):
+    id: UUID
+    catalog_name: str
+    catalog_version: str
+    check_id: str
+    check_version: str
+    asset_id: UUID | None
+    service_id: UUID | None
+    status: CheckStatus
+    rationale: str | None
+    decided_by: UUID | None
+    decided_at: datetime | None
+    version: int
+
+
+class SyncResult(BaseModel):
+    created: int
+    catalog: str
+    catalog_sha256: str
+
+
+class StatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: CheckStatus
+    rationale: Annotated[str, Field(max_length=2000)] | None = None
+    version: Annotated[int, Field(ge=1)]
+
+
+CONFLICTS = {"stale_version": 409, "rationale_required": 422, "check_unavailable": 404}
+
+
+def checks_router(
+    store: AuthStore, engine: Engine, origin: str, catalog: LoadedCatalog
+) -> APIRouter:
+    router = APIRouter()
+
+    def require_engagement(connection: object, engagement_id: EngagementId) -> None:
+        if (
+            connection.scalar(  # type: ignore[attr-defined]
+                select(Engagement.id).where(Engagement.id == engagement_id)
+            )
+            is None
+        ):
+            raise HTTPException(404, "engagement unavailable", headers=PRIVATE_HEADERS)
+
+    @router.post("/v1/engagements/{engagement_id}/checks/sync")
+    def sync(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        org_id: OrgHeader,
+    ) -> SyncResult:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.MANAGE_CHECKS, csrf_origin=origin
+        ) as (connection, access, principal):
+            require_engagement(connection, engagement_id)
+            created = sync_checks(
+                connection,
+                org_id=access.org_id,
+                engagement_id=engagement_id,
+                loaded=catalog,
+                actor=principal.id,
+            )
+        return SyncResult(
+            created=created,
+            catalog=f"{catalog.catalog.name} {catalog.catalog.version}",
+            catalog_sha256=catalog.sha256,
+        )
+
+    @router.get("/v1/engagements/{engagement_id}/checks")
+    def listing(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        org_id: OrgHeader,
+        status: CheckStatus | None = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 200,
+        after: UUID | None = None,
+    ) -> list[CheckOut]:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_CHECKS
+        ) as (connection, _, _):
+            require_engagement(connection, engagement_id)
+            query = select(*MethodologyCheck.__table__.columns).where(
+                MethodologyCheck.engagement_id == engagement_id
+            )
+            if status is not None:
+                query = query.where(MethodologyCheck.status == status)
+            if after is not None:
+                query = query.where(MethodologyCheck.id > after)
+            rows = connection.execute(query.order_by(MethodologyCheck.id).limit(limit))
+            return [CheckOut.model_validate(row) for row in rows.mappings()]
+
+    @router.post("/v1/checks/{check_id}/status")
+    def decide(
+        request: Request,
+        response: Response,
+        check_id: UUID,
+        body: StatusInput,
+        org_id: OrgHeader,
+    ) -> CheckOut:
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.MANAGE_CHECKS,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                row = decide_check(
+                    connection,
+                    org_id=access.org_id,
+                    check_id=check_id,
+                    status=body.status,
+                    rationale=body.rationale,
+                    expected_version=body.version,
+                    actor=principal.id,
+                )
+        except CheckRejected as rejected:
+            raise HTTPException(
+                CONFLICTS.get(rejected.reason, 409),
+                {"detail": "status change refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return CheckOut.model_validate(row)
+
+    return router

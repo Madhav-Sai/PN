@@ -733,3 +733,62 @@ class ImportAttempt(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class MethodologyCheck(Base):
+    __tablename__ = "methodology_checks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "asset_id"],
+            [
+                "sentinel.assets.org_id",
+                "sentinel.assets.engagement_id",
+                "sentinel.assets.id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "service_id"],
+            [
+                "sentinel.services.org_id",
+                "sentinel.services.engagement_id",
+                "sentinel.services.id",
+            ],
+        ),
+        UniqueConstraint(
+            "engagement_id",
+            "catalog_name",
+            "check_id",
+            "asset_id",
+            "service_id",
+            name="uq_methodology_check_target",
+            postgresql_nulls_not_distinct=True,
+        ),
+        UniqueConstraint(
+            "org_id", "engagement_id", "id", name="uq_methodology_check_binding"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    catalog_name: Mapped[str] = mapped_column(String(64))
+    catalog_version: Mapped[str] = mapped_column(String(16))
+    catalog_sha256: Mapped[str] = mapped_column(String(64))
+    check_id: Mapped[str] = mapped_column(String(32))
+    check_version: Mapped[str] = mapped_column(String(16))
+    asset_id: Mapped[UUID | None] = mapped_column(Uuid())
+    service_id: Mapped[UUID | None] = mapped_column(Uuid())
+    status: Mapped[str] = mapped_column(String(14), server_default="pending")
+    rationale: Mapped[str | None] = mapped_column(String(2000))
+    decided_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer(), server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

@@ -10,6 +10,7 @@ from apps.api.approvals import approvals_router
 from apps.api.artifacts import artifacts_router
 from apps.api.audit import audit_router
 from apps.api.auth import PRIVATE_HEADERS, auth_router
+from apps.api.checks import checks_router
 from apps.api.correlation import CorrelationMiddleware
 from apps.api.engagements import engagements_router
 from apps.api.inventory import inventory_router
@@ -21,6 +22,7 @@ from packages.auth.store import AuthStore
 from packages.database.connection import database_url
 from packages.database.imports import ParseRunner
 from packages.database.roles import restricted_engine
+from packages.domain.methodology import load_catalog
 from packages.storage.objects import ObjectStore, artifact_store_from_environment
 from packages.storage.parse_jobs import spool_runner
 
@@ -69,6 +71,14 @@ def create_app(
             app.include_router(audit_router(auth_store, tenant_engine))
             app.include_router(
                 inventory_router(auth_store, tenant_engine, oidc.settings.public_origin)
+            )
+            app.include_router(
+                checks_router(
+                    auth_store,
+                    tenant_engine,
+                    oidc.settings.public_origin,
+                    load_catalog(),
+                )
             )
             if artifact_store is not None:
                 app.include_router(

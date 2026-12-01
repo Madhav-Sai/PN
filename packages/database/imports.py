@@ -434,20 +434,23 @@ def record_import(
         ).all()
         for other in others:
             low, high = sorted((mine, other))
-            relationships += connection.execute(
-                insert(Relationship)
-                .values(
-                    org_id=artifact.org_id,
-                    engagement_id=artifact.engagement_id,
-                    from_asset_id=low,
-                    to_asset_id=high,
-                    relationship_type=f"shared_{kind}",
-                    evidence=value,
-                    artifact_id=artifact.id,
-                    confidence="high" if kind == "mac" else "medium",
-                )
-                .on_conflict_do_nothing(constraint="uq_relationship")
-            ).rowcount
+            relationships += len(
+                connection.execute(
+                    insert(Relationship)
+                    .values(
+                        org_id=artifact.org_id,
+                        engagement_id=artifact.engagement_id,
+                        from_asset_id=low,
+                        to_asset_id=high,
+                        relationship_type=f"shared_{kind}",
+                        evidence=value,
+                        artifact_id=artifact.id,
+                        confidence="high" if kind == "mac" else "medium",
+                    )
+                    .on_conflict_do_nothing(constraint="uq_relationship")
+                    .returning(Relationship.id)
+                ).all()
+            )
 
     # Keep the normalized output as its own artifact; the original is never rewritten.
     derived = store_derivative(
