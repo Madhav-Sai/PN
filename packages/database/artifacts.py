@@ -35,6 +35,10 @@ class ArtifactUnavailable(Exception):
 class EngagementNotWritable(Exception):
     """The engagement is missing, stopped or closed, or the global stop is active."""
 
+    def __init__(self, *, visible: bool) -> None:
+        super().__init__("engagement stopped" if visible else "engagement unavailable")
+        self.visible = visible
+
 
 @dataclass(frozen=True)
 class ArtifactRecord:
@@ -100,13 +104,14 @@ def store_artifact(
             Engagement.id == engagement_id
         )
     ).one_or_none()
+    if engagement is None:
+        raise EngagementNotWritable(visible=False)
     if (
-        engagement is None
-        or engagement.stop_flag
+        engagement.stop_flag
         or engagement.status in {EngagementStatus.STOPPED, EngagementStatus.CLOSED}
         or global_stop_active(connection)
     ):
-        raise EngagementNotWritable
+        raise EngagementNotWritable(visible=True)
 
     stored: StoredObject = store.put(org_id, source, max_bytes=max_bytes)
     try:

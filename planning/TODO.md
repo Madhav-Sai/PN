@@ -118,6 +118,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-02 — Implement bounded quarantine upload**
   - Dependency: M2-01
   - Acceptance: Size/type limits, safe names and rejected payload handling.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-03 — Isolate parser worker**
   - Dependency: M2-02

@@ -1826,3 +1826,215 @@ def test_artifact_metadata_is_immutable_and_state_moves_once(
                 )
             )
         assert foreign_key.value.orig.sqlstate == "23514"
+
+
+@pytest.fixture
+def upload_client(organizations, artifact_store):
+    settings = OIDCSettings(
+        issuer=ISSUER,
+        authorization_endpoint=ISSUER + "/authorize",
+        token_endpoint=ISSUER + "/token",
+        jwks_uri=ISSUER + "/keys",
+        client_id="synthetic-client",
+        client_secret="synthetic-test-only",
+        public_origin=ORIGIN,
+    )
+    app = create_app(
+        OIDCClient(settings),
+        organizations.store,
+        organizations.runtime,
+        artifact_store,
+        max_artifact_bytes=4096,
+    )
+    with TestClient(app, base_url=ORIGIN) as client:
+        yield client
+
+
+NMAP = (
+    b'<?xml version="1.0"?><nmaprun><host><address addr="192.0.2.1"/></host></nmaprun>'
+)
+
+
+def upload(client, headers, engagement, data, content_type="application/xml", **extra):
+    return client.post(
+        f"/v1/engagements/{engagement}/artifacts",
+        content=data,
+        headers={
+            **{k: v for k, v in headers.items() if k != "Idempotency-Key"},
+            "Content-Type": content_type,
+            **extra,
+        },
+    )
+
+
+def test_upload_quarantines_valid_evidence_without_exposing_storage(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "upload-ok")
+    response = upload(
+        upload_client,
+        headers,
+        engagement,
+        NMAP,
+        "application/xml; charset=utf-8",
+        **{"X-Artifact-Name": "C:\\scans\\..\\nmap\x07.xml"},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["state"] == "quarantined"
+    assert body["sha256"] == hashlib.sha256(NMAP).hexdigest()
+    assert body["size_bytes"] == len(NMAP)
+    assert body["media_type"] == "application/xml"
+    assert body["display_name"] == "nmap.xml"
+    assert body["classification"] == "confidential"
+    assert "object_key" not in body
+    for key in artifact_store.keys():
+        assert key not in response.text
+    assert (
+        upload_client.get(response.headers["location"], headers=headers).json() == body
+    )
+
+    png = upload(
+        upload_client,
+        headers,
+        engagement,
+        b"\x89PNG\r\n\x1a\nsynthetic",
+        "image/png",
+        **{"X-Artifact-Classification": "restricted"},
+    )
+    assert png.status_code == 201
+    assert png.json()["classification"] == "restricted"
+    assert len(list(artifact_store.keys())) == 2
+
+
+@pytest.mark.parametrize(
+    ("data", "content_type", "extra", "status", "code"),
+    [
+        (b"MZ\x90\x00", "application/x-msdownload", {}, 415, "unsupported_media_type"),
+        (b"<html/>", "text/html", {}, 415, "unsupported_media_type"),
+        (NMAP, None, {}, 415, "unsupported_media_type"),
+        (
+            NMAP,
+            "application/xml",
+            {"Content-Encoding": "gzip"},
+            415,
+            "content_encoding_not_allowed",
+        ),
+        (b"x" * 4097, "text/plain", {}, 413, "payload_too_large"),
+        (b"GIF89a", "image/png", {}, 422, "content_does_not_match_type"),
+        (
+            b'<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>',
+            "application/xml",
+            {},
+            422,
+            "xml_entity_declaration",
+        ),
+        (b"", "text/plain", {}, 422, "empty_payload"),
+        (b"\xff\xfe\x00\x00", "text/plain", {}, 422, "invalid_utf8_text"),
+        (b"{broken", "application/json", {}, 422, "invalid_json"),
+    ],
+)
+def test_upload_rejections_are_audited_and_never_stored(
+    upload_client,
+    organizations,
+    artifact_store,
+    data,
+    content_type,
+    extra,
+    status,
+    code,
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, f"upload-reject-{code}-{status}-{len(data)}"
+    )
+    request_headers = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    if content_type is not None:
+        request_headers["Content-Type"] = content_type
+    response = upload_client.post(
+        f"/v1/engagements/{engagement}/artifacts",
+        content=data,
+        headers={**request_headers, **extra},
+    )
+    assert response.status_code == status, response.text
+    assert response.json()["detail"]["code"] == code
+    assert list(artifact_store.keys()) == []
+    if data:
+        assert data.decode("latin-1")[:20] not in response.text
+    rejected = [
+        event
+        for event in audit_page(upload_client, organizations)
+        if event["action"] == "artifact.rejected"
+        and event["object_id"] == str(engagement)
+    ]
+    assert len(rejected) == 1
+    assert rejected[0]["outcome"] == "denied"
+    assert rejected[0]["reason"].startswith(code)
+
+
+def test_streamed_oversize_upload_is_cut_off(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "upload-stream"
+    )
+
+    def chunks():
+        for _ in range(10):
+            yield b"y" * 1024
+
+    response = upload_client.post(
+        f"/v1/engagements/{engagement}/artifacts",
+        content=chunks(),
+        headers={
+            **{k: v for k, v in headers.items() if k != "Idempotency-Key"},
+            "Content-Type": "text/plain",
+        },
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"]["code"] == "payload_too_large"
+    assert list(artifact_store.keys()) == []
+
+
+def test_upload_requires_identity_role_tenant_and_running_engagement(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "upload-guard"
+    )
+    route = f"/v1/engagements/{engagement}/artifacts"
+    plain = {"Content-Type": "application/xml", "Origin": ORIGIN}
+
+    upload_client.cookies.clear()
+    anonymous = upload_client.post(
+        route,
+        content=NMAP,
+        headers={**plain, "X-Organization-ID": str(organizations.org)},
+    )
+    assert anonymous.status_code == 401
+
+    headers = draft_session(upload_client, organizations, "lead")
+    no_csrf = {k: v for k, v in headers.items() if k != "X-CSRF-Token"}
+    assert upload(upload_client, no_csrf, engagement, NMAP).status_code == 403
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert upload(upload_client, analyst, engagement, NMAP).status_code == 403
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead") as foreign:
+        own = {**foreign, "X-Organization-ID": str(organizations.unrelated)}
+        assert upload(upload_client, own, engagement, NMAP).status_code == 404
+        assert upload(upload_client, foreign, engagement, NMAP).status_code == 404
+    bad_label = upload(
+        upload_client,
+        headers,
+        engagement,
+        NMAP,
+        **{"X-Artifact-Classification": "secret"},
+    )
+    assert bad_label.status_code == 422
+    assert list(artifact_store.keys()) == []
+
+    stopped = upload_client.post(
+        f"/v1/engagements/{engagement}/stop", json={"reason": "hold"}, headers=headers
+    )
+    assert stopped.status_code == 200
+    assert upload(upload_client, headers, engagement, NMAP).status_code == 409
+    assert list(artifact_store.keys()) == []

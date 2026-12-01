@@ -1,9 +1,12 @@
+import os
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.engine import Engine
 
 from apps.api.approvals import approvals_router
+from apps.api.artifacts import artifacts_router
 from apps.api.audit import audit_router
 from apps.api.auth import PRIVATE_HEADERS, auth_router
 from apps.api.correlation import CorrelationMiddleware
@@ -15,12 +18,17 @@ from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.connection import database_url
 from packages.database.roles import restricted_engine
+from packages.storage.objects import ObjectStore, artifact_store_from_environment
+
+DEFAULT_MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
 
 
 def create_app(
     oidc: OIDCClient | None = None,
     auth_store: AuthStore | None = None,
     tenant_engine: Engine | None = None,
+    artifact_store: ObjectStore | None = None,
+    max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
 ) -> FastAPI:
     app = FastAPI(
         title="PN Sentinel",
@@ -54,6 +62,16 @@ def create_app(
                 scopes_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(audit_router(auth_store, tenant_engine))
+            if artifact_store is not None:
+                app.include_router(
+                    artifacts_router(
+                        auth_store,
+                        tenant_engine,
+                        oidc.settings.public_origin,
+                        artifact_store,
+                        max_artifact_bytes,
+                    )
+                )
             app.include_router(
                 policy_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
@@ -75,7 +93,16 @@ def configured_app() -> FastAPI:
 
     auth_engine = restricted_engine(database_url("AUTH_DATABASE_URL"), "sentinel_auth")
     tenant_engine = restricted_engine(database_url(), "sentinel_runtime")
-    return create_app(OIDCClient(settings), AuthStore(auth_engine), tenant_engine)
+    limit = os.environ.get("MAX_ARTIFACT_BYTES", str(DEFAULT_MAX_ARTIFACT_BYTES))
+    if not limit.isdigit() or int(limit) < 1:
+        raise RuntimeError("MAX_ARTIFACT_BYTES must be a positive integer")
+    return create_app(
+        OIDCClient(settings),
+        AuthStore(auth_engine),
+        tenant_engine,
+        artifact_store_from_environment() if os.environ.get("ARTIFACT_ROOT") else None,
+        int(limit),
+    )
 
 
 app = configured_app()

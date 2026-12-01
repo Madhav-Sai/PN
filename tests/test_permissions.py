@@ -16,6 +16,8 @@ EXPECTED = {
         "decide_approval",
         "control_engagement",
         "evaluate_policy",
+        "upload_artifact",
+        "read_artifact",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {"read_organization", "decide_approval"},
