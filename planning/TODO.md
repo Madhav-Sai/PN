@@ -17,6 +17,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M0-03 — Create private repository and branch rules**
   - Dependency: M0-02
   - Acceptance: Clean initial commit; no secrets or client files.
+  - Status: Verified, awaiting review
 
 - [ ] **M0-04 — Initialize Python/TypeScript workspaces**
   - Dependency: M0-03

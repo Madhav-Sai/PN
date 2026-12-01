@@ -55,3 +55,11 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - The measured development baseline meets the CPU, OS, total and available RAM, and total and available disk acceptance criteria for the selected host. See `planning/HARDWARE.md`.
 - `python3 design/verify_blueprint.py`, `python3 planning/generate_todo.py --check` and `python3 -B -m unittest discover -s tests -v` exited 0, with 3 tests passing.
 - M0-02 is verified locally. Independent review of M0-01 and M0-02 is pending. Next implementation task is M0-03.
+
+## 2026-12-01 — M0-03 ownership
+
+- Codex, `main`, base `b438433`. M0-02 is locally verified.
+- Changes cover local Git branch rules, ignored development files and the repository workflow. Acceptance requires a clean base and protection of secrets and client artifacts.
+- `scripts/init-private-git.sh` created the owner-only local remote at `/workspace/shared/PN.git`. The initial repository commit contained only a README. The implementation base contains the blueprint, synthetic planning files and tests. The public GitHub `main` is the shared code checkpoint selected by the owner.
+- `git fsck --strict`, `git check-ignore .env local-data/sample.txt` and `git diff --cached --check` exited 0. The POSIX Git test verified a work-branch push succeeds and direct main updates, rewinds and deletions fail. `python3 -B -m unittest discover -s tests -v` exited 0 with 4 passing tests.
+- M0-03 is verified locally. Hosted branch protection and independent review are pending. Next implementation task is M0-04.
