@@ -670,3 +670,15 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - Tests: `tests/test_outbound_policy.py` and the updated router test (15). An approved payload is sent with the AWS key and password masked and the host kept, and a spy provider confirms what it received. Policy-off, restricted, above-ceiling and ambiguous payloads never reach the spy. A missing or mismatched approval is refused, and restricted cannot be configured as allowed. `scripts/check.sh` exited 0.
 - Limitations: the approval digest is passed by the caller. Binding it to the M1-12 one-time approval for `cloud_processing` comes with the cloud adapter (M8-14). The policy evaluator still disables `cloud_processing` entirely.
 - Next task: M4-07 provider budget ledger and reservations.
+
+## 2026-12-01 — M4-07 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `af764dd`.
+- Acceptance: a concurrent reservation test prevents overspend.
+- Migration `0029_budget_ledger`:
+  - `org_budgets` holds the monthly limit in INR. It defaults to 0 and is operator configuration with no API-role write.
+  - `budget_reservations` records amount, purpose, state (reserved/committed/released), actual, and an expiry of at most 1 hour. A trigger freezes terms, allows only reserved → committed/released, and requires the actual to be recorded and no more than the reservation.
+  - Both tables use tenant RLS.
+- `packages/database/budget.py`: `reserve` takes a per-organization advisory lock, computes this UTC month's committed actuals plus live (unexpired) reservations, and refuses with `budget_exhausted` beyond the limit. `settle` commits or releases once.
+- Tests: `scripts/check-db.sh` passed 120. 20 concurrent 1.00 reservations against a 10.00 limit gave exactly 10 successes and 10 refusals. A zero budget refuses all spend. Committing 0.25 of 1.00, a release and an expired reservation left exactly 2.75 available. Settling twice, an actual over the reservation, raising the limit, editing terms and deleting are all refused. Another tenant sees nothing. `scripts/check.sh` exited 0.
+- Next: fix the third independent review's findings, then M4-08.

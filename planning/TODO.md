@@ -283,6 +283,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-07 — Create provider budget ledger and reservations**
   - Dependency: M4-06
   - Acceptance: Concurrent reservation test prevents overspend.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-08 — Implement usage and pricing metadata**
   - Dependency: M4-07

@@ -987,3 +987,40 @@ class CheckEvidence(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class OrgBudget(Base):
+    __tablename__ = "org_budgets"
+    __table_args__ = (
+        CheckConstraint("monthly_limit_inr >= 0", name="ck_budget_limit"),
+    )
+
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id"), primary_key=True
+    )
+    monthly_limit_inr: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), server_default="0"
+    )
+
+
+class BudgetReservation(Base):
+    __tablename__ = "budget_reservations"
+    __table_args__ = (
+        Index("ix_sentinel_budget_reservations_period", "org_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    engagement_id: Mapped[UUID | None] = mapped_column(Uuid())
+    amount_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    purpose: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(9), server_default="reserved")
+    actual_inr: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -20,6 +20,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from psycopg import sql
 from sqlalchemy import create_engine, delete, func, insert, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from apps.api.auth import SESSION_COOKIE
@@ -43,6 +44,7 @@ from packages.database.artifacts import (
     store_artifact,
 )
 from packages.database.audit import record_event, verify_chain
+from packages.database.budget import BudgetRefused, budget_state, reserve, settle
 from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
@@ -61,6 +63,7 @@ from packages.database.models import (
     Asset,
     AssetAlias,
     AuditEvent,
+    BudgetReservation,
     DownloadGrant,
     Engagement,
     EvidenceLink,
@@ -73,6 +76,7 @@ from packages.database.models import (
     Membership,
     MethodologyCheck,
     Organization,
+    OrgBudget,
     Relationship,
     ScopeRevision,
     Service,
@@ -5358,3 +5362,109 @@ def test_g3_findings_and_coverage_gate(upload_client, organizations, artifact_st
     assert after["by_status"]["blocked"] == 1
     expected = Fraction(1, len(checks))
     assert after["completion"] == Coverage(0, 0, 0, {}, expected).percent
+
+
+# --- M4-07 budget ledger -----------------------------------------------------------
+
+
+def set_budget(organizations, limit):
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            pg_insert(OrgBudget)
+            .values(org_id=organizations.org, monthly_limit_inr=limit)
+            .on_conflict_do_update(
+                index_elements=["org_id"], set_={"monthly_limit_inr": limit}
+            )
+        )
+        # Start each budget test from a clean month for this organization.
+        connection.execute(
+            text("ALTER TABLE sentinel.budget_reservations DISABLE TRIGGER USER")
+        )
+        connection.execute(
+            delete(BudgetReservation).where(
+                BudgetReservation.org_id == organizations.org
+            )
+        )
+        connection.execute(
+            text("ALTER TABLE sentinel.budget_reservations ENABLE TRIGGER USER")
+        )
+
+
+def reserve_as_lead(organizations, amount, lifetime=timedelta(minutes=10)):
+    with as_member(organizations, "lead") as (connection, _):
+        return reserve(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            amount_inr=Decimal(amount),
+            purpose="model:triage",
+            lifetime=lifetime,
+        )
+
+
+def test_concurrent_reservations_cannot_overspend(organizations):
+    set_budget(organizations, Decimal("10.00"))
+
+    def attempt(_):
+        try:
+            reserve_as_lead(organizations, "1.00")
+            return "ok"
+        except BudgetRefused as refused:
+            return refused.reason
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(attempt, range(20)))
+    assert results.count("ok") == 10
+    assert results.count("budget_exhausted") == 10
+    with as_member(organizations, "lead") as (connection, _):
+        state = budget_state(connection, organizations.org)
+    assert (state.reserved_inr, state.available_inr) == (Decimal("10.0000"), Decimal(0))
+
+
+def test_settlement_expiry_and_defaults(organizations):
+    set_budget(organizations, Decimal("0"))
+    with pytest.raises(BudgetRefused, match="budget_exhausted"):
+        reserve_as_lead(
+            organizations, "0.01"
+        )  # Zero budget means no paid calls at all.
+
+    set_budget(organizations, Decimal("3.00"))
+    first = reserve_as_lead(organizations, "1.00")
+    second = reserve_as_lead(organizations, "1.00")
+    reserve_as_lead(organizations, "1.00", lifetime=timedelta(seconds=1))
+    with pytest.raises(BudgetRefused):
+        reserve_as_lead(organizations, "0.50")
+    with as_member(organizations, "lead") as (connection, _):
+        settle(connection, reservation_id=first, actual_inr=Decimal("0.25"))
+        settle(connection, reservation_id=second, actual_inr=None)
+        with pytest.raises(BudgetRefused):
+            settle(connection, reservation_id=second, actual_inr=Decimal("0.10"))
+    time.sleep(1.5)
+    with as_member(organizations, "lead") as (connection, _):
+        state = budget_state(connection, organizations.org)
+    assert state.committed_inr == Decimal("0.25") and state.reserved_inr == 0
+    assert state.available_inr == Decimal("2.75")
+
+    third = reserve_as_lead(organizations, "1.00")
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            settle(connection, reservation_id=third, actual_inr=Decimal("1.50"))
+        for statement in (
+            update(OrgBudget).values(monthly_limit_inr=Decimal("1000")),
+            update(BudgetReservation).values(amount_inr=Decimal("0.01")),
+            delete(BudgetReservation),
+        ):
+            with (
+                pytest.raises((ProgrammingError, IntegrityError)),
+                connection.begin_nested(),
+            ):
+                connection.execute(statement)
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (
+        connection,
+        _,
+    ):
+        assert connection.execute(select(BudgetReservation.id)).all() == []
+        assert budget_state(connection, organizations.org).limit_inr == 0
