@@ -351,3 +351,12 @@ Next task after the G1 decision: M2-01.
 - Tests: `tests/test_nmap_parser.py` (36). The fixture parses identically twice and matches `expected.json` and `SHA256SUMS`. Eight entity/DTD attacks (external HTTP entity, file entity, billion laughs, parameter entity, external and public DTD, empty subset, notation) are rejected, and a local listener received zero connections. 26 malformed or hostile cases are rejected with position-only errors, and the element limit is enforced. The isolation check passed with the new parser. `scripts/check.sh` exited 0 with 261 tests. Mutation check: accepting any DOCTYPE made 3 DTD tests fail, while entity attacks stayed blocked by the second layer.
 - Limitations: only port/service/host data is extracted. OS detection, NSE script output and traceroute are ignored, not stored. Hosts with several IP addresses are rejected rather than guessed. Verified against a synthetic file, not real Nmap output from the owner's environment.
 - Next task: M2-06 manual evidence import.
+
+## 2026-12-01 — M2-06 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `b9435e4`. M2-05 is locally verified.
+- Acceptance: text and images are stored without altering the originals.
+- The upload endpoint accepts `X-Artifact-Source: manual` (or the default `upload`). `fixture` and `derived` cannot be claimed through the API. `POST /v1/engagements/{id}/notes` takes `{title, text, classification}` and stores the text exactly as UTF-8 bytes, as a quarantined `text/plain` manual artifact. It applies the same text rules, size limit, role, CSRF and stop checks as uploads.
+- Tests: `scripts/check-db.sh` passed 64, including 6 new. CRLF and tabs, BOM with multi-script Unicode and emoji, CSV, a JPEG with an EXIF segment and a PNG with a text chunk were each read back through the tenant-authorized, hash-verified path byte-for-byte equal to the input, with matching hash and size. Notes keep leading and trailing whitespace and CRLF. Empty, NUL-containing, extra-field and oversized notes, forged sources, an analyst and a missing CSRF token are all refused, and none is stored. `scripts/check.sh` exited 0.
+- Limitations: no image decoding or rendering is done. Images are only signature-checked, never re-encoded, so metadata such as EXIF is kept. Rendering for review must happen in a safe viewer (M2-14/M6). Notes are immutable artifacts. Edits create new notes.
+- Next task: M2-07 ScanRunner adapter interface.

@@ -138,6 +138,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-06 — Implement manual evidence import**
   - Dependency: M2-05
   - Acceptance: Text and images stored without altering originals.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-07 — Add ScanRunner adapter interface**
   - Dependency: M2-06

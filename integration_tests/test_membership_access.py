@@ -2038,3 +2038,112 @@ def test_upload_requires_identity_role_tenant_and_running_engagement(
     assert stopped.status_code == 200
     assert upload(upload_client, headers, engagement, NMAP).status_code == 409
     assert list(artifact_store.keys()) == []
+
+
+def stored_bytes(organizations, store, artifact_id):
+    with as_member(organizations, "lead") as (connection, _):
+        return read_artifact(connection, store, UUID(artifact_id))
+
+
+# A minimal valid JPEG header with an EXIF segment, and a PNG with a text chunk:
+# metadata an image pipeline might strip. Both must survive unchanged.
+JPEG_WITH_EXIF = (
+    b"\xff\xd8\xff\xe1\x00\x16Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x00"
+    b"\x00\x00\xff\xd9"
+)
+PNG_WITH_TEXT = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00"
+    b"\x00\x00\x00:~\x9bU\x00\x00\x00\x10tEXtComment\x00synthetic\x00\x00\x00\x00"
+)
+
+
+@pytest.mark.parametrize(
+    ("data", "content_type"),
+    [
+        (b"line one\r\nline two\n\ttabbed  \n", "text/plain"),
+        ("﻿Unicode: é中न \U0001f512\n".encode(), "text/plain"),
+        (b"host,port\r\n192.0.2.10,443\r\n", "text/csv"),
+        (JPEG_WITH_EXIF, "image/jpeg"),
+        (PNG_WITH_TEXT, "image/png"),
+    ],
+)
+def test_manual_evidence_is_stored_byte_for_byte(
+    upload_client, organizations, artifact_store, data, content_type
+):
+    engagement, _, headers = approved_scope(
+        upload_client,
+        organizations,
+        f"manual-{content_type.replace('/', '-')}-{len(data)}",
+    )
+    response = upload(
+        upload_client,
+        headers,
+        engagement,
+        data,
+        content_type,
+        **{"X-Artifact-Source": "manual", "X-Artifact-Name": "screenshot"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["source"] == "manual"
+    record, content = stored_bytes(organizations, artifact_store, response.json()["id"])
+    assert content == data
+    assert record.sha256 == hashlib.sha256(data).hexdigest()
+    assert record.size_bytes == len(data)
+
+
+def test_analyst_notes_keep_exact_text_and_reject_unsafe_input(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "manual-notes"
+    )
+    text = "  Observed: TLS 1.0 enabled on 192.0.2.10:443\r\n\tNote — verify\n\n"
+    created = upload_client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"title": "Analyst note", "text": text, "classification": "internal"},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["source"] == "manual"
+    assert body["media_type"] == "text/plain"
+    assert body["display_name"] == "Analyst note"
+    assert body["classification"] == "internal"
+    assert body["state"] == "quarantined"
+    _, content = stored_bytes(organizations, artifact_store, body["id"])
+    assert content == text.encode("utf-8")
+
+    for payload, status in (
+        ({"text": ""}, 422),
+        ({"text": "binary\u0000payload"}, 422),
+        ({"text": "x", "source": "fixture"}, 422),
+        ({"text": "x" * 4097}, 413),
+    ):
+        response = upload_client.post(
+            f"/v1/engagements/{engagement}/notes", json=payload, headers=headers
+        )
+        assert response.status_code == status, payload
+    for forged in ("fixture", "derived", "other"):
+        response = upload(
+            upload_client,
+            headers,
+            engagement,
+            b"x",
+            "text/plain",
+            **{"X-Artifact-Source": forged},
+        )
+        assert response.status_code == 422, forged
+
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        denied = upload_client.post(
+            f"/v1/engagements/{engagement}/notes", json={"text": "x"}, headers=analyst
+        )
+        assert denied.status_code == 403
+    no_csrf = {k: v for k, v in headers.items() if k != "X-CSRF-Token"}
+    assert (
+        upload_client.post(
+            f"/v1/engagements/{engagement}/notes", json={"text": "x"}, headers=no_csrf
+        ).status_code
+        == 403
+    )
+    assert len(list(artifact_store.keys())) == 1

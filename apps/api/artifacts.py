@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.engine import Engine
 from starlette.concurrency import run_in_threadpool
 
@@ -33,6 +33,20 @@ from packages.domain.permissions import Permission
 from packages.domain.scope import Classification
 from packages.domain.uploads import UploadRejection, check_content, media_type
 from packages.storage.objects import ObjectStore
+
+API_SOURCES = {ArtifactSource.UPLOAD, ArtifactSource.MANUAL}
+MAX_NOTE_CHARACTERS = 100_000
+
+
+class NoteInput(BaseModel):
+    """An analyst note. The text is stored exactly as received, as UTF-8."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, StringConstraints(max_length=255)] | None = None
+    text: Annotated[str, Field(min_length=1, max_length=MAX_NOTE_CHARACTERS)]
+    classification: Classification = Classification.CONFIDENTIAL
+
 
 STATUS = {
     UploadRejection.UNSUPPORTED_TYPE: 415,
@@ -95,8 +109,17 @@ def artifacts_router(
         classification: Annotated[
             Classification, Header(alias="X-Artifact-Classification")
         ] = Classification.CONFIDENTIAL,
+        origin_header: Annotated[
+            ArtifactSource, Header(alias="X-Artifact-Source")
+        ] = ArtifactSource.UPLOAD,
     ) -> ArtifactSummary:
         response.headers.update(PRIVATE_HEADERS)
+        if origin_header not in API_SOURCES:
+            raise HTTPException(
+                422,
+                {"detail": "invalid request", "code": "validation_error"},
+                headers=PRIVATE_HEADERS,
+            )
         # Identity, CSRF and role are checked before a single body byte is read.
         await run_in_threadpool(authorize, request, org_id)
 
@@ -141,6 +164,7 @@ def artifacts_router(
             declared,
             classification,
             artifact_name,
+            origin_header,
         )
         response.headers["Location"] = f"/v1/artifacts/{record.id}"
         return ArtifactSummary.of(record)
@@ -176,6 +200,7 @@ def artifacts_router(
         declared: str,
         classification: Classification,
         artifact_name: str | None,
+        origin_kind: ArtifactSource,
     ) -> ArtifactRecord:
         with organization_access(
             request,
@@ -194,7 +219,7 @@ def artifacts_router(
                     actor=principal.id,
                     source=io.BytesIO(payload),
                     media_type=declared,
-                    origin=ArtifactSource.UPLOAD,
+                    origin=origin_kind,
                     classification=classification,
                     display_name=artifact_name,
                     max_bytes=max_bytes,
@@ -207,6 +232,43 @@ def artifacts_router(
                     else "engagement unavailable",
                     headers=PRIVATE_HEADERS,
                 ) from None
+
+    @router.post("/v1/engagements/{engagement_id}/notes", status_code=201)
+    def note(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        body: NoteInput,
+        org_id: OrgHeader,
+    ) -> ArtifactSummary:
+        """Store an analyst note as a manual text artifact, byte-for-byte."""
+        response.headers.update(PRIVATE_HEADERS)
+        payload = body.text.encode("utf-8")
+        if len(payload) > max_bytes:
+            raise HTTPException(
+                413,
+                {"detail": "upload rejected", "code": "payload_too_large"},
+                headers=PRIVATE_HEADERS,
+            )
+        rejection = check_content("text/plain", payload)
+        if rejection is not None:
+            raise HTTPException(
+                422,
+                {"detail": "upload rejected", "code": rejection.value},
+                headers=PRIVATE_HEADERS,
+            )
+        record = persist(
+            request,
+            org_id,
+            engagement_id,
+            payload,
+            "text/plain",
+            body.classification,
+            body.title,
+            ArtifactSource.MANUAL,
+        )
+        response.headers["Location"] = f"/v1/artifacts/{record.id}"
+        return ArtifactSummary.of(record)
 
     @router.get("/v1/artifacts/{artifact_id}")
     def metadata(
