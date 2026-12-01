@@ -38,6 +38,8 @@ jobs:
         run: scripts/check.sh
       - name: Test migrations on disposable PostgreSQL
         run: scripts/check-db.sh
+      - name: Prove the parser worker is isolated
+        run: scripts/check-parser-isolation.sh
       - name: Build the web shell
         run: npm --prefix apps/web run build
       - name: Scan Git history and test the scanner

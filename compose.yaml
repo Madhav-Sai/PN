@@ -28,6 +28,10 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    group_add:
+      - "10003"
+    volumes:
+      - parser-spool:/spool
     networks:
       - services
     healthcheck:
@@ -39,6 +43,26 @@ services:
       interval: 3s
       timeout: 3s
       retries: 15
+
+  # Parses untrusted evidence. No network interface at all, no host sockets,
+  # no capabilities, read-only root; it shares only the spool volume with the API.
+  parser:
+    build:
+      context: .
+      dockerfile: apps/parser/Dockerfile
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 1g
+    cpus: 1.0
+    volumes:
+      - parser-spool:/spool
 
   web:
     build:
@@ -74,3 +98,4 @@ secrets:
 
 volumes:
   db-data:
+  parser-spool:

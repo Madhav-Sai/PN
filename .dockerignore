@@ -11,3 +11,6 @@ apps/api/*
 packages/**
 !packages/**/
 !packages/**/*.py
+!apps/parser/
+apps/parser/*
+!apps/parser/*.py

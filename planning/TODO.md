@@ -123,6 +123,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-03 — Isolate parser worker**
   - Dependency: M2-02
   - Acceptance: No target network, host sockets or privileged mounts; test denial.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-04 — Build synthetic fixture adapter**
   - Dependency: M2-03

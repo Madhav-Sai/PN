@@ -20,6 +20,8 @@ The verifier checks the archived blueprint. `scripts/check.sh` checks the live b
 
 `scripts/check-db.sh` starts a disposable PostgreSQL container on a dynamically assigned loopback port, runs the database integration tests and removes the container. The development database volume is separate.
 
+`scripts/check-parser-isolation.sh` builds and starts the parser worker on its own. It checks from outside (no network mode, no added capabilities, read-only root, only the spool volume mounted) and from inside (only loopback, no reachable or resolvable hosts, no host sockets, no capabilities, `no_new_privs`, non-executable `/tmp`). It then parses one job through the spool.
+
 ## Database migrations
 
 On the intended private PostgreSQL instance, have the database administrator run `infra/postgres/bootstrap-roles.sql` with `psql`. It provisions the `sentinel_auth` and `sentinel_runtime` role groups. Use separate login roles for these groups and dedicated credentials for migrations. The application pools check that their login belongs to the intended group and lacks elevated privileges and schema ownership.
