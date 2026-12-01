@@ -15,7 +15,7 @@ M1-04,M1,P0,M1-03,Integrate OIDC and session handling,"Login/logout, expired ses
 M1-05,M1,P0,M1-04,Implement role matrix,Each role can only use intended endpoints.,"Verified, awaiting review",Organization detail and roster routes; six PostgreSQL-backed authorization cases
 M1-06,M1,P0,M1-05,Implement tenant transaction context and RLS,Cross-tenant reads/writes blocked with runtime DB role.,"Verified, awaiting review",0004_tenant_rls migration; unprivileged PostgreSQL roles proved tenant reads/writes and pooled context isolation
 M1-07,M1,P0,M1-06,Create engagement draft API,Draft cannot start work before approval.,"Verified, awaiting review",Draft creation and detail API; PostgreSQL-backed idempotency and deny-path tests
-M1-08,M1,P0,M1-07,Implement target canonicalization,Valid identifiers normalized; malformed/ambiguous entries rejected.,Not started,
+M1-08,M1,P0,M1-07,Implement target canonicalization,Valid identifiers normalized; malformed/ambiguous entries rejected.,"Verified, awaiting review","packages/domain/targets.py; 38 normalization, rejection and offline checks"
 M1-09,M1,P0,M1-08,Implement rules-of-engagement revisions,"Immutable approved revision, exclusions and expiry recorded.",Not started,
 M1-10,M1,P0,M1-09,Implement lead authorization and revocation,Unauthorized/expired/revoked scope denied.,Not started,
 M1-11,M1,P0,M1-10,Implement deterministic policy evaluator,"Table-driven default deny, role/scope/data checks pass.",Not started,

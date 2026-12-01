@@ -176,3 +176,10 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Added lead-only network draft creation and detail routes. Create requests require the trusted origin, a CSRF token and an idempotency key. The selected organization is checked against the authenticated actor's membership.
 - `scripts/check-db.sh` exited 0 with 24 tests. Tests covered draft creation, replay, conflicting idempotency keys, wrong role, missing CSRF, unrecognized organization, submitted active status and direct status updates. The runtime role can insert only its own drafts, and the run endpoint remains unregistered.
 - `scripts/check.sh` passed with 28 unit tests. Next task is M1-08.
+
+## 2026-12-01 — M1-08 ownership
+
+- Codex, `main`, base `d8dc0b5`. M1-07 is locally verified.
+- Add deterministic target parsing for IPs, CIDRs, fully qualified hostnames and HTTP(S) URLs. Verify normalization and deny ambiguous inputs without resolving names or contacting targets.
+- Added deterministic IP, CIDR, internationalized hostname and HTTP(S) URL normalization. The parser rejects ambiguous numeric hosts, noncanonical scope ranges, credentials and ambiguous URL components without resolving names.
+- `uv run --locked pytest tests/test_target_canonicalization.py` passed all 38 cases. `scripts/check.sh` exited 0 with 66 passing unit tests. Next task is M1-09.

@@ -89,6 +89,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-08 — Implement target canonicalization**
   - Dependency: M1-07
   - Acceptance: Valid identifiers normalized; malformed/ambiguous entries rejected.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-09 — Implement rules-of-engagement revisions**
   - Dependency: M1-08
