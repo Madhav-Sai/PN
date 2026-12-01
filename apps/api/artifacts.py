@@ -33,6 +33,7 @@ from packages.database.imports import (
     ImportRejected,
     ParseRunner,
     prepare_import,
+    record_attempt,
     record_import,
 )
 from packages.database.redactions import create_redaction, restricted_preview
@@ -77,6 +78,7 @@ class ImportResult(BaseModel):
     observations: int
     aliases: int
     reason: str | None
+    complete: bool
 
 
 class RedactionResult(BaseModel):
@@ -354,7 +356,16 @@ def artifacts_router(
             # No transaction is held while untrusted bytes are parsed.
             try:
                 result = parse(adapter.parser, data)
-            except ParseJobError:
+            except ParseJobError as unavailable:
+                with access() as (connection, _, principal):
+                    record_attempt(
+                        connection,
+                        artifact=artifact,
+                        adapter=adapter,
+                        outcome="unavailable",
+                        actor=principal.id,
+                        detail=str(unavailable),
+                    )
                 raise HTTPException(
                     503,
                     "parser unavailable; artifact left quarantined",

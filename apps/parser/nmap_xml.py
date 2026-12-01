@@ -73,6 +73,7 @@ class Collector:
         self.host: Host | None = None
         self.port: dict[str, Any] | None = None
         self.port_index = 0
+        self.finished: str | None = None
 
     def start(self, name: str, attributes: dict[str, str]) -> None:
         self.elements += 1
@@ -90,6 +91,8 @@ class Collector:
                 raise _fail("not_nmap_xml")
             self.root_seen = True
             self.run = attributes
+        elif name == "finished" and parent == "runstats":
+            self.finished = attributes.get("exit", "")
         elif name == "host" and parent == "nmaprun":
             if len(self.hosts) >= MAX_HOSTS:
                 raise _fail("too_many_hosts")
@@ -280,6 +283,8 @@ def parse(data: bytes) -> object:
         "schema_version": 1,
         "scanner_version": version,
         "started_at": started_at,
+        # Only a scan that recorded its own successful end is complete.
+        "complete": collector.finished == "success",
         "input_sha256": hashlib.sha256(data).hexdigest(),
         "hosts": hosts,
         "observations": observations,

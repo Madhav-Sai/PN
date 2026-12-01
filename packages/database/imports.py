@@ -30,6 +30,7 @@ from packages.database.models import (
     Asset,
     AssetAlias,
     Engagement,
+    ImportAttempt,
     Relationship,
     Service,
 )
@@ -62,6 +63,7 @@ class ImportSummary:
     observations: int
     aliases: int
     reason: str | None = None
+    complete: bool = False
 
 
 def _timestamp(value: str | None) -> datetime | None:
@@ -108,6 +110,34 @@ def prepare_import(
     _writable(connection, artifact)
     _, data = read_artifact(connection, store, artifact_id)
     return artifact, adapter, data
+
+
+MAX_TRANSIENT_ATTEMPTS = 3
+TRANSIENT = frozenset({"timeout", "failed"})
+
+
+def record_attempt(
+    connection: Connection,
+    *,
+    artifact: ArtifactRecord,
+    adapter: Adapter,
+    outcome: str,
+    actor: UserId,
+    detail: str | None = None,
+    version: str | None = None,
+) -> None:
+    connection.execute(
+        insert(ImportAttempt).values(
+            org_id=artifact.org_id,
+            engagement_id=artifact.engagement_id,
+            artifact_id=artifact.id,
+            adapter=adapter.name,
+            parser_version=version,
+            outcome=outcome,
+            detail=detail[:500] if detail else None,
+            created_by=actor,
+        )
+    )
 
 
 def _reject(
@@ -157,19 +187,95 @@ def record_import(
         raise ImportRejected(f"artifact_{artifact.state.value}")
     _writable(connection, artifact, lock=True)
 
-    status = result.get("status")
+    status = str(result.get("status"))
+    version = str(result.get("version") or "unknown")[:32]
     if status != "completed":
         error = str(result.get("error") or "parser failed")
+        if status in TRANSIENT:
+            record_attempt(
+                connection,
+                artifact=artifact,
+                adapter=adapter,
+                outcome=status,
+                actor=actor,
+                detail=error,
+            )
+            failures = connection.execute(
+                select(func.count()).where(
+                    ImportAttempt.artifact_id == artifact.id,
+                    ImportAttempt.outcome.in_(TRANSIENT),
+                )
+            ).scalar_one()
+            if failures >= MAX_TRANSIENT_ATTEMPTS:
+                record_attempt(
+                    connection,
+                    artifact=artifact,
+                    adapter=adapter,
+                    outcome="retry_limit",
+                    actor=actor,
+                    detail=f"{failures} failed attempts",
+                )
+                return _reject(
+                    connection,
+                    artifact,
+                    actor,
+                    adapter,
+                    f"retry_limit_reached after {failures} attempts; last {status}: {error}",
+                )
+            # Transient: keep the evidence quarantined so the import can be retried.
+            record_event(
+                connection,
+                org_id=artifact.org_id,
+                actor=actor,
+                action="artifact.import_retryable",
+                object_type="artifact",
+                object_id=artifact.id,
+                outcome=Outcome.FAILED,
+                reason=f"{adapter.name} attempt {failures}: {status}: {error}"[:500],
+            )
+            return ImportSummary(
+                artifact.id,
+                ArtifactState.QUARANTINED,
+                adapter.name,
+                0,
+                0,
+                0,
+                f"retryable {status}: {error}",
+            )
+        record_attempt(
+            connection,
+            artifact=artifact,
+            adapter=adapter,
+            outcome="invalid_input",
+            actor=actor,
+            detail=error,
+        )
         return _reject(connection, artifact, actor, adapter, f"{status}: {error}")
     try:
         parsed = ParsedImport.model_validate(result.get("output"))
     except ValidationError:
+        record_attempt(
+            connection,
+            artifact=artifact,
+            adapter=adapter,
+            outcome="contract_violation",
+            actor=actor,
+            version=version,
+        )
         return _reject(
             connection, artifact, actor, adapter, "output_contract_violation"
         )
     if parsed.input_sha256 != artifact.sha256:
+        record_attempt(
+            connection,
+            artifact=artifact,
+            adapter=adapter,
+            outcome="contract_violation",
+            actor=actor,
+            detail="input_hash_mismatch",
+            version=version,
+        )
         return _reject(connection, artifact, actor, adapter, "input_hash_mismatch")
-    version = str(result.get("version") or "unknown")[:32]
 
     # Every address the import mentions becomes (or reuses) one stable asset.
     seen: dict[str, list[datetime]] = {}
@@ -362,6 +468,15 @@ def record_import(
         .where(Artifact.id == artifact.id)
         .values(state=ArtifactState.ACCEPTED)
     )
+    record_attempt(
+        connection,
+        artifact=artifact,
+        adapter=adapter,
+        outcome="completed" if parsed.complete else "incomplete",
+        actor=actor,
+        version=version,
+        detail=None if parsed.complete else "source did not record a successful finish",
+    )
     record_event(
         connection,
         org_id=artifact.org_id,
@@ -373,7 +488,8 @@ def record_import(
             f"{adapter.name} v{version}: {len(asset_ids)} assets, "
             f"{len(parsed.observations)} observations, {len(service_ids)} services, "
             f"{len(aliases)} aliases, {relationships} relationships; "
-            f"normalized output {derived.id}"
+            f"normalized output {derived.id}; "
+            + ("complete" if parsed.complete else "INCOMPLETE source")
         ),
     )
     return ImportSummary(
@@ -383,4 +499,6 @@ def record_import(
         len(asset_ids),
         len(parsed.observations),
         len(aliases),
+        None if parsed.complete else "incomplete_source",
+        parsed.complete,
     )

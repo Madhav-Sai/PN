@@ -171,6 +171,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-15 — Implement parser error and retry behavior**
   - Dependency: M2-14
   - Acceptance: Truncated input never reported as complete.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-16 — Build inventory list/detail API**
   - Dependency: M2-15

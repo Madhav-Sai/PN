@@ -61,6 +61,7 @@ from packages.database.models import (
     Engagement,
     GlobalControl,
     GlobalControlEvent,
+    ImportAttempt,
     Membership,
     Organization,
     Relationship,
@@ -2245,6 +2246,7 @@ def test_nmap_import_creates_stable_assets_with_full_provenance(
         "observations": 5,
         "aliases": 3,
         "reason": None,
+        "complete": True,
     }
     assets, observations, aliases = inventory(organizations, engagement)
     assert set(assets) == {"192.0.2.10", "192.0.2.11", "198.51.100.20", "2001:db8::20"}
@@ -2372,10 +2374,13 @@ def test_import_refuses_wrong_adapters_and_keeps_transient_failures_quarantined(
         ),
         ("wrong-hash", "input_hash_mismatch"),
         (
-            {"status": "timeout", "error": "parser exceeded its time limit"},
-            "timeout: parser exceeded its time limit",
+            {"status": "invalid_input", "error": "invalid_xml"},
+            "invalid_input: invalid_xml",
         ),
-        ({"status": "failed", "error": None}, "failed: parser failed"),
+        (
+            {"status": "unknown_parser", "error": "unknown parser"},
+            "unknown_parser: unknown parser",
+        ),
     ],
 )
 def test_untrusted_parser_results_are_validated_before_storage(
@@ -3452,3 +3457,153 @@ def test_r7_provenance_needs_an_import_in_progress_and_server_timestamps(
                 )
             )
         assert backdated.value.orig.sqlstate == "42501"
+
+
+# --- M2-15 parser errors and retries -----------------------------------------
+
+UNFINISHED_SCAN = NMAP_FIXTURE.split(b"<runstats>")[0] + b"</nmaprun>\n"
+FAILED_SCAN = NMAP_FIXTURE.replace(b'exit="success"', b'exit="error"')
+
+
+def attempts(organizations, artifact):
+    with as_member(organizations, "lead") as (connection, _):
+        return connection.scalars(
+            select(ImportAttempt.outcome)
+            .where(ImportAttempt.artifact_id == UUID(artifact))
+            .order_by(ImportAttempt.created_at)
+        ).all()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        NMAP_FIXTURE[: len(NMAP_FIXTURE) // 2],
+        NMAP_FIXTURE[:-30],
+        NMAP_FIXTURE.replace(b"</nmaprun>", b""),
+    ],
+    ids=["half", "tail-cut", "unclosed-root"],
+)
+def test_truncated_nmap_is_rejected_never_complete(
+    upload_client, organizations, artifact_store, data
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, f"truncated-{len(data)}"
+    )
+    artifact = uploaded(upload_client, headers, engagement, data, "application/xml")
+    response = run_import(upload_client, headers, artifact, "nmap_xml")
+    assert response.json()["state"] == "rejected"
+    assert response.json()["complete"] is False
+    assert response.json()["reason"] == "invalid_input: invalid_xml"
+    assert attempts(organizations, artifact) == ["invalid_input"]
+    assert inventory(organizations, engagement) == ({}, [], [])
+
+
+def test_truncated_synthetic_json_is_rejected(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "truncated-json"
+    )
+    data = SYNTHETIC_FIXTURE[:-40]
+    response = upload(upload_client, headers, engagement, data, "application/json")
+    assert response.status_code == 422  # Refused at the door: not valid JSON.
+    assert response.json()["detail"]["code"] == "invalid_json"
+
+
+@pytest.mark.parametrize(
+    ("data", "detail"),
+    [(UNFINISHED_SCAN, "unfinished"), (FAILED_SCAN, "failed-exit")],
+)
+def test_well_formed_but_unfinished_scans_are_marked_incomplete(
+    upload_client, organizations, artifact_store, data, detail
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, f"partial-{detail}"
+    )
+    artifact = uploaded(upload_client, headers, engagement, data, "application/xml")
+    response = run_import(upload_client, headers, artifact, "nmap_xml")
+    body = response.json()
+    assert body["state"] == "accepted"
+    assert body["complete"] is False
+    assert body["reason"] == "incomplete_source"
+    assert attempts(organizations, artifact) == ["incomplete"]
+    imported = [
+        e
+        for e in audit_page(upload_client, organizations)
+        if e["action"] == "artifact.imported" and e["object_id"] == artifact
+    ]
+    assert "INCOMPLETE source" in imported[0]["reason"]
+
+
+def test_transient_failures_retry_then_stop_at_the_limit(organizations, artifact_store):
+    outcomes = iter(
+        [
+            {"status": "timeout", "error": "parser exceeded its time limit"},
+            {"status": "failed", "error": "parser failed"},
+            "unavailable",
+            "real",
+        ]
+    )
+
+    def flaky(parser, data):
+        outcome = next(outcomes)
+        if outcome == "unavailable":
+            raise ParseJobError("worker down")
+        if outcome == "real":
+            return sandbox_runner(parser, data)
+        return outcome
+
+    with make_client(organizations, artifact_store, flaky) as client:
+        engagement, _, headers = approved_scope(client, organizations, "retry-ok")
+        artifact = uploaded(
+            client, headers, engagement, NMAP_FIXTURE, "application/xml"
+        )
+        first = run_import(client, headers, artifact, "nmap_xml").json()
+        assert first["state"] == "quarantined"
+        assert first["reason"] == "retryable timeout: parser exceeded its time limit"
+        assert first["complete"] is False
+        assert (
+            run_import(client, headers, artifact, "nmap_xml").json()["state"]
+            == "quarantined"
+        )
+        assert run_import(client, headers, artifact, "nmap_xml").status_code == 503
+        final = run_import(client, headers, artifact, "nmap_xml").json()
+        assert final["state"] == "accepted" and final["complete"] is True
+    assert attempts(organizations, artifact) == [
+        "timeout",
+        "failed",
+        "unavailable",
+        "completed",
+    ]
+
+    def always_timeout(parser, data):
+        return {"status": "timeout", "error": "parser exceeded its time limit"}
+
+    with make_client(organizations, artifact_store, always_timeout) as client:
+        engagement, _, headers = approved_scope(client, organizations, "retry-limit")
+        artifact = uploaded(
+            client, headers, engagement, NMAP_FIXTURE, "application/xml"
+        )
+        states = [
+            run_import(client, headers, artifact, "nmap_xml").json() for _ in range(3)
+        ]
+        assert [s["state"] for s in states] == [
+            "quarantined",
+            "quarantined",
+            "rejected",
+        ]
+        assert states[-1]["reason"].startswith("retry_limit_reached after 3 attempts")
+        again = run_import(client, headers, artifact, "nmap_xml")
+        assert again.status_code == 409
+        assert again.json()["detail"]["code"] == "artifact_rejected"
+    assert attempts(organizations, artifact) == [
+        "timeout",
+        "timeout",
+        "timeout",
+        "retry_limit",
+    ]
+    assert inventory(organizations, engagement) == ({}, [], [])
+
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(update(ImportAttempt).values(outcome="completed"))

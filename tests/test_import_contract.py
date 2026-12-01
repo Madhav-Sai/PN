@@ -62,6 +62,7 @@ def test_adapter_lookup_checks_name_and_media_type():
 VALID = {
     "format": "nmap-xml",
     "schema_version": 1,
+    "complete": True,
     "input_sha256": "a" * 64,
     "output_sha256": "b" * 64,
     "observations": [
@@ -96,6 +97,8 @@ def observation(**changes):
         {**VALID, "observations": VALID["observations"] * 2},
         {**VALID, "input_sha256": "zz"},
         {**VALID, "schema_version": 2},
+        {**VALID, "complete": "yes"},
+        {key: value for key, value in VALID.items() if key != "complete"},
         {key: value for key, value in VALID.items() if key != "output_sha256"},
     ],
 )

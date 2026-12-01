@@ -446,3 +446,12 @@ Next task after the G1 decision: M2-01.
 - Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 91, and `scripts/check-parser-isolation.sh` passed.
 - Status: M1-10, M1-11, M1-13, M1-14, M1-15, M2-01 to M2-04, M2-06, M2-10 and M2-12 are marked Done on the reviewer's acceptance. M1-12, M2-05, M2-09 and M2-11 stay awaiting re-review of these fixes. M2-13 and M2-14 still await review.
 - Next task: M2-15 parser error and retry behaviour.
+
+## 2026-12-01 — M2-15 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `ae4351d`.
+- Acceptance: truncated input is never reported as complete.
+- Parsers and the `ParsedImport` contract now carry a required strict boolean `complete`. Nmap output is complete only when `<runstats><finished exit="success">` is present. The synthetic format is always complete. Truncated XML or JSON is malformed and rejected (`invalid_input: invalid_xml`, or refused at upload as `invalid_json`). A well-formed scan with no successful finish is imported but marked incomplete: `complete: false`, `reason: incomplete_source`, an `incomplete` attempt, and "INCOMPLETE source" in the audit.
+- Migration `0019_import_attempts` adds an append-only per-artifact attempt log: outcome completed, incomplete, invalid_input, contract_violation, timeout, failed, unavailable or retry_limit, with detail, parser version and actor. Retry policy: timeouts and crashes leave the artifact quarantined, with `retryable …` and an `artifact.import_retryable` audit event. After 3 such failures the artifact is rejected (`retry_limit_reached`). Worker unavailability (503) is logged but does not count. Invalid input and contract violations reject immediately.
+- Tests: `scripts/check-db.sh` passed 98. Three truncations of the Nmap fixture were rejected and never complete, with no inventory. Truncated JSON is refused at upload. An unfinished scan and a scan with an error exit are imported as incomplete. timeout → failed → unavailable → success is retried to completion with all four attempts logged. Three timeouts are rejected at the limit and further imports refused. The attempt log cannot be edited. Two older tests were updated for the intended change (transient failures are now retryable, not rejected; results include `complete`). `scripts/check.sh` exited 0.
+- Next task: M2-16 inventory list and detail API.

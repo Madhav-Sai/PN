@@ -698,3 +698,38 @@ class DownloadGrant(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ImportAttempt(Base):
+    __tablename__ = "import_attempts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+        Index(
+            "ix_sentinel_import_attempts_artifact",
+            "org_id",
+            "artifact_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    adapter: Mapped[str] = mapped_column(String(64))
+    parser_version: Mapped[str | None] = mapped_column(String(32))
+    outcome: Mapped[str] = mapped_column(String(18))
+    detail: Mapped[str | None] = mapped_column(String(500))
+    created_by: Mapped[UserUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

@@ -121,6 +121,7 @@ class ParsedImport(BaseModel):
 
     format: Token
     schema_version: Literal[1]
+    complete: Annotated[bool, Field(strict=True)]
     input_sha256: Sha256
     output_sha256: Sha256
     observations: Annotated[list[Observation], Field(max_length=1_000_000)]

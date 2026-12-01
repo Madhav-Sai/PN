@@ -143,6 +143,7 @@ def parse(data: bytes) -> object:
         "format": FORMAT,
         "schema_version": 1,
         "observed_at": observed_at,
+        "complete": True,
         "input_sha256": hashlib.sha256(data).hexdigest(),
         "observations": observations,
     }
