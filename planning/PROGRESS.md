@@ -1,0 +1,28 @@
+# Implementation progress
+
+Current milestone: M0
+Last verified gate: none
+
+## 2026-12-01 — M0-01 ownership
+
+- Writer: Codex. Independent reviewer: Claude Code, pending handover.
+- Branch: `codex/m0-01-scope`. Base: `c23f3ab`.
+- Dependencies: none.
+- Intended paths: verified `design/` baseline, root entry points, live decision and progress records, backlog/checklist generation and tests.
+- Acceptance: document the accepted MVP scope and unresolved decisions. Verify the blueprint and check that the live backlog and generated checklist agree.
+
+## 2026-12-01 — M0-01 handover
+
+- Status: verified locally and awaiting independent review. The live checklist is unchecked pending reviewer confirmation.
+- Writer: Codex. Branch: `codex/m0-01-scope`. Base: `c23f3abf22991440fafc44bb283e5919d87a2fd1`. Checkpoint subject: `M0-01: Record PN Sentinel v4.0 MVP scope and decisions`.
+- Changes: `planning/DECISIONS.md` records the accepted evidence review workflow, ADR-001–ADR-012 and unresolved decisions. `design/` contains the original blueprint. The root entry points direct both agents to the live tracker, whose checklist is generated from the CSV.
+- Acceptance evidence: compared the scope and decisions against the product, architecture, policy, build order and v4.0 release requirements. The decisions retain single-deployment, synthetic-first development, rule-only operation, human approval, private deployment and the H/P/Q release sequence.
+- Environment: Codex Cloud Linux x86_64 with Python 3.12.14.
+- `python3 verify_blueprint.py` from the extracted ZIP directory, before edits — exit 0. The verifier confirmed the complete manifest, 187 unique ordered tasks, checklist parity, pilot dependency and JSON syntax.
+- `python3 design/verify_blueprint.py`, `(cd design && sha256sum -c MANIFEST.sha256 --quiet)` and `diff -qr design /workspace/pn-sentinel-blueprint` — each exited 0. The archived files match the verified extraction.
+- `python3 planning/generate_todo.py --check` — exit 0. The live checklist matches the CSV.
+- `python3 -B -m unittest discover -s tests -v` — exit 0, 3 tests passed. Covered exact reproduction of the archived checklist, live CSV parity and unchecked status pending review.
+- `git diff --cached --check` — exit 0 after normalizing line endings in the live CSV. The archived CSV retains the original bytes.
+- Security and privacy: documentation and local planning tooling only. No client artifacts, provider credentials, paid service, application deployment or target-network execution was involved.
+- Gate and review: G0 remains open. Application, CI and runtime security tests belong to later tasks. Claude Code should inspect the checkpoint against the M0-01 acceptance criteria and reproduce the README verification commands before recording its review.
+- Next task: M0-02 after M0-01 review. The Dell and Mac inventory requires their CPU model/architecture, OS version, total and available RAM, and disk capacity and free space. Hardware measurements are unavailable in this Cloud workspace.

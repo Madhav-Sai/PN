@@ -1,0 +1,5 @@
+# Changelog
+
+## Unreleased
+
+- M0-01 records the v4.0 MVP scope, architecture decisions and open choices. The repository preserves the original verified blueprint and generates the live checklist from the canonical backlog. Local verification passed and independent review is pending.

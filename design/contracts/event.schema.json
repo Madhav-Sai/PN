@@ -1,0 +1,16 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Activity event (draft)", "type":"object", "additionalProperties":false,
+  "required":["event_id","sequence","engagement_id","type","timestamp","summary","version"],
+  "properties": {
+    "event_id":{"type":"string","format":"uuid"},
+    "sequence":{"type":"integer","minimum":1},
+    "engagement_id":{"type":"string","format":"uuid"},
+    "run_id":{"type":["string","null"],"format":"uuid"},
+    "task_id":{"type":["string","null"],"format":"uuid"},
+    "type":{"type":"string","pattern":"^[a-z]+\\.[a-z_]+$"},
+    "timestamp":{"type":"string","format":"date-time"},
+    "summary":{"type":"string","maxLength":500},
+    "version":{"const":1}
+  }
+}

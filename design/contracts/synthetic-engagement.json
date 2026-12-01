@@ -1,0 +1,18 @@
+{
+  "name": "PN Sentinel synthetic network demo",
+  "mode": "simulation",
+  "scope_status": "draft",
+  "assessment_type": "network",
+  "targets": ["192.0.2.10"],
+  "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+  "allowed_activities": ["fixture_import", "local_analysis", "draft_report"],
+  "target_network_access": false,
+  "cloud_enabled": false,
+  "monthly_budget_inr": 0,
+  "fixture": {
+    "asset": "192.0.2.10",
+    "service": {"protocol":"tcp", "port":443, "label":"HTTPS"},
+    "observation": "Synthetic report records a legacy TLS setting; verify against curated policy and analyst evidence.",
+    "expected_disposition": "candidate_pending_analyst_review"
+  }
+}

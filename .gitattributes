@@ -1,0 +1,3 @@
+# The blueprint verifier hashes the original bytes on every platform.
+design/** -text
+design/planning/BACKLOG.csv whitespace=cr-at-eol

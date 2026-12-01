@@ -1,0 +1,16 @@
+# Evaluation, product readiness and user experience
+
+## Model qualification
+Benchmark candidate local models on the actual Mac/Dell configuration, with model digest, quantization, context length, RAM peak, latency, schema validity, citation correctness and abstention. Compare against deterministic baseline and optional approved cloud model using identical sanitized fixtures. Do not choose by parameter count alone. Promote only after holdout review. If no model qualifies, ship manual workflow first. No claim that a local model equals a frontier model.
+
+## Dataset and metrics
+Use synthetic and consented sanitized fixtures only. Separate development and locked holdout by asset family, not random duplicate rows. Include patched backports, stale banners, contradictory evidence, missing evidence, malformed input, duplicate findings, injected instructions and inaccessible assets. Record true positives, false positives, false negatives and true negatives; report precision and recall with denominators and uncertainty. Track abstentions separately, not as successes. Measure coverage by applicable checks completed with evidence, not by host count alone. Compare report drafting time including analyst corrections. Review all confirmed findings in pilot. Hard release gates remain zero observed authorization violations, cross-tenant leaks and fabricated evidence in tested cases; zero observed failures is not proof of absence.
+
+## User journeys
+First run: preflight -> local account/identity -> synthetic demo -> create engagement -> authorization revision -> import -> inventory -> review candidate -> approve report -> export -> retest. Empty states explain next action. Errors expose correlation ID, safe explanation and retry eligibility. Show local/cloud provider and cost before approved transfer. Dashboard separates observed, inferred, confirmed, rejected and blocked. Provide keyboard navigation, accessible labels, timezone-aware timestamps, filter persistence and export preview. Never display invented live activity. Support cancel and resume with explicit state. Manual workflow remains usable with AI off.
+
+## Release stages
+R0 documentation: archive integrity and consistent requirements. R1 developer demo: synthetic end-to-end, no external target access. R2 private alpha: local installation, tested restore, manual review, no client data until policy approval. R3 controlled pilot: consented data, independent security review, measured quality and support runbook. R4 production: approved legal/licensing review, incident ownership, upgrade/rollback drill, operational monitoring and signed release evidence. No automatic promotion. Red-team workspace is planning, imported evidence and detection review; not autonomous compromise.
+
+## Scope of done
+A feature is done only when code, tests, documentation, migration impact, security review and reproducible verification are recorded. A mocked integration is labeled mock; actual ScanRunner/SysReptor compatibility requires version-specific testing. Unavailable integrations remain disabled. Product owner signs off unresolved risks. No marketing claims of complete detection, guaranteed safety or full autonomous penetration testing.

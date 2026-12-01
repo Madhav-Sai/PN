@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskProposal (draft, untrusted model output)",
+  "type": "object", "additionalProperties": false,
+  "required": ["task_type", "engagement_id", "scope_revision", "evidence_ids", "summary", "uncertainty"],
+  "properties": {
+    "task_type": {"enum": ["review_inventory", "review_configuration_evidence", "review_advisory_applicability", "review_coverage", "review_finding", "draft_report", "request_analyst_evidence"]},
+    "engagement_id": {"type": "string", "format": "uuid"},
+    "scope_revision": {"type": "integer", "minimum": 1},
+    "asset_ids": {"type": "array", "maxItems": 50, "uniqueItems": true, "items": {"type": "string", "format": "uuid"}},
+    "evidence_ids": {"type": "array", "maxItems": 50, "uniqueItems": true, "items": {"type": "string", "format": "uuid"}},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 1200},
+    "uncertainty": {"enum": ["low", "medium", "high", "unknown"]}
+  },
+  "$comment": "Schema validation is not authorization. Server must resolve references, enforce tenant scope, policy, expiry, budget and approval. No executable action parameters."
+}

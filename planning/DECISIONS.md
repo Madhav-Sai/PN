@@ -1,0 +1,53 @@
+# MVP scope and decision log
+
+## Accepted MVP scope
+
+The v4.0 blueprint approved for implementation defines PN Sentinel as a local-first workspace for authorized network assessment review. Start with a single private deployment and a deterministic walkthrough using synthetic evidence. An engagement lead approves a versioned scope with written authorization, exclusions and an expiry. An analyst imports evidence, reviews the normalized asset and service inventory, and evaluates candidate findings and coverage. An authorized reviewer approves supported findings and the report. The first reporting path produces a reviewed Markdown snapshot. Retest records preserve the original finding and report history.
+
+The application accepts approved artifacts from independently operated tools and confines workers to registered import, review and reporting jobs. The scope policy denies target-network access, target-facing actions and arbitrary commands. Evidence originals remain immutable while retained, and confirmed findings require traceable evidence and human approval. Coverage records missing or inconclusive evidence separately from assessed outcomes. The model can draft recommendations within the same evidence and policy boundaries. Core review and reporting must work with rule-only processing, cloud disabled and a zero cloud budget. Development and CI use synthetic fixtures and mock providers.
+
+G0–G7 must pass for the MVP. The v4.0 readiness sequence requires H-01–H-15, P-01–P-14 and Q-01–Q-12 before any P-15 pilot or P-16 production acceptance. Advanced import families, external integrations, hosted model processing and enterprise deployment follow their own backlog tasks and gates.
+
+The [product definition](../design/docs/01-product.md), [policy](../design/docs/03-policy-threat-model.md), [build order](../design/planning/BUILD-ORDER.md) and [v4.0 implementation contracts](../design/docs/16-implementation-contracts.md) provide the source requirements.
+
+## Architecture decisions
+
+| ADR | Status | Decision | Open qualification |
+|---|---|---|---|
+| ADR-001 | Accepted for development | Use PN Sentinel by PentestNotes as the working name. | Verify brand, domain and trademark before public use. |
+| ADR-002 | Accepted | Keep the core local-first. Use mock providers initially and retain rule-only operation when models are unavailable. | Qualify a local model and runtime on measured hardware before enabling assistance. |
+| ADR-003 | Accepted | Deliver the network evidence review workflow first. | Verify real import formats and versions before claiming compatibility. |
+| ADR-004 | Accepted | Use the blueprint stack of FastAPI, Next.js/TypeScript and PostgreSQL in a modular monolith with an isolated parser worker. | Pin and verify dependency versions and licenses in the tooling tasks. |
+| ADR-005 | Accepted | Use PostgreSQL as the authoritative task store with a transactional outbox. | Measure throughput before adding a separate broker. |
+| ADR-006 | Accepted as architecture direction | Use LangGraph for bounded review orchestration with durable checkpoints. | Verify the library API and recovery behavior in M5. |
+| ADR-007 | Accepted | Use PostgreSQL for relationships and pgvector for the retrieval phase. | Measure retrieval and storage needs on the selected hardware. |
+| ADR-008 | Accepted | Use Markdown as the baseline report and evaluate SysReptor for approved draft export. | Verify the deployed version, API, license, template and destination before enabling the integration. |
+| ADR-009 | Accepted | Limit PN Sentinel to imported evidence and analyst-led review. Policy and human approvals govern all permitted actions. | Verify isolation, authorization, stop and revocation through the applicable gates. |
+| ADR-010 | Accepted | Use synthetic data in development and CI. | Client data requires explicit authorization, retention and confidentiality controls, and readiness gates. |
+| ADR-011 | Accepted | Keep deployment private. | Confirm the deployment host, private ingress, backup destination and recovery procedures. |
+| ADR-012 | Accepted as architecture direction | Use OIDC for authentication. | Select and verify an identity provider before M1 authentication work. |
+
+## Unresolved decisions
+
+| Decision | Needed for |
+|---|---|
+| Measure the Dell and Mac CPU, memory, disk, OS and idle free resources. Confirm Docker support, power reliability and backup destination. | M0-02 hardware inventory and later deployment planning |
+| Confirm the private Git repository and branch rules. | M0-03 |
+| Select OIDC provider, dependency versions and licenses, private artifact storage configuration and local model candidates. | Workspace, authentication, evidence and model milestones |
+| Identify the actual ScanRunner repository and versioned export samples. Confirm the SysReptor deployment, API/authentication, report design and license. | Import and reporting integration tasks |
+| Agree on engagement authorization, export approvers, data classification, retention and legal holds, and provider policy. | Policy implementation and any client use |
+| Select approved evaluation data and establish performance baselines. | Hardening and pilot readiness |
+| Resolve production hosting, product name, distribution license, commercial model and support obligations. | Pilot or production decisions where applicable |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Local model too slow or weak | Benchmark and retain rule-only review. |
+| Scope creep | Use milestone gates and prioritize the synthetic import-to-report workflow. |
+| False positives or missed findings | Use labeled fixtures, evidence-backed review and documented limitations. |
+| Server outage | Verify power protection, durable checkpoints and backup restore. |
+| Confidentiality loss | Enforce tenant isolation, redaction, offline defaults and explicit egress policy. |
+| Integration mismatch | Verify versions and use adapter fixtures and fallbacks. |
+| Untrusted artifacts or model output | Isolate parsers, validate structured outputs and enforce deterministic policy. |
+| Unverified cost estimates | Measure hardware usage and approved provider costs before committing to purchases. |
