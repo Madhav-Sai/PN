@@ -1,0 +1,9 @@
+#!/bin/sh
+# Build the web app and run the end-to-end review-screen check in Chromium.
+# Requires Playwright with Chromium (preinstalled in the development container;
+# CI installs the pinned version below).
+set -eu
+cd "$(dirname "$0")/../apps/web"
+export NEXT_TELEMETRY_DISABLED=1
+npm run build >/dev/null
+node e2e/review-ui.mjs

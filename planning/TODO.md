@@ -241,6 +241,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-13 — Build findings/coverage API and review screens**
   - Dependency: M3-12
   - Acceptance: Can inspect source artifact and status changes.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-14 — Run G3**
   - Dependency: M3-13

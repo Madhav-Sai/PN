@@ -599,3 +599,17 @@ With the owner's standing direction, work continues to M3.
 - Tests: `scripts/check-db.sh` passed 117. Draft, confirm and edit produced revisions candidate → confirmed → candidate. The confirmed snapshot keeps the reviewer, the original summary and the evidence, the edit cleared review, and empty or stale edits are refused. A reviewer can read the history and an analyst cannot. Forged insert, update and delete of revisions are refused, also for an administrator.
 - Also fixed: a 1-in-64 flaw in the M2-14 download test, whose "forged" token could equal the real one when the token already ended in `A`.
 - Next task: M3-13 findings/coverage API and review screens.
+
+## 2026-12-01 — M3-13 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `80aa62d`.
+- Acceptance: the user can inspect the source artifact and status changes.
+- Web screens (Next.js client pages, organization chosen with `?org=`):
+  - `/engagements/{id}/findings`: status, CVSS and uncertainty.
+  - `/findings/{id}`: details, CVSS, an alert for conflicting evidence, affected instances, an evidence table with "Inspect source artifact" links, the full status history from `/revisions` (with review reasons), and a reviewer decision form.
+  - `/artifacts/{id}`: metadata including SHA-256, and the redacted preview only, with a warning when values were flagged. Raw bytes are available only through the single-use download grant and are never shown inline.
+  - `/engagements/{id}/coverage`: overall and per-category completion. Blocked, pending and partial are explained as not done.
+- `app/lib/api.ts` sends the tenant header and the CSRF cookie value on writes. `next.config.ts` proxies `/v1/*` to the private API (`API_INTERNAL_URL`, default `http://api:8000`), so the browser stays same-origin, and adds nosniff, no-referrer and frame-deny headers.
+- Test: `scripts/check-web-ui.sh` builds the app and runs `apps/web/e2e/review-ui.mjs` in Chromium against `next start`, with the API mocked at the browser's network layer. It checks list → detail navigation, the conflict alert, the evidence and contradiction rows, the r1 candidate → r2 confirmed (with reason) → r3 candidate history, CVSS display, a review decision sent with the tenant and CSRF headers and the current revision, "Inspect source artifact" leading to the hash and redacted preview with its warning, coverage 18.1%, and the missing-organization message. Mutation check: dropping the CSRF header made it fail. Added to CI with pinned Playwright 1.63.0. `scripts/check.sh` exited 0.
+- Limitations: functional screens without a design system. No login page yet (the OIDC `/v1/auth/login` flow exists). Asset and service IDs are shown raw. The screens were not tested against the live API in Compose, because the API image cannot be built here (blocked registry).
+- Next task: M3-14 G3 gate.

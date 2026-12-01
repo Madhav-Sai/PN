@@ -1,0 +1,56 @@
+"use client";
+
+/** Same-origin calls to the API, with the tenant header and CSRF token it requires. */
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function csrfToken(): string | undefined {
+  const match = document.cookie.match(/(?:^|;\s*)__Host-pn-csrf=([A-Za-z0-9_-]{43})/);
+  return match?.[1];
+}
+
+export async function api<T>(
+  path: string,
+  org: string,
+  options: { method?: "GET" | "POST"; body?: unknown } = {},
+): Promise<T> {
+  const method = options.method ?? "GET";
+  const headers: Record<string, string> = { "X-Organization-ID": org, Accept: "application/json" };
+  if (method !== "GET") {
+    headers["Content-Type"] = "application/json";
+    const token = csrfToken();
+    if (token) headers["X-CSRF-Token"] = token;
+  }
+  const response = await fetch(path, {
+    method,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = (data as { detail?: unknown } | null)?.detail;
+    const code =
+      typeof detail === "object" && detail !== null ? (detail as { code?: string }).code : undefined;
+    const message =
+      typeof detail === "string" ? detail : code ?? `request failed (${response.status})`;
+    throw new ApiError(response.status, code, message);
+  }
+  return data as T;
+}
+
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function useOrg(search: URLSearchParams): string | null {
+  const org = search.get("org");
+  return org && UUID.test(org) ? org : null;
+}
