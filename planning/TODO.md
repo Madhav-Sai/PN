@@ -78,67 +78,57 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M1-08
   - Acceptance: Immutable approved revision, exclusions and expiry recorded.
 
-- [ ] **M1-10 — Implement lead authorization and revocation**
+- [x] **M1-10 — Implement lead authorization and revocation**
   - Dependency: M1-09
   - Acceptance: Unauthorized/expired/revoked scope denied.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-11 — Implement deterministic policy evaluator**
+- [x] **M1-11 — Implement deterministic policy evaluator**
   - Dependency: M1-10
   - Acceptance: Table-driven default deny, role/scope/data checks pass.
-  - Status: Verified, awaiting review
 
 - [ ] **M1-12 — Create approval schema and exact-input binding**
   - Dependency: M1-11
   - Acceptance: Stale, changed or replayed approval rejected.
   - Status: Verified, awaiting review
 
-- [ ] **M1-13 — Implement audit event service**
+- [x] **M1-13 — Implement audit event service**
   - Dependency: M1-12
   - Acceptance: Append-only access-controlled events with correlation and integrity fields.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-14 — Implement global and engagement stop flags**
+- [x] **M1-14 — Implement global and engagement stop flags**
   - Dependency: M1-13
   - Acceptance: Stop persists across restart; new tasks rejected.
-  - Status: Verified, awaiting review
 
-- [ ] **M1-15 — Run security gate G1**
+- [x] **M1-15 — Run security gate G1**
   - Dependency: M1-14
   - Acceptance: Two-tenant test suite and scope negative tests recorded.
-  - Status: Verified, awaiting review
 
 ## M2
 
-- [ ] **M2-01 — Create artifact metadata and object storage abstraction**
+- [x] **M2-01 — Create artifact metadata and object storage abstraction**
   - Dependency: M1-15
   - Acceptance: Private object names, tenant authorization and hash verification.
-  - Status: Verified, awaiting review
 
-- [ ] **M2-02 — Implement bounded quarantine upload**
+- [x] **M2-02 — Implement bounded quarantine upload**
   - Dependency: M2-01
   - Acceptance: Size/type limits, safe names and rejected payload handling.
-  - Status: Verified, awaiting review
 
-- [ ] **M2-03 — Isolate parser worker**
+- [x] **M2-03 — Isolate parser worker**
   - Dependency: M2-02
   - Acceptance: No target network, host sockets or privileged mounts; test denial.
-  - Status: Verified, awaiting review
 
-- [ ] **M2-04 — Build synthetic fixture adapter**
+- [x] **M2-04 — Build synthetic fixture adapter**
   - Dependency: M2-03
   - Acceptance: Expected output deterministic across repeated imports.
-  - Status: Verified, awaiting review
 
 - [ ] **M2-05 — Build Nmap XML import adapter**
   - Dependency: M2-04
   - Acceptance: Host/service fixture parsed; external entities disabled.
   - Status: Verified, awaiting review
 
-- [ ] **M2-06 — Implement manual evidence import**
+- [x] **M2-06 — Implement manual evidence import**
   - Dependency: M2-05
   - Acceptance: Text and images stored without altering originals.
-  - Status: Verified, awaiting review
 
 - [ ] **M2-07 — Add ScanRunner adapter interface**
   - Dependency: M2-06
@@ -155,20 +145,18 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Duplicate observations preserve provenance and stable asset IDs.
   - Status: Verified, awaiting review
 
-- [ ] **M2-10 — Normalize services and relationships**
+- [x] **M2-10 — Normalize services and relationships**
   - Dependency: M2-09
   - Acceptance: Ports/protocols correct; conflicting labels retained.
-  - Status: Verified, awaiting review
 
 - [ ] **M2-11 — Quarantine out-of-scope observations**
   - Dependency: M2-10
   - Acceptance: No automatic scope expansion; review status visible.
   - Status: Verified, awaiting review
 
-- [ ] **M2-12 — Add immutable originals and derived records**
+- [x] **M2-12 — Add immutable originals and derived records**
   - Dependency: M2-11
   - Acceptance: Original hash unchanged after parsing/redaction.
-  - Status: Verified, awaiting review
 
 - [ ] **M2-13 — Implement redaction with restricted preview**
   - Dependency: M2-12

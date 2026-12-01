@@ -38,7 +38,6 @@ ROLE_PERMISSIONS = {
             Permission.READ_SCOPE_DRAFT,
             Permission.DECIDE_SCOPE,
             Permission.READ_SCOPE_AUTHORIZATION,
-            Permission.DECIDE_APPROVAL,
             Permission.CONTROL_ENGAGEMENT,
             Permission.EVALUATE_POLICY,
             Permission.UPLOAD_ARTIFACT,

@@ -13,7 +13,6 @@ EXPECTED = {
         "read_scope_draft",
         "decide_scope",
         "read_scope_authorization",
-        "decide_approval",
         "control_engagement",
         "evaluate_policy",
         "upload_artifact",

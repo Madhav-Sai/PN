@@ -122,3 +122,34 @@ def test_missing_result_times_out(tmp_path):
     (tmp_path / "out").mkdir()
     with pytest.raises(ParseJobError):
         result(tmp_path, "d" * 32, timeout=0.2)
+
+
+def test_spool_results_are_bounded_unlinked_and_cleaned(tmp_path, monkeypatch):
+    from packages.storage import parse_jobs
+
+    for name in ("in", "work", "out"):
+        (tmp_path / name).mkdir()
+    job = submit(tmp_path, "byte_summary", b"x\n")
+    process_one(tmp_path, FAST)
+    assert result(tmp_path, job, timeout=1)["status"] == "completed"
+    assert not (tmp_path / "out" / job).exists()
+
+    big = "e" * 32
+    (tmp_path / "out" / big).mkdir()
+    (tmp_path / "out" / big / "result.json").write_text('{"a": "' + "x" * 100 + '"}')
+    monkeypatch.setattr(parse_jobs, "MAX_RESULT_BYTES", 50)
+    with pytest.raises(ParseJobError, match="too large"):
+        result(tmp_path, big, timeout=1)
+
+    linked = "f" * 32
+    (tmp_path / "out" / linked).mkdir()
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"status": "completed"}')
+    os.symlink(secret, tmp_path / "out" / linked / "result.json")
+    with pytest.raises(ParseJobError):
+        result(tmp_path, linked, timeout=1)
+
+    abandoned = submit(tmp_path, "byte_summary", b"evidence")
+    with pytest.raises(ParseJobError):
+        result(tmp_path, abandoned, timeout=0.2)
+    assert not (tmp_path / "in" / abandoned).exists()

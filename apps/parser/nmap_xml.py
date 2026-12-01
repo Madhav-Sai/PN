@@ -205,6 +205,8 @@ def _address(host: Host) -> tuple[str, str | None]:
     mac = None
     for kind, value in host.addresses:
         if kind in ("ipv4", "ipv6"):
+            if "%" in value:
+                raise _fail("invalid_address", where)
             try:
                 address = ipaddress.ip_address(value)
             except ValueError:

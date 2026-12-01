@@ -108,7 +108,7 @@ def request_approval(
     if not timedelta(0) < lifetime <= MAX_LIFETIME:
         raise ValueError("approval lifetime must be positive and at most 7 days")
     # Recheck at the boundary: a stop or newer scope since the caller loaded it wins.
-    current = authorized_scope(connection, scope.engagement_id)
+    current = authorized_scope(connection, scope.engagement_id, lock=True)
     if current.scope_revision_id != scope.scope_revision_id:
         raise ApprovalRejected(ApprovalRejection.STALE_SCOPE)
     digest = input_hash(action, inputs)
@@ -224,7 +224,7 @@ def consume_approval(
     digest = input_hash(action, inputs)
     denial: ScopeDenial | None = None
     try:
-        current = authorized_scope(connection, scope.engagement_id)
+        current = authorized_scope(connection, scope.engagement_id, lock=True)
     except ScopeDenied as denied:
         denial = denied.reason
     row = None

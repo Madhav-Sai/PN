@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import secrets
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -16,7 +17,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from psycopg import sql
-from sqlalchemy import create_engine, delete, insert, select, text, update
+from sqlalchemy import create_engine, delete, func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from apps.api.auth import SESSION_COOKIE
@@ -44,7 +45,11 @@ from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
 from packages.database.downloads import create_grant
-from packages.database.inventory import acknowledge_quarantine, service_labels
+from packages.database.inventory import (
+    acknowledge_quarantine,
+    effective_scope_status,
+    service_labels,
+)
 from packages.database.models import (
     Approval,
     Artifact,
@@ -3234,3 +3239,216 @@ def test_download_denies_expired_other_user_other_tenant_and_forged_tokens(
                 connection.begin_nested(),
             ):
                 connection.execute(statement)
+
+
+# --- Independent review regressions (R1-R7) ----------------------------------
+
+
+def test_r1_only_reviewers_decide_and_unrelated_leads_cannot_see_approvals(
+    client, organizations
+):
+    engagement, _, _ = approved_scope(client, organizations, "r1")
+    pending = request_export(organizations, engagement, "r1")
+    second_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, second_lead(organizations), organizations.org
+    ) as (connection, _):
+        assert get_approval(connection, pending.id) is None
+        changed = connection.execute(
+            update(Approval)
+            .where(Approval.id == pending.id)
+            .values(status="granted", decided_by=second_lead(organizations), reason="x")
+        )
+        assert changed.rowcount == 0
+    assert (
+        decide_approval_route(
+            client, organizations, "second-lead", pending.id
+        ).status_code
+        == 403
+    )
+    assert (
+        decide_approval_route(client, organizations, "reviewer", pending.id).status_code
+        == 200
+    )
+
+
+def test_r2_hex_only_hostnames_in_scope_do_not_break_approval_or_import(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client,
+        headers,
+        "r2",
+        ("192.0.2.0/28", "cafe.de", "dead.beef", "https://bad.de/x"),
+        ("face.de",),
+    )
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    revision = revise(1)
+    assert decide(upload_client, headers, revision, "approval").status_code == 200
+    assert statuses(organizations, engagement)["192.0.2.10"] == (
+        "in_scope",
+        "not_required",
+    )
+    assert statuses(organizations, engagement)["198.51.100.20"][0] == "out_of_scope"
+    second = uploaded(upload_client, headers, engagement, DUAL_STACK, "application/xml")
+    assert run_import(upload_client, headers, second, "nmap_xml").status_code == 200
+
+
+def test_r3_scope_status_follows_the_clock_at_read_time(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "r3", ("192.0.2.0/28",)
+    )
+    now = datetime.now(UTC)
+    route = f"/v1/engagements/{engagement}/scope-revisions"
+    short = upload_client.post(
+        route,
+        json={
+            "authorization_reference": "SYNTHETIC",
+            "emergency_contact": "Synthetic lead",
+            "starts_at": iso(now - timedelta(minutes=1)),
+            "expires_at": iso(now + timedelta(seconds=3)),
+            "targets": ["192.0.2.0/28"],
+            "allowed_activities": ["evidence_import"],
+            "retention_days": 1,
+        },
+        headers={**headers, "Idempotency-Key": "r3-short"},
+    ).json()
+    assert decide(upload_client, headers, short, "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+
+    def effective(address):
+        with as_member(organizations, "lead") as (connection, _):
+            row = connection.execute(
+                select(
+                    Asset.scope_status,
+                    Asset.scope_valid_from,
+                    Asset.scope_valid_until,
+                    func.sentinel.effective_scope_status(
+                        Asset.scope_status,
+                        Asset.scope_valid_from,
+                        Asset.scope_valid_until,
+                    ).label("effective"),
+                    func.now().label("now"),
+                ).where(
+                    Asset.engagement_id == engagement,
+                    Asset.canonical_identifier == address,
+                )
+            ).one()
+        python = effective_scope_status(
+            row.scope_status, row.scope_valid_from, row.scope_valid_until, row.now
+        )
+        assert python == row.effective
+        return row.scope_status, row.effective
+
+    assert effective("192.0.2.10") == ("in_scope", "in_scope")
+    time.sleep(3.5)
+    assert effective("192.0.2.10") == ("in_scope", "unscoped")
+    assert effective("198.51.100.20") == ("out_of_scope", "unscoped")
+
+
+ZONED = b"""<?xml version="1.0"?>
+<nmaprun scanner="nmap" version="7.95" start="1768471200">
+<host><status state="up"/><address addr="fe80::1%eth0" addrtype="ipv6"/></host>
+</nmaprun>"""
+
+
+def test_r4_ipv6_zone_ids_are_rejected_everywhere(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "r4")
+    zoned = uploaded(upload_client, headers, engagement, ZONED, "application/xml")
+    response = run_import(upload_client, headers, zoned, "nmap_xml")
+    assert response.status_code == 200
+    assert response.json()["state"] == "rejected"
+    assert (
+        response.json()["reason"]
+        == "invalid_input: invalid_address at /nmaprun/host[1]"
+    )
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError) as constraint, connection.begin_nested():
+            connection.execute(
+                insert(Asset).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    asset_type="ip",
+                    canonical_identifier="fe80::1%eth0",
+                )
+            )
+        assert constraint.value.orig.sqlstate == "23514"
+
+
+def test_r5_stop_waits_for_an_in_flight_authorized_write(client, organizations):
+    engagement, _, headers = approved_scope(client, organizations, "r5")
+    timeline = []
+    held = threading.Event()
+    release = threading.Event()
+
+    def in_flight():
+        with as_member(organizations, "lead") as (connection, _):
+            authorized_scope(connection, engagement, lock=True)
+            held.set()
+            release.wait(5)
+            timeline.append("write committed")
+
+    worker = threading.Thread(target=in_flight)
+    worker.start()
+    assert held.wait(5)
+
+    def stop():
+        response = client.post(
+            f"/v1/engagements/{engagement}/stop", json={"reason": "r5"}, headers=headers
+        )
+        timeline.append(f"stop {response.status_code}")
+
+    stopper = threading.Thread(target=stop)
+    stopper.start()
+    time.sleep(1.0)
+    assert timeline == []  # The stop is waiting for the authorized transaction.
+    release.set()
+    worker.join(5)
+    stopper.join(5)
+    assert timeline == ["write committed", "stop 200"]
+
+
+def test_r7_provenance_needs_an_import_in_progress_and_server_timestamps(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "r7")
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    with as_member(organizations, "lead") as (connection, _):
+        asset = (
+            connection.execute(
+                select(Asset.id).where(Asset.engagement_id == engagement)
+            )
+            .scalars()
+            .first()
+        )
+        row = {
+            "org_id": organizations.org,
+            "engagement_id": engagement,
+            "artifact_id": UUID(xml),
+            "asset_id": asset,
+            "source_observation_id": "forged",
+            "parser": "nmap_xml",
+            "parser_version": "1",
+            "protocol": "tcp",
+            "port": 1,
+            "locator": "/forged",
+        }
+        with pytest.raises(ProgrammingError) as accepted, connection.begin_nested():
+            connection.execute(insert(ObservationRow).values(**row))
+        assert accepted.value.orig.sqlstate == "42501"
+        with pytest.raises(ProgrammingError) as backdated, connection.begin_nested():
+            connection.execute(
+                insert(ObservationRow).values(
+                    **row, created_at=datetime(2000, 1, 1, tzinfo=UTC)
+                )
+            )
+        assert backdated.value.orig.sqlstate == "42501"

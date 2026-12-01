@@ -47,7 +47,7 @@ def _timestamp(value: object) -> str:
 
 
 def _asset(value: object, where: str) -> str:
-    if not isinstance(value, str) or len(value) > 64:
+    if not isinstance(value, str) or len(value) > 64 or "%" in value:
         raise _fail("invalid_asset", where)
     try:
         address = ipaddress.ip_address(value)

@@ -427,6 +427,8 @@ class Asset(Base):
     scope_revision_id: Mapped[UUID | None] = mapped_column(
         Uuid(), ForeignKey("sentinel.scope_revisions.id")
     )
+    scope_valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scope_valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Observation(Base):

@@ -3,9 +3,12 @@
 import json
 import os
 import secrets
+import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+MAX_RESULT_BYTES = 64 * 1024 * 1024
 
 
 class ParseJobError(Exception):
@@ -26,14 +29,29 @@ def result(
     spool: Path, job: str, *, timeout: float, poll: float = 0.1
 ) -> dict[str, object]:
     deadline = time.monotonic() + timeout
-    path = spool / "out" / job / "result.json"
+    directory = spool / "out" / job
+    path = directory / "result.json"
     while time.monotonic() < deadline:
         if path.exists():
-            data = json.loads(path.read_text("utf-8"))
+            try:
+                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                with os.fdopen(descriptor, "rb") as handle:
+                    raw = handle.read(MAX_RESULT_BYTES + 1)
+                if len(raw) > MAX_RESULT_BYTES:
+                    raise ParseJobError("parser result too large")
+                data = json.loads(raw)
+            except (OSError, ValueError):
+                raise ParseJobError("malformed parser result") from None
+            finally:
+                # Parsed evidence must not linger in the spool outside retention.
+                if not directory.is_symlink():
+                    shutil.rmtree(directory, ignore_errors=True)
             if not isinstance(data, dict):
                 raise ParseJobError("malformed parser result")
             return data
         time.sleep(poll)
+    # Do not leave unclaimed evidence behind after giving up.
+    shutil.rmtree(spool / "in" / job, ignore_errors=True)
     raise ParseJobError("parser result not available in time")
 
 

@@ -1,6 +1,7 @@
 """Read helpers over normalized inventory. Every query runs under tenant RLS."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -70,3 +71,21 @@ def acknowledge_quarantine(connection: Connection, asset_id: UUID) -> bool:
         ).rowcount
         == 1
     )
+
+
+def effective_scope_status(
+    status: str,
+    valid_from: datetime | None,
+    valid_until: datetime | None,
+    now: datetime,
+) -> str:
+    """Scope as of `now`: outside the governing window every asset is unscoped.
+
+    Mirrors sentinel.effective_scope_status; the stored status is relative to the
+    governing revision, not the clock.
+    """
+    if status == "unscoped" or valid_from is None or valid_until is None:
+        return "unscoped"
+    if now < valid_from or now >= valid_until:
+        return "unscoped"
+    return status

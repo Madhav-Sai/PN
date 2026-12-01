@@ -12,7 +12,7 @@ from ipaddress import ip_address
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection
 
@@ -68,12 +68,20 @@ def _timestamp(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
 
-def _writable(connection: Connection, artifact: ArtifactRecord) -> None:
-    engagement = connection.execute(
-        select(Engagement.status, Engagement.stop_flag).where(
-            Engagement.id == artifact.engagement_id
+def _writable(
+    connection: Connection, artifact: ArtifactRecord, *, lock: bool = False
+) -> None:
+    query = select(Engagement.status, Engagement.stop_flag).where(
+        Engagement.id == artifact.engagement_id
+    )
+    if lock:
+        # A stop or scope decision cannot commit between this check and the import.
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
+            {"key": f"sentinel.scope:{artifact.engagement_id}"},
         )
-    ).one_or_none()
+        query = query.with_for_update(read=True)
+    engagement = connection.execute(query).one_or_none()
     if engagement is None:
         raise EngagementNotWritable(visible=False)
     if (
@@ -147,7 +155,7 @@ def record_import(
     artifact = get_artifact(connection, artifact_id)
     if artifact.state is not ArtifactState.QUARANTINED:
         raise ImportRejected(f"artifact_{artifact.state.value}")
-    _writable(connection, artifact)
+    _writable(connection, artifact, lock=True)
 
     status = result.get("status")
     if status != "completed":

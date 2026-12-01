@@ -106,6 +106,8 @@ class Observation(BaseModel):
     @field_validator("asset")
     @classmethod
     def canonical_ip(cls, value: str) -> str:
+        if "%" in value:
+            raise ValueError("zone identifiers are not allowed")
         address = ip_address(value)
         if str(address) != value:
             raise ValueError("asset must be a canonical IP address")

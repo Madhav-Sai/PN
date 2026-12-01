@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.engine import Connection
 
 from packages.database.controls import global_stop_active
@@ -46,17 +46,25 @@ class AuthorizedScope:
 
 
 def authorized_scope(
-    connection: Connection, engagement_id: EngagementId
+    connection: Connection, engagement_id: EngagementId, *, lock: bool = False
 ) -> AuthorizedScope:
     """Return the scope in force now, or raise ScopeDenied. Denies by default.
 
     The caller's tenant transaction and row-level security limit which engagements
     are visible. Time comes from the database clock so every check agrees.
     """
-    engagement = connection.execute(
-        select(Engagement.status, Engagement.stop_flag, func.now().label("now")).where(
-            Engagement.id == engagement_id
+    if lock:
+        # Hold off stop (row lock) and scope decisions (advisory lock) until commit,
+        # so a check made here cannot be invalidated before the caller's write lands.
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
+            {"key": f"sentinel.scope:{engagement_id}"},
         )
+    query = select(
+        Engagement.status, Engagement.stop_flag, func.now().label("now")
+    ).where(Engagement.id == engagement_id)
+    engagement = connection.execute(
+        query.with_for_update(read=True) if lock else query
     ).one_or_none()
     if engagement is None:
         raise ScopeDenied(ScopeDenial.ENGAGEMENT_UNAVAILABLE)
