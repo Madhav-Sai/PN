@@ -43,7 +43,7 @@ from packages.database.audit import record_event, verify_chain
 from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
-from packages.database.inventory import service_labels
+from packages.database.inventory import acknowledge_quarantine, service_labels
 from packages.database.models import (
     Approval,
     Artifact,
@@ -71,7 +71,13 @@ from packages.domain.identity import (
     MembershipRole,
     OrganizationStatus,
 )
-from packages.domain.policy import Action
+from packages.domain.policy import (
+    Action,
+    PolicyRequest,
+    Reason,
+    ScopeContext,
+    evaluate,
+)
 from packages.domain.scope import Classification
 from packages.storage.objects import IntegrityFailure, LocalObjectStore, ObjectTooLarge
 from packages.storage.parse_jobs import ParseJobError
@@ -2606,3 +2612,200 @@ def test_services_and_relationships_are_tamper_resistant(
     ):
         assert connection.execute(select(Service.id)).all() == []
         assert connection.execute(select(Relationship.id)).all() == []
+
+
+# --- M2-11 scope quarantine --------------------------------------------------
+
+
+def engagement_with_scope(client, headers, key, targets, exclusions=()):
+    created = client.post(
+        "/v1/engagements",
+        json={"name": f"Synthetic {key}"},
+        headers={**headers, "Idempotency-Key": f"engagement-{key}"},
+    )
+    assert created.status_code == 201, created.text
+    route = created.headers["location"]
+
+    def revise(index, targets=targets, exclusions=exclusions):
+        now = datetime.now(UTC)
+        revision = client.post(
+            route + "/scope-revisions",
+            json={
+                "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+                "emergency_contact": "Synthetic lead",
+                "starts_at": iso(now - timedelta(hours=1)),
+                "expires_at": iso(now + timedelta(days=1)),
+                "targets": list(targets),
+                "exclusions": list(exclusions),
+                "allowed_activities": ["evidence_import", "local_analysis"],
+                "retention_days": 14,
+            },
+            headers={**headers, "Idempotency-Key": f"{key}-revision-{index}"},
+        )
+        assert revision.status_code == 201, revision.text
+        return revision.json()
+
+    return UUID(route.rsplit("/", 1)[1]), revise
+
+
+SCOPE_TARGETS = ("192.0.2.0/28", "2001:db8::20", "https://app.example.test/portal")
+SCOPE_EXCLUSIONS = ("192.0.2.11", "https://192.0.2.12/admin")
+
+
+def statuses(organizations, engagement):
+    assets, _, _ = inventory(organizations, engagement)
+    return {ip: (row.scope_status, row.scope_review) for ip, row in assets.items()}
+
+
+def test_out_of_scope_and_excluded_assets_are_quarantined_without_scope_expansion(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "quarantine", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    first = revise(1)
+    assert decide(upload_client, headers, first, "approval").status_code == 200
+
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    assert statuses(organizations, engagement) == {
+        "192.0.2.10": ("in_scope", "not_required"),
+        "192.0.2.11": ("excluded", "pending"),
+        "198.51.100.20": ("out_of_scope", "pending"),
+        "2001:db8::20": ("in_scope", "not_required"),
+    }
+    # The import changed nothing about the approved scope.
+    with as_member(organizations, "lead") as (connection, _):
+        revisions = connection.execute(
+            select(ScopeRevision.id, ScopeRevision.rules_hash).where(
+                ScopeRevision.engagement_id == engagement
+            )
+        ).all()
+    assert [(row.id, row.rules_hash) for row in revisions] == [
+        (UUID(first["id"]), first["rules_hash"])
+    ]
+
+    assets, _, _ = inventory(organizations, engagement)
+    outside = assets["198.51.100.20"].id
+    with as_member(organizations, "lead") as (connection, _):
+        # A caller cannot choose the outcome: the database recomputes or refuses it.
+        connection.execute(
+            update(Asset).where(Asset.id == outside).values(scope_status="in_scope")
+        )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Asset)
+                .where(Asset.id == outside)
+                .values(scope_status="in_scope", scope_review="not_required")
+            )
+        assert (
+            connection.scalar(select(Asset.scope_status).where(Asset.id == outside))
+            == "out_of_scope"
+        )
+        assert acknowledge_quarantine(connection, outside) is True
+        assert acknowledge_quarantine(connection, outside) is False
+        assert acknowledge_quarantine(connection, assets["192.0.2.10"].id) is False
+        with pytest.raises(IntegrityError) as reopened, connection.begin_nested():
+            connection.execute(
+                update(Asset).where(Asset.id == outside).values(scope_review="pending")
+            )
+        assert reopened.value.orig.sqlstate == "23514"
+    assert statuses(organizations, engagement)["198.51.100.20"] == (
+        "out_of_scope",
+        "acknowledged",
+    )
+
+    # Only a human-approved scope change moves an asset, and review restarts.
+    wider = revise(2, targets=SCOPE_TARGETS + ("198.51.100.20",))
+    assert decide(upload_client, headers, wider, "approval").status_code == 200
+    assert statuses(organizations, engagement)["198.51.100.20"] == (
+        "in_scope",
+        "not_required",
+    )
+    assert decide(upload_client, headers, wider, "revocation").status_code == 200
+    assert set(statuses(organizations, engagement).values()) == {
+        ("unscoped", "pending")
+    }
+
+
+def test_evidence_imported_before_scope_approval_stays_unscoped(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "pre-scope", SCOPE_TARGETS
+    )
+    draft = revise(1)
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    assert set(statuses(organizations, engagement).values()) == {
+        ("unscoped", "pending")
+    }
+    assert decide(upload_client, headers, draft, "approval").status_code == 200
+    assert statuses(organizations, engagement)["192.0.2.10"] == (
+        "in_scope",
+        "not_required",
+    )
+
+
+CROSS_CHECK = [
+    "192.0.2.0",
+    "192.0.2.1",
+    "192.0.2.10",
+    "192.0.2.11",
+    "192.0.2.12",
+    "192.0.2.15",
+    "192.0.2.16",
+    "192.0.2.255",
+    "198.51.100.20",
+    "10.0.0.1",
+    "2001:db8::20",
+    "2001:db8::21",
+    "2001:db8::1",
+    "::ffff:c000:20a",
+    "203.0.113.5",
+    "127.0.0.1",
+    "::1",
+    "0.0.0.0",
+]
+
+
+def test_database_classification_matches_the_policy_engine(client, organizations):
+    headers = draft_session(client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        client, headers, "cross-check", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    revision = revise(1)
+    assert decide(client, headers, revision, "approval").status_code == 200
+    with as_member(organizations, "lead") as (connection, _):
+        scope = authorized_scope(connection, engagement)
+        context = ScopeContext.from_snapshot(
+            organizations.org, engagement, scope.revision, scope.rules
+        )
+        for address in CROSS_CHECK:
+            database = connection.execute(
+                text("SELECT status FROM sentinel.asset_scope_status(:e, :a)"),
+                {"e": engagement, "a": address},
+            ).scalar_one()
+            reasons = evaluate(
+                PolicyRequest(
+                    action="parse_fixture",
+                    actor_org_id=organizations.org,
+                    actor_role=MembershipRole.LEAD,
+                    engagement_org_id=organizations.org,
+                    engagement_id=engagement,
+                    targets=(address,),
+                ),
+                context,
+                global_stop=False,
+            ).reasons
+            if Reason.INVALID_TARGET in reasons:
+                expected = "out_of_scope"
+            elif Reason.TARGET_EXCLUDED in reasons:
+                expected = "excluded"
+            elif Reason.TARGET_OUT_OF_SCOPE in reasons:
+                expected = "out_of_scope"
+            else:
+                expected = "in_scope"
+            assert database == expected, address

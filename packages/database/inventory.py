@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import Connection
 
-from packages.database.models import Observation
+from packages.database.models import Asset, Observation
 
 
 @dataclass(frozen=True)
@@ -42,3 +42,31 @@ def service_labels(connection: Connection, service_id: UUID) -> list[ServiceLabe
         ServiceLabel(name, product, version, tuple(ids))
         for (name, product, version), ids in grouped.items()
     ]
+
+
+def reclassify_assets(connection: Connection, engagement_id: UUID) -> int:
+    """Recompute every asset's scope status from the current approved scope.
+
+    The database trigger decides the outcome; this only asks it to run.
+    """
+    return connection.execute(
+        update(Asset)
+        .where(Asset.engagement_id == engagement_id)
+        .values(scope_status=Asset.scope_status)
+    ).rowcount
+
+
+def acknowledge_quarantine(connection: Connection, asset_id: UUID) -> bool:
+    """Record that an analyst reviewed a quarantined asset. It stays out of scope."""
+    return (
+        connection.execute(
+            update(Asset)
+            .where(
+                Asset.id == asset_id,
+                Asset.scope_status != "in_scope",
+                Asset.scope_review == "pending",
+            )
+            .values(scope_review="acknowledged")
+        ).rowcount
+        == 1
+    )

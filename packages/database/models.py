@@ -422,6 +422,11 @@ class Asset(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    scope_status: Mapped[str] = mapped_column(String(12), server_default="unscoped")
+    scope_review: Mapped[str] = mapped_column(String(12), server_default="pending")
+    scope_revision_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.scope_revisions.id")
+    )
 
 
 class Observation(Base):

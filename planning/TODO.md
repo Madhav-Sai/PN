@@ -163,6 +163,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-11 — Quarantine out-of-scope observations**
   - Dependency: M2-10
   - Acceptance: No automatic scope expansion; review status visible.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-12 — Add immutable originals and derived records**
   - Dependency: M2-11

@@ -13,6 +13,7 @@ from apps.api.engagements import IdempotencyHeader, OrgHeader
 from packages.auth.store import AuthStore
 from packages.database.audit import record_denial, record_event
 from packages.database.controls import global_stop_active
+from packages.database.inventory import reclassify_assets
 from packages.database.models import Engagement, ScopeRevision
 from packages.database.scope_authorization import (
     ScopeDenial,
@@ -292,6 +293,7 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 .mappings()
                 .one()
             )
+            reclassify_assets(connection, engagement_id)
             record_event(
                 connection,
                 org_id=access.org_id,
@@ -340,6 +342,7 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 .mappings()
                 .one()
             )
+            reclassify_assets(connection, target.engagement_id)
             record_event(
                 connection,
                 org_id=access.org_id,

@@ -15,6 +15,7 @@ from apps.api.auth import PRIVATE_HEADERS
 from packages.auth.store import AuthStore
 from packages.database.audit import record_event
 from packages.database.controls import global_stop_active
+from packages.database.inventory import reclassify_assets
 from packages.database.models import Engagement, ScopeRevision
 from packages.domain.identity import (
     AssessmentType,
@@ -284,6 +285,7 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 .mappings()
                 .one()
             )
+            reclassify_assets(connection, engagement_id)
             record_event(
                 connection,
                 org_id=access.org_id,
