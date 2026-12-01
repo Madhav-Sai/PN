@@ -4,3 +4,6 @@ design/planning/BACKLOG.csv whitespace=cr-at-eol
 
 # The synthetic fixture manifest hashes original bytes.
 fixtures/network/v1/imports/*.json -text
+
+# POSIX scripts run in Linux CI and Docker workflows.
+*.sh text eol=lf

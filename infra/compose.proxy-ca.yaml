@@ -1,0 +1,13 @@
+services:
+  api:
+    build:
+      secrets:
+        - proxy_ca
+  web:
+    build:
+      secrets:
+        - proxy_ca
+
+secrets:
+  proxy_ca:
+    file: ${PN_BUILD_CA_FILE:?Set PN_BUILD_CA_FILE to the build proxy CA certificate}

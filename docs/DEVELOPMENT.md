@@ -1,0 +1,57 @@
+# Developer setup
+
+Use a POSIX shell on Linux, macOS or WSL with Docker Compose v2. The verified setup used Python 3.12.14, uv 0.13.9, Node 24.22.3, npm 11.19.1 and Docker Compose 2.40.3. The project records its runtime versions in `.python-version` and `.node-version` and resolves dependencies from the committed locks.
+
+## Clean checkout and checks
+
+```sh
+git clone https://github.com/Madhav-Sai/PN.git
+cd PN
+python3 design/verify_blueprint.py
+uv sync --locked
+npm --prefix apps/web ci
+scripts/check.sh
+NEXT_TELEMETRY_DISABLED=1 npm --prefix apps/web run build
+scripts/check-secrets.sh
+```
+
+The verifier checks the archived blueprint. `scripts/check.sh` checks the live backlog, lint, types and tests. The secret scanner reads local Git history and generates a synthetic test value at runtime. A successful scan reports zero matches in history and one expected match in the canary.
+
+## Local development processes
+
+In separate shells from the checkout root:
+
+```sh
+uv run --locked uvicorn apps.api.main:app --host 127.0.0.1 --port 8000
+```
+
+```sh
+NEXT_TELEMETRY_DISABLED=1 npm --prefix apps/web run dev
+```
+
+The API returns `{"status":"ok"}` at `/health/live`. The web shell is at `http://127.0.0.1:3000` on the development host. Use the ports printed by the processes if they differ.
+
+## Compose development stack
+
+From the checkout root, generate a per-checkout PostgreSQL password and wait for healthy services.
+
+```sh
+(umask 077; mkdir -p local-data; test -f local-data/postgres-password || openssl rand -hex 32 > local-data/postgres-password)
+docker compose up --build --detach --wait
+scripts/check-compose.sh
+```
+
+Compose publishes the web service on loopback. Set `PN_WEB_PORT` consistently for startup and checks to use another host port. Run `docker compose down` to stop the stack and keep its named volume and password file.
+
+If a managed environment supplies a proxy CA, mount its certificate during the build with the optional Compose override. Use the environment's actual certificate path. For Codex Cloud it is available as `CODEX_PROXY_CERT`.
+
+```sh
+PN_BUILD_CA_FILE="$CODEX_PROXY_CERT" docker compose \
+  -f compose.yaml -f infra/compose.proxy-ca.yaml build api web
+docker compose up --detach --wait
+scripts/check-compose.sh
+```
+
+## Work on a task
+
+Use [the backlog](../planning/BACKLOG.csv), [progress tracker](../planning/PROGRESS.md) and [Git workflow](../planning/GIT-WORKFLOW.md). Record architectural changes with the [ADR template](adr/TEMPLATE.md). Use the [versioned synthetic fixture](../fixtures/network/v1/README.md) when developing import or review features.

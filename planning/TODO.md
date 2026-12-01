@@ -47,6 +47,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M0-09 — Write developer setup and ADR template**
   - Dependency: M0-08
   - Acceptance: Second clean setup documented; G0 evidence recorded.
+  - Status: Verified, awaiting review
 
 ## M1
 

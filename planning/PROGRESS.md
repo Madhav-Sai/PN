@@ -103,3 +103,22 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - `scripts/check-secrets.sh` exited 0. The Git history scan found zero matches and the redacted runtime canary returned the expected rejection exit code 23. The first sequential-character canary was ignored by the scanner. The current canary derives a deterministic test value at runtime and is detected.
 - Verified the same commands in a fresh clone of remote `main` at `2ecaf35` with Python 3.12.14 and Node 24.22.3. All 9 tests passed and `git status --porcelain` was empty afterward.
 - M0-08 is verified locally and in hosted CI. Next implementation task is M0-09.
+
+## 2026-12-01 — M0-09 ownership
+
+- Codex, `main`, base `baaafc6`. M0-08 is verified locally and in hosted CI.
+- Document the clean setup and development checks, add an ADR template and record the G0 evidence and remaining review.
+- Added `docs/DEVELOPMENT.md`, `docs/adr/TEMPLATE.md` and an optional build-only proxy CA override. The clean setup was exercised from a second checkout at `2ecaf35`. The committed override passed `docker compose config --quiet`, and `scripts/check-compose.sh` and `scripts/check.sh` exited 0.
+- M0-09 is locally verified. The next implementation task is M1-01 after G0 review.
+
+## G0 foundation evidence — 2026-12-01
+
+| Criterion | Observed result |
+|---|---|
+| Clean checkout installs pinned development dependencies | A fresh GitHub clone at `2ecaf35` installed Python and Node dependencies from their locks, ran all checks and built the web shell. The checkout remained clean. |
+| Synthetic fixtures reproduce expected cases | Both fixture hashes matched. Three fixture tests verified scope, preserved duplicate observations, candidate status and rejected input. |
+| Hosted CI runs tests | [Foundation checks at 2ecaf35](https://github.com/Madhav-Sai/PN/actions/runs/46690679780) completed successfully on Ubuntu 24.04. Nine tests passed in the clean developer checkout. |
+| No secrets or client artifacts in the foundation | The pinned scanner reported zero matches in Git history and rejected the simulated secret. Committed artifacts are the blueprint, synthetic fixtures and development sources. |
+| Development service boot and published ports | The three Compose services were healthy in Codex Cloud. PostgreSQL and FastAPI ran on an internal network. The only published port was the web shell on `127.0.0.1:3000`. |
+
+G0 remains open for independent Claude Code review and the owner milestone decision. Physical hardware qualification and hosted GitHub branch protection remain tracked separately. The M1 tasks remain unstarted.

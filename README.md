@@ -22,6 +22,8 @@ After updating the live CSV, regenerate the checklist with `python3 planning/gen
 
 ## Run the development stack
 
+See [developer setup](docs/DEVELOPMENT.md) for locked installs, verification commands and the managed build proxy configuration.
+
 ```sh
 (umask 077; mkdir -p local-data; test -f local-data/postgres-password || openssl rand -hex 32 > local-data/postgres-password)
 docker compose up --build --detach --wait
