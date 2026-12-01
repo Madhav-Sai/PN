@@ -19,6 +19,7 @@ from packages.database.models import (
     Observation,
 )
 from packages.domain.advisories import Advisory, Basis, assess
+from packages.domain.cvss import base_score
 from packages.domain.identity import EngagementId, OrganizationId, UserId
 
 
@@ -434,4 +435,55 @@ def merge_duplicate(
         object_id=source_id,
         object_revision=expected_revision + 1,
         reason=f"into {target_id}: {reason.strip()}"[:500],
+    )
+
+
+class ScoreRejected(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def set_cvss(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    finding_id: UUID,
+    vector: str | None,
+    expected_revision: int,
+    actor: UserId,
+) -> None:
+    """Store a server-computed CVSS 3.1 base score, or clear it. Bad vectors are refused."""
+    score = base_score(vector) if vector else None
+    if vector and score is None:
+        raise ScoreRejected("unscorable_vector")
+    current = connection.execute(
+        select(Finding.revision, Finding.status).where(Finding.id == finding_id)
+    ).one_or_none()
+    if current is None:
+        raise ScoreRejected("finding_unavailable")
+    if current.revision != expected_revision:
+        raise ScoreRejected("stale_revision")
+    if current.status in ("duplicate", "rejected"):
+        raise ScoreRejected("finding_closed")
+    connection.execute(
+        update(Finding)
+        .where(Finding.id == finding_id)
+        .values(
+            cvss_version=score.version if score else None,
+            cvss_vector=score.vector if score else None,
+            cvss_score=score.score if score else None,
+            cvss_severity=score.severity if score else None,
+            revision=expected_revision + 1,
+        )
+    )
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="finding.scored",
+        object_type="finding",
+        object_id=finding_id,
+        object_revision=expected_revision + 1,
+        reason=f"{score.vector} = {score.score}" if score else "score cleared",
     )

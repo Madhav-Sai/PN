@@ -1,6 +1,7 @@
 """Persistence models for organizations and human identities."""
 
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID, uuid4
 
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
+    Numeric,
     SmallInteger,
     String,
     UniqueConstraint,
@@ -847,6 +849,10 @@ class Finding(Base):
     )
     uncertainty: Mapped[str] = mapped_column(String(7), server_default="unknown")
     duplicate_of: Mapped[UUID | None] = mapped_column(Uuid())
+    cvss_version: Mapped[str | None] = mapped_column(String(4))
+    cvss_vector: Mapped[str | None] = mapped_column(String(64))
+    cvss_score: Mapped[Decimal | None] = mapped_column(Numeric(3, 1))
+    cvss_severity: Mapped[str | None] = mapped_column(String(8))
 
 
 class FindingInstance(Base):

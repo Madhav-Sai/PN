@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -4758,6 +4759,85 @@ def test_merges_across_engagements_or_tenants_are_denied(
                     "revision": 1,
                 },
                 headers=reviewer,
+            ).status_code
+            == 403
+        )
+
+
+# --- M3-10 CVSS -----------------------------------------------------------------
+
+
+def test_findings_store_only_server_computed_cvss_scores(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "cvss"
+    )
+    finding = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    assert finding["cvss_score"] is None and finding["cvss_vector"] is None  # Unscored.
+    route = f"/v1/findings/{finding['id']}/cvss"
+    vector = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+
+    scored = upload_client.post(
+        route, json={"vector": vector, "revision": 1}, headers=plain
+    )
+    assert scored.status_code == 200, scored.text
+    body = scored.json()
+    assert (body["cvss_version"], body["cvss_vector"], body["cvss_severity"]) == (
+        "3.1",
+        vector,
+        "medium",
+    )
+    assert Decimal(str(body["cvss_score"])) == Decimal("5.9")
+    assert body["revision"] == 2
+
+    for bad in (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N",
+        "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "9.8",
+    ):
+        refused = upload_client.post(
+            route, json={"vector": bad, "revision": 2}, headers=plain
+        )
+        assert refused.status_code == 422, bad
+        assert refused.json()["detail"]["code"] == "unscorable_vector"
+    forged = upload_client.post(
+        route, json={"vector": vector, "revision": 2, "cvss_score": 10.0}, headers=plain
+    )
+    assert forged.status_code == 422
+    assert (
+        upload_client.post(
+            route, json={"vector": vector, "revision": 1}, headers=plain
+        ).status_code
+        == 409
+    )
+    cleared = upload_client.post(
+        route, json={"vector": None, "revision": 2}, headers=plain
+    ).json()
+    assert (
+        cleared["cvss_score"],
+        cleared["cvss_vector"],
+        cleared["cvss_severity"],
+    ) == (
+        None,
+        None,
+        None,
+    )
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == UUID(finding["id"]))
+                .values(cvss_score=Decimal("9.8"), revision=Finding.revision + 1)
+            )
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        assert (
+            upload_client.post(
+                route, json={"vector": vector, "revision": 3}, headers=reviewer
             ).status_code
             == 403
         )

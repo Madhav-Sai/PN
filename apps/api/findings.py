@@ -1,6 +1,7 @@
 """Finding drafts and reads. Confirmation is a separate, reviewer-only workflow."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -18,9 +19,11 @@ from packages.database.findings import (
     EvidenceInput,
     InstanceInput,
     MergeRejected,
+    ScoreRejected,
     draft_finding,
     finding_detail,
     merge_duplicate,
+    set_cvss,
     suggest_duplicates,
 )
 from packages.database.models import Engagement, Finding
@@ -83,6 +86,10 @@ class FindingOut(BaseModel):
     created_at: datetime
     uncertainty: str
     duplicate_of: UUID | None = None
+    cvss_version: str | None = None
+    cvss_vector: str | None = None
+    cvss_score: Decimal | None = None
+    cvss_severity: str | None = None
     instances: list[dict[str, object]] = []
     evidence: list[dict[str, object]] = []
     conflicts: dict[str, object] | None = None
@@ -101,6 +108,22 @@ class MergeBody(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)
     ]
     revision: Annotated[int, Field(ge=1)]
+
+
+class CvssBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    vector: (
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] | None
+    )
+    revision: Annotated[int, Field(ge=1)]
+
+
+SCORE_STATUS = {
+    "unscorable_vector": 422,
+    "finding_unavailable": 404,
+    "stale_revision": 409,
+    "finding_closed": 409,
+}
 
 
 MERGE_STATUS = {
@@ -233,6 +256,42 @@ def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 )
                 for s in suggest_duplicates(connection, finding_id)
             ]
+
+    @router.post("/v1/findings/{finding_id}/cvss")
+    def score(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: CvssBody,
+        org_id: OrgHeader,
+    ) -> FindingOut:
+        """The score is always computed here from the vector; it is never accepted as input."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.DRAFT_FINDING,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                set_cvss(
+                    connection,
+                    org_id=access.org_id,
+                    finding_id=finding_id,
+                    vector=body.vector,
+                    expected_revision=body.revision,
+                    actor=principal.id,
+                )
+                detail = finding_detail(connection, finding_id)
+        except ScoreRejected as rejected:
+            raise HTTPException(
+                SCORE_STATUS.get(rejected.reason, 409),
+                {"detail": "score refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return FindingOut.model_validate(detail)
 
     @router.post("/v1/findings/{finding_id}/merge")
     def merge(

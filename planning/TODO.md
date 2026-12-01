@@ -226,6 +226,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-10 — Integrate vetted CVSS calculation**
   - Dependency: M3-09
   - Acceptance: Known vectors match reference scores; missing data unscored.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-11 — Implement review and rejection workflow**
   - Dependency: M3-10
