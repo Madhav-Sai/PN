@@ -38,3 +38,13 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - Review checkpoint: `274c2713a4748c428e97d14d7b34793e29d57618`. A Git bundle for that checkpoint is available in the Codex workspace at `/workspace/scratch/PN-M0-01-review.bundle`.
 - `git bundle verify` and a clean clone of the bundle exited 0. In the clone, the blueprint verifier, checklist check, all 3 unit tests and commit whitespace check exited 0.
 - The independent review and physical host inventory are still pending. G0 remains open.
+
+## 2026-12-01 — M0-02 inventory evidence collection
+
+- Writer: Codex. Branch: `codex/m0-01-scope`. Base: `38c9b69`.
+- Dependency: M0-01 is locally verified and awaiting independent review.
+- Intended paths: `planning/HARDWARE.md` and this record. The acceptance criteria require CPU, RAM, disk, OS and baseline free resources for the intended hosts.
+- Status: partial evidence collected. `planning/HARDWARE.md` records the measured Cloud baseline and the user-reported Acer configuration with their sources.
+- `lscpu`, `free -k`, `df -k .` and `docker version` each exited 0. The workspace exposed an x86-64 Linux guest, a 2-CPU cgroup quota, an 8 GiB memory limit, about 7.4 GiB of available workspace filesystem space and a reachable Docker 29.9.2 server.
+- `python3 design/verify_blueprint.py`, `python3 planning/generate_todo.py --check` and `python3 -B -m unittest discover -s tests -v` exited 0. All 3 planning tests passed. Windows and macOS collection steps await use on their respective hosts.
+- Remaining evidence: confirm the intended physical hosts and obtain measured OS, CPU, available memory and storage data. The backlog and checklist still show M0-02 as unchecked. G0 remains open.
