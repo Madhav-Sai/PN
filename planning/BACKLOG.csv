@@ -40,8 +40,8 @@ M2-14,M2,P0,M2-13,Create artifact access/download endpoint,Cross-tenant and expi
 M2-15,M2,P0,M2-14,Implement parser error and retry behavior,Truncated input never reported as complete.,"Verified, awaiting review",0019_import_attempts migration; completeness in parsers and contract; bounded transient retries; 8 PostgreSQL-backed tests
 M2-16,M2,P0,M2-15,Build inventory list/detail API,"Pagination, filters and source timestamps tested.","Verified, awaiting review","apps/api/inventory.py; 2 PostgreSQL-backed pagination, filter, detail and scope-review tests"
 M2-17,M2,P0,M2-16,Run G2 with golden fixtures,"Counts, hash integrity, malformed input and quarantine verified.","Verified, awaiting review",G2 evidence in planning/PROGRESS.md; test_g2_golden_fixtures_end_to_end
-M3-01,M3,P0,M2-17,Define versioned methodology catalog,"Checks have IDs, version, applicability and evidence requirements.",Not started,
-M3-02,M3,P0,M3-01,Build network review checklist,Reviewed categories map to fixture observations.,Not started,
+M3-01,M3,P0,M2-17,Define versioned methodology catalog,"Checks have IDs, version, applicability and evidence requirements.","Verified, awaiting review",methodologies/network-review/1.0.0.json (pinned in methodologies/SHA256SUMS); packages/domain/methodology.py; catalog validation tests
+M3-02,M3,P0,M3-01,Build network review checklist,Reviewed categories map to fixture observations.,"Verified, awaiting review",Deterministic applicability plan; Nmap and synthetic fixture mapping tests in tests/test_methodology.py
 M3-03,M3,P0,M3-02,Implement applicability and status rules,Not-applicable requires reviewer rationale; blocked remains incomplete.,Not started,
 M3-04,M3,P0,M3-03,Compute coverage deterministically,Zero denominator N/A; pending/blocked excluded from numerator.,Not started,
 M3-05,M3,P0,M3-04,Define finding and instance schema,Evidence and affected assets tenant-scoped.,Not started,

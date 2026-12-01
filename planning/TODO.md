@@ -188,10 +188,12 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-01 — Define versioned methodology catalog**
   - Dependency: M2-17
   - Acceptance: Checks have IDs, version, applicability and evidence requirements.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-02 — Build network review checklist**
   - Dependency: M3-01
   - Acceptance: Reviewed categories map to fixture observations.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-03 — Implement applicability and status rules**
   - Dependency: M3-02

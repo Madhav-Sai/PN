@@ -109,6 +109,8 @@ def _observation(raw: object, index: int, observed_at: str) -> dict[str, Any]:
         "protocol": protocol,
         "port": port,
         "service": {"name": service},
+        # The format lists services observed listening; it has no other port state.
+        "state": "open",
         "observed_at": observed_at,
         "attributes": attributes,
         "locator": f"/observations/{index}",

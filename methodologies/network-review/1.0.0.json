@@ -1,0 +1,110 @@
+{
+  "name": "pn-network-review",
+  "version": "1.0.0",
+  "title": "PN Sentinel network evidence review",
+  "source": "Original PN Sentinel catalog; categories follow design/docs/05-assessment-workflows.md",
+  "license": "Project-internal",
+  "checks": [
+    {
+      "id": "NET-INV-001",
+      "version": "1.0.0",
+      "category": "inventory",
+      "title": "Reconcile observed hosts with the approved scope",
+      "objective": "Every observed address is either in the approved scope or explicitly quarantined and reviewed.",
+      "applicability": {"level": "asset"},
+      "required_evidence": ["inventory_observation"],
+      "limitations": "Hosts that were not scanned or did not respond cannot be inventoried from evidence."
+    },
+    {
+      "id": "NET-EXP-001",
+      "version": "1.0.0",
+      "category": "exposure",
+      "title": "Review every open service for business need",
+      "objective": "Each reachable service is expected and owned, or recorded as unexpected exposure.",
+      "applicability": {"level": "service", "states": ["open", "open|filtered"]},
+      "required_evidence": ["service_observation", "analyst_note"],
+      "limitations": "Filtered ports may hide services; open|filtered is inconclusive."
+    },
+    {
+      "id": "NET-MGMT-001",
+      "version": "1.0.0",
+      "category": "management_exposure",
+      "title": "Assess exposure of management services",
+      "objective": "Remote administration interfaces are reachable only from intended management networks.",
+      "applicability": {
+        "level": "service",
+        "states": ["open", "open|filtered"],
+        "service_names": ["ssh", "telnet", "ms-wbt-server", "rdp", "vnc", "snmp", "ipmi", "winrm", "wsman"],
+        "ports": [22, 23, 161, 623, 3389, 5900, 5985, 5986]
+      },
+      "required_evidence": ["service_observation", "segmentation_evidence"],
+      "limitations": "Reachability from one vantage point does not prove reachability from others."
+    },
+    {
+      "id": "NET-ENC-001",
+      "version": "1.0.0",
+      "category": "encryption",
+      "title": "Identify cleartext protocols",
+      "objective": "Services that carry credentials or sensitive data use encryption in transit.",
+      "applicability": {
+        "level": "service",
+        "states": ["open", "open|filtered"],
+        "service_names": ["http", "ftp", "telnet", "pop3", "imap", "ldap", "snmp", "smtp"],
+        "without_tunnel": true
+      },
+      "required_evidence": ["service_observation"],
+      "limitations": "A cleartext service may redirect to an encrypted one; confirm behaviour from evidence."
+    },
+    {
+      "id": "NET-TLS-001",
+      "version": "1.0.0",
+      "category": "encryption",
+      "title": "Review TLS protocol configuration",
+      "objective": "TLS services disable legacy protocol versions.",
+      "applicability": {
+        "level": "service",
+        "states": ["open", "open|filtered"],
+        "service_names": ["https", "ssl", "imaps", "pop3s", "ldaps", "smtps"],
+        "tunnels": ["ssl"],
+        "ports": [443, 8443]
+      },
+      "required_evidence": ["configuration_observation"],
+      "limitations": "A product version alone does not show which protocol versions are enabled."
+    },
+    {
+      "id": "NET-PATCH-001",
+      "version": "1.0.0",
+      "category": "patch_applicability",
+      "title": "Assess advisory applicability for identified software versions",
+      "objective": "Advisories are confirmed only with configuration or vendor evidence, never from a version label alone.",
+      "applicability": {"level": "service", "states": ["open", "open|filtered"], "has_version": true},
+      "required_evidence": ["version_observation", "configuration_observation"],
+      "limitations": "Back-ported fixes make version-only matches unreliable."
+    },
+    {
+      "id": "NET-AUTH-001",
+      "version": "1.0.0",
+      "category": "authentication_configuration",
+      "title": "Review authentication configuration of management services",
+      "objective": "Management services enforce strong authentication and reject defaults.",
+      "applicability": {
+        "level": "service",
+        "states": ["open", "open|filtered"],
+        "service_names": ["ssh", "telnet", "ms-wbt-server", "rdp", "vnc", "snmp", "ipmi", "winrm", "wsman"],
+        "ports": [22, 23, 161, 623, 3389, 5900, 5985, 5986]
+      },
+      "required_evidence": ["configuration_observation", "analyst_note"],
+      "limitations": "Passive evidence cannot show credential strength; only supplied configuration exports can."
+    },
+    {
+      "id": "NET-SEG-001",
+      "version": "1.0.0",
+      "category": "segmentation",
+      "title": "Review segmentation evidence for the engagement",
+      "objective": "Network boundaries described in scope are supported by supplied segmentation evidence.",
+      "applicability": {"level": "engagement"},
+      "required_evidence": ["segmentation_evidence", "analyst_note"],
+      "limitations": "Segmentation can only be assessed from evidence supplied by the analyst or client."
+    }
+  ]
+}

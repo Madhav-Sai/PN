@@ -488,3 +488,12 @@ Gate status: G2 evidence is recorded. Open items:
 3. Hosted CI has not run on this branch, because the workflow triggers only for `main` and pull requests.
 
 With the owner's standing direction, work continues to M3.
+
+## 2026-12-01 — M3-01 and M3-02 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `5807241`. G2 is recorded.
+- M3-01 acceptance: checks have IDs, version, applicability and evidence requirements. `methodologies/network-review/1.0.0.json` is an original catalog (no third-party text copied) of 8 checks across the design's network categories: inventory, exposure, management exposure, encryption (cleartext and TLS), patch applicability, authentication configuration and segmentation. Each check has an ID, a semantic version, a category, an objective, typed applicability (engagement, asset or service level, with states, service names, ports, tunnels, version presence and no-tunnel rules) and required evidence kinds from a closed set. `methodologies/SHA256SUMS` pins it, and `load_catalog` refuses edited bytes. Strict validation rejects duplicate IDs, empty or unknown evidence kinds, extra fields, malformed IDs or versions, service rules at non-service level, and invalid ports. The advisory and TLS checks require configuration evidence, so version-only evidence cannot satisfy them.
+- M3-02 acceptance: reviewed categories map to fixture observations. `plan` deterministically yields every applicable (check, asset, service) pair. The Nmap fixture's real parser output maps to exactly 16 expected pairs, with no management or exposure check on the closed SSH port. The synthetic fixture maps TLS review to all three HTTPS services and advisory applicability only to the banner with a version label. The order of input does not change the plan. The synthetic parser now emits `state: "open"`, because the format lists only observed listening services.
+- Tests: `tests/test_methodology.py` (14). `scripts/check.sh` exited 0 with 316 unit tests, and `scripts/check-db.sh` passed 101.
+- Limitations: the catalog is not yet stored per engagement, and statuses arrive in M3-03. The catalog wording should be reviewed by the owner (a penetration tester) before client use.
+- Next task: M3-03 applicability and status rules.
