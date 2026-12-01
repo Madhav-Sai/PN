@@ -217,3 +217,15 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Fixed a time bomb in the M1-09 scope test. It approved a revision expiring 2027-01-02, which the new expiry rule would reject after that date. It now uses 2099.
 - Limitation: locally, `scripts/check-secrets.sh` could not pull its scanner image because the container's DNS did not resolve the GitHub package host. Hosted CI runs it.
 - Review: M1-10 needs an independent reviewer (Codex or the owner) before it is marked Done. Next task: M1-11 deterministic policy evaluator.
+
+## 2026-12-01 — M1-11 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Branch `claude/magical-tesla-wk928m`, base `fbf91f2`. M1-10 is locally verified.
+- Acceptance: table-driven default deny, with role, scope and data checks passing.
+- `packages/domain/policy.py` is a pure evaluator. A fixed table maps each registered action to its A0–A4 class, permitted roles, required rules-of-engagement activity, target requirement, destination and approval need. Unknown actions are denied. A3 actions (active scan, credential attack, exploit) are never executable and A4 actions (shell, policy change) are always denied, even with approval. Cloud processing and external retrieval are disabled until a provider policy exists.
+- Checks: global stop, tenant mismatch, role, missing or mismatched authorized scope, stale scope revision, activity, target presence, data classification above the scope's level, destination, and restricted data leaving the workspace. Approval-required actions return `require_approval`, and approval never cures a denial. Every applicable reason is reported and the decision carries `POLICY_VERSION`.
+- Target matching: IP and CIDR containment by address family, exact hostnames (no suffix or wildcard expansion), and URL scope with the same scheme, host and port and a path boundary. Any overlap with an exclusion denies. IPv4-mapped IPv6, credentials, unknown schemes and alternate numeric forms are rejected.
+- Follow-up to the M1-09 review note: rules of engagement now reject IPv4 ranges broader than /8 and IPv6 broader than /32.
+- Tests: `tests/test_policy.py` (59 cases). `scripts/check.sh` exit 0 with 134 unit tests. `scripts/check-db.sh` passed 29.
+- Limitations: `approved` is a boolean input until M1-12 binds approvals to exact inputs. Budget checks arrive with the job and budget tasks. Callers must load scope via `authorized_scope` and recheck at each boundary.
+- Next task: M1-12 approval schema and exact-input binding.

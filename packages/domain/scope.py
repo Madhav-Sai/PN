@@ -4,6 +4,7 @@ import hashlib
 import json
 from datetime import UTC
 from enum import StrEnum
+from ipaddress import ip_network
 from typing import Annotated, Self
 
 from pydantic import (
@@ -16,7 +17,10 @@ from pydantic import (
     model_validator,
 )
 
-from packages.domain.targets import canonicalize_target
+from packages.domain.targets import TargetKind, canonicalize_target
+
+# Narrowest prefix accepted for a scope entry. Broader ranges are almost always a mistake.
+MIN_PREFIX = {4: 8, 6: 32}
 
 type Text = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
@@ -57,6 +61,17 @@ class RulesOfEngagement(BaseModel):
     @classmethod
     def canonical_targets(cls, values: list[str]) -> list[str]:
         return sorted({canonicalize_target(value).value for value in values})
+
+    @field_validator("targets")
+    @classmethod
+    def bounded_networks(cls, values: list[str]) -> list[str]:
+        for value in values:
+            target = canonicalize_target(value)
+            if target.kind is TargetKind.CIDR:
+                network = ip_network(target.value)
+                if network.prefixlen < MIN_PREFIX[network.version]:
+                    raise ValueError("scope network range is too broad")
+        return values
 
     @field_validator("allowed_activities")
     @classmethod

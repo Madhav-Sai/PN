@@ -87,6 +87,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-11 — Implement deterministic policy evaluator**
   - Dependency: M1-10
   - Acceptance: Table-driven default deny, role/scope/data checks pass.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-12 — Create approval schema and exact-input binding**
   - Dependency: M1-11
