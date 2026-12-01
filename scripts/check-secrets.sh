@@ -9,7 +9,8 @@ docker run --rm --network none \
     --env GIT_CONFIG_KEY_0=safe.directory \
     --env GIT_CONFIG_VALUE_0=/repo \
     --volume "$PWD:/repo:ro" \
-    "$image" git --no-banner --redact=100 --log-opts=--all /repo
+    "$image" git --no-banner --redact=100 --log-opts=--all \
+    --gitleaks-ignore-path=/repo/.gitleaksignore /repo
 
 # Generate an invalid fixture at runtime so the repository never contains a token-shaped literal.
 status=0
