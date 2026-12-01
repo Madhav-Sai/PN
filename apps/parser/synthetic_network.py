@@ -108,7 +108,7 @@ def _observation(raw: object, index: int, observed_at: str) -> dict[str, Any]:
         "asset": _asset(raw["asset"], where),
         "protocol": protocol,
         "port": port,
-        "service": service,
+        "service": {"name": service},
         "observed_at": observed_at,
         "attributes": attributes,
         "locator": f"/observations/{index}",

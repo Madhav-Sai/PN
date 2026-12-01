@@ -29,8 +29,8 @@ M2-03,M2,P0,M2-02,Isolate parser worker,"No target network, host sockets or priv
 M2-04,M2,P0,M2-03,Build synthetic fixture adapter,Expected output deterministic across repeated imports.,"Verified, awaiting review",apps/parser/synthetic_network.py; 32 sandboxed parser tests including repeat-import determinism
 M2-05,M2,P0,M2-04,Build Nmap XML import adapter,Host/service fixture parsed; external entities disabled.,"Verified, awaiting review",apps/parser/nmap_xml.py; fixtures/nmap/v1; 36 tests including 8 XXE/DTD attacks with zero fetches
 M2-06,M2,P0,M2-05,Implement manual evidence import,Text and images stored without altering originals.,"Verified, awaiting review",manual source header and notes endpoint in apps/api/artifacts.py; 6 PostgreSQL-backed byte-for-byte and rejection tests
-M2-07,M2,P0,M2-06,Add ScanRunner adapter interface,Inspect actual output and document compatibility before implementation.,Not started,
-M2-08,M2,P0,M2-07,Implement ScanRunner import if verified,Versioned fixture passes; otherwise explicitly mark blocked.,Not started,
+M2-07,M2,P0,M2-06,Add ScanRunner adapter interface,Inspect actual output and document compatibility before implementation.,Blocked: ScanRunner output not inspected,Adapter contract in packages/domain/imports.py; ScanRunner registered as blocked; docs/integrations/scanrunner.md lists what is needed
+M2-08,M2,P0,M2-07,Implement ScanRunner import if verified,Versioned fixture passes; otherwise explicitly mark blocked.,Blocked: depends on M2-07 ScanRunner inspection,Explicitly blocked per acceptance; import refused with adapter_blocked
 M2-09,M2,P0,M2-08,Normalize scoped assets and aliases,Duplicate observations preserve provenance and stable asset IDs.,Not started,
 M2-10,M2,P0,M2-09,Normalize services and relationships,Ports/protocols correct; conflicting labels retained.,Not started,
 M2-11,M2,P0,M2-10,Quarantine out-of-scope observations,No automatic scope expansion; review status visible.,Not started,
