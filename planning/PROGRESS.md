@@ -26,3 +26,9 @@ Last verified gate: none
 - Security and privacy: documentation and local planning tooling only. No client artifacts, provider credentials, paid service, application deployment or target-network execution was involved.
 - Gate and review: G0 remains open. Application, CI and runtime security tests belong to later tasks. Claude Code should inspect the checkpoint against the M0-01 acceptance criteria and reproduce the README verification commands before recording its review.
 - Next task: M0-02 after M0-01 review. The Dell and Mac inventory requires their CPU model/architecture, OS version, total and available RAM, and disk capacity and free space. Hardware measurements are unavailable in this Cloud workspace.
+
+## 2026-12-01 — Hardware information received for M0-02
+
+The user reported an Acer Helios Neo 16 with a 13th-generation Intel Core i7 HX processor and 24 GB DDR5 RAM. The exact CPU SKU and GPU are unverified. The reported GPU possibilities are RTX 5080 and RTX 4090.
+
+Open inventory inputs include OS version, available RAM, disk capacity and free space, and whether the Acer replaces either of the originally listed Dell and Mac hosts. M0-02 remains pending.
