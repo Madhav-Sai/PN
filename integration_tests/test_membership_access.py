@@ -25,9 +25,11 @@ from packages.database.approvals import (
     get_approval,
     request_approval,
 )
+from packages.database.audit import record_event, verify_chain
 from packages.database.connection import database_url
 from packages.database.models import (
     Approval,
+    AuditEvent,
     Engagement,
     Membership,
     Organization,
@@ -938,3 +940,217 @@ def test_database_rejects_forged_or_unbound_approvals(client, organizations):
                 .values(status="consumed", consumed_at=datetime.now(UTC))
             )
         assert consumed.value.orig.sqlstate == "23514"
+
+
+def audit_page(client, organizations, after=0):
+    previous = client.cookies.get(SESSION_COOKIE)
+    headers = draft_session(client, organizations, "owner")
+    try:
+        response = client.get(
+            "/v1/audit-events", params={"after": after, "limit": 100}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["events"]
+    finally:
+        if previous is not None:
+            client.cookies.set(
+                SESSION_COOKIE, previous, domain="sentinel.example.test", path="/"
+            )
+
+
+def test_audit_records_changes_and_denials_with_correlation(client, organizations):
+    start = audit_page(client, organizations)
+    after = start[-1]["sequence"] if start else 0
+    correlation = "6f1c2a8e-3b4d-4c5e-9f60-718293a4b5c6"
+
+    headers = {
+        **draft_session(client, organizations, "lead"),
+        "X-Correlation-ID": correlation,
+        "Idempotency-Key": "audited-engagement",
+    }
+    created = client.post(
+        "/v1/engagements", json={"name": "Synthetic audited"}, headers=headers
+    )
+    assert created.status_code == 201
+    assert created.headers["x-correlation-id"] == correlation
+    replay = client.post(
+        "/v1/engagements", json={"name": "Synthetic audited"}, headers=headers
+    )
+    assert replay.status_code == 201
+    engagement_id = created.json()["id"]
+
+    invalid = {**headers, "X-Correlation-ID": "not-a-uuid"}
+    generated = client.get(created.headers["location"], headers=invalid)
+    assert generated.headers["x-correlation-id"] != "not-a-uuid"
+    UUID(generated.headers["x-correlation-id"])
+
+    analyst = draft_session(client, organizations, "analyst")
+    assert (
+        client.post(
+            "/v1/engagements", json={"name": "Denied"}, headers=analyst
+        ).status_code
+        == 403
+    )
+
+    events = audit_page(client, organizations, after)
+    assert [event["sequence"] for event in events] == list(
+        range(after + 1, after + 1 + len(events))
+    )
+    created_events = [e for e in events if e["action"] == "engagement.created"]
+    assert len(created_events) == 1
+    assert created_events[0]["object_id"] == engagement_id
+    assert created_events[0]["correlation_id"] == correlation
+    assert created_events[0]["actor_id"] == str(organizations.people["lead"])
+    assert created_events[0]["outcome"] == "success"
+    denial = [e for e in events if e["action"] == "access.denied"][-1]
+    assert denial["actor_id"] == str(organizations.people["analyst"])
+    assert denial["outcome"] == "denied"
+    assert denial["object_id"] == "create_engagement_draft"
+
+    lead = draft_session(client, organizations, "lead")
+    assert client.get("/v1/audit-events", headers=lead).status_code == 403
+    foreign = {**lead, "X-Organization-ID": str(organizations.unrelated)}
+    assert client.get("/v1/audit-events", headers=foreign).status_code == 404
+
+    owner = draft_session(client, organizations, "owner")
+    check = client.get("/v1/audit-events/verification", headers=owner).json()
+    assert check["intact"] is True
+    assert check["first_invalid_sequence"] is None
+    assert check["events"] >= len(events)
+
+
+def test_scope_and_approval_lifecycle_is_audited(client, organizations):
+    before = audit_page(client, organizations)
+    after = before[-1]["sequence"] if before else 0
+    engagement, revise, headers = approved_scope(client, organizations, "audited-scope")
+    second = revise(2).json()
+    assert decide(client, headers, second, "approval").status_code == 200
+    pending = request_export(organizations, engagement, "audited-export")
+    decide_approval_route(client, organizations, "reviewer", pending.id)
+    consume_export(organizations, engagement, pending.id)
+    assert decide(client, headers, second, "revocation").status_code == 200
+
+    actions = [event["action"] for event in audit_page(client, organizations, after)]
+    for expected in (
+        "engagement.created",
+        "scope.revision_created",
+        "scope.approved",
+        "scope.superseded",
+        "approval.requested",
+        "approval.granted",
+        "approval.consumed",
+        "scope.revoked",
+    ):
+        assert expected in actions, expected
+    assert actions.index("scope.superseded") < actions.index("approval.requested")
+
+
+def test_audit_is_append_only_unforgeable_and_tamper_evident(client, organizations):
+    owner = organizations.people["owner"]
+    with as_member(organizations, "owner") as (connection, _):
+        record_event(
+            connection,
+            org_id=organizations.org,
+            actor=owner,
+            action="test.marker",
+            object_type="test",
+            object_id="marker",
+        )
+    with as_member(organizations, "owner") as (connection, _):
+        marker = connection.execute(
+            select(AuditEvent.id, AuditEvent.sequence)
+            .where(AuditEvent.action == "test.marker")
+            .order_by(AuditEvent.sequence.desc())
+        ).first()
+        for statement in (
+            update(AuditEvent).where(AuditEvent.id == marker.id).values(reason="x"),
+            delete(AuditEvent).where(AuditEvent.id == marker.id),
+            insert(AuditEvent).values(
+                org_id=organizations.org,
+                actor_id=owner,
+                action="test.forged",
+                object_type="test",
+                object_id="forged",
+                outcome="success",
+                correlation_id=uuid4(),
+                event_hash="0" * 64,
+            ),
+            insert(AuditEvent).values(
+                org_id=organizations.org,
+                actor_id=organizations.people["lead"],
+                action="test.impersonated",
+                object_type="test",
+                object_id="forged",
+                outcome="success",
+                correlation_id=uuid4(),
+            ),
+        ):
+            with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
+                connection.execute(statement)
+            assert denied.value.orig.sqlstate == "42501"
+
+    with as_member(organizations, "analyst") as (connection, _):
+        assert connection.execute(select(AuditEvent.id)).first() is None
+
+    with organizations.admin.connect() as connection:
+        with pytest.raises(IntegrityError), connection.begin():
+            connection.execute(
+                update(AuditEvent).where(AuditEvent.id == marker.id).values(reason="x")
+            )
+        with pytest.raises(IntegrityError), connection.begin():
+            connection.execute(text("TRUNCATE sentinel.audit_events"))
+
+        # An administrator who bypasses the trigger still breaks the hash chain.
+        with connection.begin() as transaction:
+            assert verify_chain(connection, organizations.org).intact
+            connection.execute(
+                text(
+                    "ALTER TABLE sentinel.audit_events DISABLE TRIGGER audit_event_append_only"
+                )
+            )
+            connection.execute(
+                update(AuditEvent)
+                .where(AuditEvent.id == marker.id)
+                .values(reason="rewritten")
+            )
+            check = verify_chain(connection, organizations.org)
+            assert check.first_invalid_sequence == marker.sequence
+            transaction.rollback()
+
+        with connection.begin() as transaction:
+            connection.execute(
+                text(
+                    "ALTER TABLE sentinel.audit_events DISABLE TRIGGER audit_event_append_only"
+                )
+            )
+            connection.execute(
+                delete(AuditEvent).where(
+                    AuditEvent.org_id == organizations.org, AuditEvent.sequence == 1
+                )
+            )
+            assert (
+                verify_chain(connection, organizations.org).first_invalid_sequence == 2
+            )
+            transaction.rollback()
+
+
+def test_concurrent_audit_writes_form_one_gap_free_chain(organizations):
+    def write(index):
+        with as_member(organizations, "owner") as (connection, _):
+            record_event(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["owner"],
+                action="test.concurrent",
+                object_type="test",
+                object_id=str(index),
+            )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(40)))
+    with as_member(organizations, "owner") as (connection, _):
+        sequences = connection.scalars(
+            select(AuditEvent.sequence).order_by(AuditEvent.sequence)
+        ).all()
+        assert sequences == list(range(1, len(sequences) + 1))
+        assert verify_chain(connection, organizations.org).intact

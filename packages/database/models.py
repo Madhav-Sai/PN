@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from enum import StrEnum
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -280,3 +281,42 @@ class Approval(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str | None] = mapped_column(String(1000))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuditChainHead(Base):
+    __tablename__ = "audit_chain_heads"
+
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id"), primary_key=True
+    )
+    sequence: Mapped[int] = mapped_column(BigInteger())
+    last_hash: Mapped[str] = mapped_column(String(64))
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        UniqueConstraint("org_id", "sequence", name="uq_audit_event_sequence"),
+        Index("ix_sentinel_audit_events_time", "org_id", "event_time"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    sequence: Mapped[int] = mapped_column(BigInteger())
+    actor_id: Mapped[UserUUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    action: Mapped[str] = mapped_column(String(64))
+    object_type: Mapped[str] = mapped_column(String(64))
+    object_id: Mapped[str] = mapped_column(String(128))
+    object_revision: Mapped[int | None] = mapped_column(Integer())
+    outcome: Mapped[str] = mapped_column(String(7))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    correlation_id: Mapped[UUID] = mapped_column(Uuid())
+    event_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    previous_hash: Mapped[str] = mapped_column(String(64))
+    event_hash: Mapped[str] = mapped_column(String(64))

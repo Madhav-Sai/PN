@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, RowMapping
 
+from packages.database.audit import record_event
 from packages.database.models import Approval
 from packages.database.scope_authorization import AuthorizedScope
 from packages.domain.identity import (
@@ -145,6 +146,14 @@ def request_approval(
         return existing
     record = _record(row)
     assert record is not None
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=requester,
+        action="approval.requested",
+        object_type="approval",
+        object_id=record.id,
+    )
     return record
 
 
@@ -225,6 +234,14 @@ def consume_approval(
     if row is not None:
         record = _record(row)
         assert record is not None
+        record_event(
+            connection,
+            org_id=record.org_id,
+            actor=actor,
+            action="approval.consumed",
+            object_type="approval",
+            object_id=record.id,
+        )
         return record
 
     current = get_approval(connection, approval_id)

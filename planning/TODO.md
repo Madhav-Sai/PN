@@ -97,6 +97,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-13 — Implement audit event service**
   - Dependency: M1-12
   - Acceptance: Append-only access-controlled events with correlation and integrity fields.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-14 — Implement global and engagement stop flags**
   - Dependency: M1-13

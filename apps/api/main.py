@@ -4,7 +4,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.engine import Engine
 
 from apps.api.approvals import approvals_router
+from apps.api.audit import audit_router
 from apps.api.auth import PRIVATE_HEADERS, auth_router
+from apps.api.correlation import CorrelationMiddleware
 from apps.api.engagements import engagements_router
 from apps.api.organizations import organizations_router
 from apps.api.scopes import scopes_router
@@ -25,6 +27,7 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    app.add_middleware(CorrelationMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, __: RequestValidationError) -> JSONResponse:
@@ -49,6 +52,7 @@ def create_app(
             app.include_router(
                 scopes_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
+            app.include_router(audit_router(auth_store, tenant_engine))
             app.include_router(
                 approvals_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )

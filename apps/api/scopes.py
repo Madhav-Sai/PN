@@ -11,6 +11,7 @@ from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import IdempotencyHeader, OrgHeader
 from packages.auth.store import AuthStore
+from packages.database.audit import record_event
 from packages.database.models import Engagement, ScopeRevision
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.domain.identity import (
@@ -152,6 +153,15 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                     .mappings()
                     .one()
                 )
+                record_event(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    action="scope.revision_created",
+                    object_type="scope_revision",
+                    object_id=row["id"],
+                    object_revision=row["revision"],
+                )
             elif row["rules_hash"] != digest:
                 raise HTTPException(
                     409,
@@ -206,7 +216,7 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
             org_id,
             Permission.DECIDE_SCOPE,
             csrf_origin=origin,
-        ) as (connection, _, principal):
+        ) as (connection, access, principal):
             target = visible_revision(connection, scope_id)
             engagement_id = target.engagement_id
             lock_engagement(connection, engagement_id)
@@ -242,14 +252,25 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 raise conflict("scope revision has expired")
 
             # The approved revision replaces any earlier approval for this engagement.
-            connection.execute(
+            superseded = connection.execute(
                 update(ScopeRevision)
                 .where(
                     ScopeRevision.engagement_id == engagement_id,
                     ScopeRevision.status == ScopeRevisionStatus.APPROVED,
                 )
                 .values(status=ScopeRevisionStatus.REVOKED, revoked_by=principal.id)
-            )
+                .returning(ScopeRevision.id, ScopeRevision.revision)
+            ).all()
+            for old in superseded:
+                record_event(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    action="scope.superseded",
+                    object_type="scope_revision",
+                    object_id=old.id,
+                    object_revision=old.revision,
+                )
             row = (
                 connection.execute(
                     update(ScopeRevision)
@@ -263,6 +284,15 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 )
                 .mappings()
                 .one()
+            )
+            record_event(
+                connection,
+                org_id=access.org_id,
+                actor=principal.id,
+                action="scope.approved",
+                object_type="scope_revision",
+                object_id=scope_id,
+                object_revision=row["revision"],
             )
             return ScopeSummary.model_validate(row)
 
@@ -281,7 +311,7 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
             org_id,
             Permission.DECIDE_SCOPE,
             csrf_origin=origin,
-        ) as (connection, _, principal):
+        ) as (connection, access, principal):
             target = visible_revision(connection, scope_id)
             lock_engagement(connection, target.engagement_id)
             target = visible_revision(connection, scope_id)
@@ -302,6 +332,15 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 )
                 .mappings()
                 .one()
+            )
+            record_event(
+                connection,
+                org_id=access.org_id,
+                actor=principal.id,
+                action="scope.revoked",
+                object_type="scope_revision",
+                object_id=scope_id,
+                object_revision=row["revision"],
             )
             return ScopeSummary.model_validate(row)
 

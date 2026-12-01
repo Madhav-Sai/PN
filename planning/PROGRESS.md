@@ -242,3 +242,15 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - ADR-014 records requester/decider separation.
 - Deviation to resolve: `design/docs/09-ui-api.md` names `POST /v1/scope-revisions/{id}/approve` with a reason. M1-10 implemented `/approval` and `/revocation` without a stored reason. Reconcile before the UI task M6-04.
 - Next task: M1-13 audit event service.
+
+## 2026-12-01 — M1-13 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Branch `claude/magical-tesla-wk928m`, base `24bfdfd`. M1-12 is locally verified.
+- Acceptance: append-only, access-controlled events with correlation and integrity fields.
+- Migration `0009_audit_events` adds tenant-scoped `audit_events` and a private `audit_chain_heads` table. A security-definer insert trigger serializes each organization's chain. It assigns a gap-free sequence, the database time, the previous hash and a SHA-256 event hash over every field (`sentinel.audit_event_hash`). Update, delete and truncate are refused by triggers. The API role holds only `INSERT` on caller-supplied columns, so it cannot set sequence, time or hashes, and only as itself. Reads are owner-only through RLS.
+- `packages/database/audit.py`: `record_event` writes in the caller's transaction, so the event commits with the change. `record_denial` writes denied attempts in a separate transaction. `verify_chain` recomputes the hashes and links in SQL.
+- Recorded today: `engagement.created`, `scope.revision_created`, `scope.approved`, `scope.superseded`, `scope.revoked`, `approval.requested`, `approval.granted` or `approval.rejected`, `approval.consumed`, and `access.denied` for role denials. Idempotent replays record nothing.
+- API: every response carries `X-Correlation-ID`. A well-formed client UUID is accepted; anything else is replaced. `GET /v1/audit-events?after=&limit=` (at most 100) and `GET /v1/audit-events/verification` are owner-only.
+- Tests: `scripts/check-db.sh` passed 37, including 4 new. They cover correlation round-trip and replacement, single event on replay, a recorded analyst denial, owner-only and cross-tenant reads, refused runtime update/delete/forged hash/impersonation, refused administrator update and truncate, detection of an administrator edit and of a deleted first event after bypassing the trigger, and 40 concurrent writes forming one gap-free valid chain. `scripts/check.sh` exited 0. Mutation check: dropping `reason` from the hash made the tamper test fail.
+- Limitations: deleting the newest events (tail truncation) by a database administrator is not detectable from the table alone. Periodically exporting the chain head to the planned `AUDIT_SINK` closes this and is recorded for H/P hardening. Login and logout are not tenant events and are not yet audited. CSRF failures before tenant resolution are not recorded.
+- Next task: M1-14 global and engagement stop flags.

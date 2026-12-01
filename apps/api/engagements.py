@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from packages.auth.store import AuthStore
+from packages.database.audit import record_event
 from packages.database.models import Engagement
 from packages.domain.identity import (
     AssessmentType,
@@ -95,7 +96,17 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 .returning(*DRAFT_FIELDS)
             )
             row = connection.execute(statement).mappings().one_or_none()
-            if row is None:
+            if row is not None:
+                record_event(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    action="engagement.created",
+                    object_type="engagement",
+                    object_id=row["id"],
+                    object_revision=row["version"],
+                )
+            else:
                 row = (
                     connection.execute(
                         select(*DRAFT_FIELDS, Engagement.request_digest).where(

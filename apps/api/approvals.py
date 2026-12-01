@@ -13,6 +13,7 @@ from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
 from packages.auth.store import AuthStore
 from packages.database.approvals import decide_approval, get_approval
+from packages.database.audit import record_event
 from packages.domain.identity import (
     ApprovalId,
     ApprovalStatus,
@@ -68,7 +69,7 @@ def approvals_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter
             org_id,
             Permission.DECIDE_APPROVAL,
             csrf_origin=origin,
-        ) as (connection, _, principal):
+        ) as (connection, access, principal):
             current = get_approval(connection, approval_id)
             if current is None:
                 raise HTTPException(
@@ -98,6 +99,14 @@ def approvals_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter
                     else "approval was already decided",
                     headers=PRIVATE_HEADERS,
                 )
+            record_event(
+                connection,
+                org_id=access.org_id,
+                actor=principal.id,
+                action=f"approval.{decided.status.value}",
+                object_type="approval",
+                object_id=approval_id,
+            )
             return ApprovalSummary.model_validate(decided, from_attributes=True)
 
     return router

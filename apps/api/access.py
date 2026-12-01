@@ -8,6 +8,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from apps.api.auth import PRIVATE_HEADERS, current_session, require_csrf
 from packages.auth.store import AuthStore, Principal
+from packages.database.audit import record_denial
 from packages.database.tenant import (
     OrganizationUnavailable,
     TenantMembership,
@@ -30,12 +31,26 @@ def organization_access(
     _, principal = current_session(request, store)
     if csrf_origin is not None:
         require_csrf(request, principal, csrf_origin)
+    denied = HTTPException(403, "permission denied", headers=PRIVATE_HEADERS)
     try:
         with tenant_transaction(engine, principal.id, org_id) as (connection, access):
             if not permits(access.role, permission):
-                raise HTTPException(403, "permission denied", headers=PRIVATE_HEADERS)
+                raise denied
             yield connection, access, principal
     except OrganizationUnavailable:
         raise HTTPException(
             404, "organization unavailable", headers=PRIVATE_HEADERS
         ) from None
+    except HTTPException as error:
+        if error is denied:
+            # The request transaction rolled back, so the denial is written separately.
+            record_denial(
+                engine,
+                org_id=org_id,
+                actor=principal.id,
+                action="access.denied",
+                object_type="permission",
+                object_id=permission.value,
+                reason="role lacks permission",
+            )
+        raise

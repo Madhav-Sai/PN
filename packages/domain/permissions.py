@@ -15,11 +15,12 @@ class Permission(StrEnum):
     DECIDE_SCOPE = "decide_scope"
     READ_SCOPE_AUTHORIZATION = "read_scope_authorization"
     DECIDE_APPROVAL = "decide_approval"
+    READ_AUDIT = "read_audit"
 
 
 ROLE_PERMISSIONS = {
     MembershipRole.OWNER: frozenset(
-        {Permission.READ_ORGANIZATION, Permission.LIST_MEMBERS}
+        {Permission.READ_ORGANIZATION, Permission.LIST_MEMBERS, Permission.READ_AUDIT}
     ),
     MembershipRole.LEAD: frozenset(
         {
