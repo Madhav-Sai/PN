@@ -294,3 +294,8 @@ Gate status: G1 evidence is recorded and awaiting independent review and the own
 4. The scope-decision route names differ from `design/docs/09-ui-api.md` (see the M1-12 note).
 
 Next task after the G1 decision: M2-01.
+
+## 2026-12-01 — Owner decisions
+
+- The owner keeps the GitHub repository public and accepted the risk (ADR-015). M0-03 is closed on that basis.
+- The owner directed Claude Code to continue without waiting for gate approval. G0 and G1 evidence is recorded. Independent review of M1-10 to M1-15 remains pending and should happen before any pilot. Next task: M2-01.

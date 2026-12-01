@@ -12,10 +12,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M0-01
   - Acceptance: Record CPU, RAM, disk, OS and baseline free resources.
 
-- [ ] **M0-03 — Create private repository and branch rules**
+- [x] **M0-03 — Create private repository and branch rules**
   - Dependency: M0-02
   - Acceptance: Clean initial commit; no secrets or client files.
-  - Status: Blocked: GitHub repository is public
 
 - [x] **M0-04 — Initialize Python/TypeScript workspaces**
   - Dependency: M0-03
