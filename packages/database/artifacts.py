@@ -1,0 +1,177 @@
+"""Store evidence bytes privately and expose them only through tenant-authorized metadata."""
+
+import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import BinaryIO
+
+from sqlalchemy import insert, select
+from sqlalchemy.engine import Connection, RowMapping
+
+from packages.database.audit import record_event
+from packages.database.controls import global_stop_active
+from packages.database.models import Artifact, Engagement
+from packages.domain.identity import (
+    ArtifactId,
+    ArtifactSource,
+    ArtifactState,
+    EngagementId,
+    EngagementStatus,
+    OrganizationId,
+    UserId,
+)
+from packages.domain.scope import Classification
+from packages.storage.objects import ObjectStore, StoredObject
+
+MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*")
+
+
+class ArtifactUnavailable(Exception):
+    """No artifact with this ID is visible to the caller's tenant and engagement."""
+
+
+class EngagementNotWritable(Exception):
+    """The engagement is missing, stopped or closed, or the global stop is active."""
+
+
+@dataclass(frozen=True)
+class ArtifactRecord:
+    id: ArtifactId
+    org_id: OrganizationId
+    engagement_id: EngagementId
+    sha256: str
+    size_bytes: int
+    media_type: str
+    object_key: str
+    classification: str
+    source: ArtifactSource
+    display_name: str | None
+    state: ArtifactState
+    state_reason: str | None
+    received_at: datetime
+    created_by: UserId
+
+
+FIELDS = tuple(getattr(Artifact, name) for name in ArtifactRecord.__dataclass_fields__)
+
+
+def _record(row: RowMapping) -> ArtifactRecord:
+    return ArtifactRecord(**row)
+
+
+def safe_display_name(name: str | None) -> str | None:
+    """A label for people only. It never names a file or object."""
+    if name is None:
+        return None
+    base = re.split(r"[\\/]", name)[-1]
+    cleaned = "".join(
+        character
+        for character in unicodedata.normalize("NFC", base)
+        if unicodedata.category(character)[0] != "C"
+    ).strip()
+    return cleaned[:255] or None
+
+
+def store_artifact(
+    connection: Connection,
+    store: ObjectStore,
+    *,
+    org_id: OrganizationId,
+    engagement_id: EngagementId,
+    actor: UserId,
+    source: BinaryIO,
+    media_type: str,
+    origin: ArtifactSource,
+    classification: Classification,
+    display_name: str | None,
+    max_bytes: int,
+) -> ArtifactRecord:
+    """Write the bytes, then the metadata. New artifacts always start quarantined.
+
+    If the metadata insert fails the object is deleted. A crash between the two
+    steps leaves an unreferenced object, which find_orphans reports.
+    """
+    if not MEDIA_TYPE.fullmatch(media_type) or len(media_type) > 127:
+        raise ValueError("invalid media type")
+    engagement = connection.execute(
+        select(Engagement.status, Engagement.stop_flag).where(
+            Engagement.id == engagement_id
+        )
+    ).one_or_none()
+    if (
+        engagement is None
+        or engagement.stop_flag
+        or engagement.status in {EngagementStatus.STOPPED, EngagementStatus.CLOSED}
+        or global_stop_active(connection)
+    ):
+        raise EngagementNotWritable
+
+    stored: StoredObject = store.put(org_id, source, max_bytes=max_bytes)
+    try:
+        with connection.begin_nested():
+            row = (
+                connection.execute(
+                    insert(Artifact)
+                    .values(
+                        org_id=org_id,
+                        engagement_id=engagement_id,
+                        sha256=stored.sha256,
+                        size_bytes=stored.size,
+                        media_type=media_type,
+                        object_key=stored.key,
+                        classification=classification.value,
+                        source=origin,
+                        display_name=safe_display_name(display_name),
+                        created_by=actor,
+                    )
+                    .returning(*FIELDS)
+                )
+                .mappings()
+                .one()
+            )
+            record = _record(row)
+            record_event(
+                connection,
+                org_id=org_id,
+                actor=actor,
+                action="artifact.stored",
+                object_type="artifact",
+                object_id=record.id,
+                reason=f"{origin.value}; {stored.size} bytes; sha256 {stored.sha256}",
+            )
+    except BaseException:
+        store.delete(stored.key)
+        raise
+    return record
+
+
+def get_artifact(connection: Connection, artifact_id: ArtifactId) -> ArtifactRecord:
+    row = (
+        connection.execute(select(*FIELDS).where(Artifact.id == artifact_id))
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise ArtifactUnavailable
+    return _record(row)
+
+
+def read_artifact(
+    connection: Connection, store: ObjectStore, artifact_id: ArtifactId
+) -> tuple[ArtifactRecord, bytes]:
+    """Return verified bytes. Authorization is the metadata row being visible under RLS."""
+    record = get_artifact(connection, artifact_id)
+    data = b"".join(
+        store.read_verified(
+            record.object_key, sha256=record.sha256, size=record.size_bytes
+        )
+    )
+    return record, data
+
+
+def find_orphans(store: ObjectStore, referenced: Iterable[str]) -> list[str]:
+    """Objects with no metadata row. Run by an operator with a view of every tenant."""
+    known = set(referenced)
+    return [key for key in store.keys() if key not in known]

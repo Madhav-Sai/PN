@@ -29,6 +29,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from packages.domain.identity import (
     ApprovalStatus,
     ApprovalUUID,
+    ArtifactSource,
+    ArtifactState,
+    ArtifactUUID,
     AssessmentType,
     EngagementStatus,
     EngagementUUID,
@@ -352,3 +355,41 @@ class GlobalControlEvent(Base):
     reason: Mapped[str | None] = mapped_column(String(500))
     changed_by: Mapped[str] = mapped_column(String(128))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Artifact(Base):
+    __tablename__ = "artifacts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        UniqueConstraint("object_key", name="uq_artifact_object_key"),
+        UniqueConstraint("org_id", "engagement_id", "id", name="uq_artifact_binding"),
+        Index("ix_sentinel_artifacts_engagement", "org_id", "engagement_id", "state"),
+        Index("ix_sentinel_artifacts_sha256", "org_id", "sha256"),
+    )
+
+    id: Mapped[ArtifactUUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger())
+    media_type: Mapped[str] = mapped_column(String(127))
+    object_key: Mapped[str] = mapped_column(String(101))
+    classification: Mapped[str] = mapped_column(String(12))
+    source: Mapped[ArtifactSource] = mapped_column(
+        constrained_enum(ArtifactSource, "ck_artifact_source")
+    )
+    display_name: Mapped[str | None] = mapped_column(String(255))
+    state: Mapped[ArtifactState] = mapped_column(
+        constrained_enum(ArtifactState, "ck_artifact_state"),
+        server_default="quarantined",
+    )
+    state_reason: Mapped[str | None] = mapped_column(String(500))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    created_by: Mapped[UserUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )

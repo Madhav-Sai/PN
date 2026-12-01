@@ -28,12 +28,14 @@ UserUUID = NewType("UserUUID", UUID)
 EngagementUUID = NewType("EngagementUUID", UUID)
 ScopeRevisionUUID = NewType("ScopeRevisionUUID", UUID)
 ApprovalUUID = NewType("ApprovalUUID", UUID)
+ArtifactUUID = NewType("ArtifactUUID", UUID)
 
 type OrganizationId = Annotated[OrganizationUUID, BeforeValidator(parse_domain_id)]
 type UserId = Annotated[UserUUID, BeforeValidator(parse_domain_id)]
 type EngagementId = Annotated[EngagementUUID, BeforeValidator(parse_domain_id)]
 type ScopeRevisionId = Annotated[ScopeRevisionUUID, BeforeValidator(parse_domain_id)]
 type ApprovalId = Annotated[ApprovalUUID, BeforeValidator(parse_domain_id)]
+type ArtifactId = Annotated[ArtifactUUID, BeforeValidator(parse_domain_id)]
 
 
 class OrganizationStatus(StrEnum):
@@ -72,6 +74,19 @@ class ApprovalStatus(StrEnum):
     GRANTED = "granted"
     REJECTED = "rejected"
     CONSUMED = "consumed"
+
+
+class ArtifactState(StrEnum):
+    QUARANTINED = "quarantined"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+class ArtifactSource(StrEnum):
+    UPLOAD = "upload"
+    FIXTURE = "fixture"
+    MANUAL = "manual"
+    DERIVED = "derived"
 
 
 class AssessmentType(StrEnum):

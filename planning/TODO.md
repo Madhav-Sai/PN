@@ -113,6 +113,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-01 — Create artifact metadata and object storage abstraction**
   - Dependency: M1-15
   - Acceptance: Private object names, tenant authorization and hash verification.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-02 — Implement bounded quarantine upload**
   - Dependency: M2-01

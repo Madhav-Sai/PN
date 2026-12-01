@@ -1,3 +1,5 @@
+import hashlib
+import io
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -26,12 +28,20 @@ from packages.database.approvals import (
     get_approval,
     request_approval,
 )
+from packages.database.artifacts import (
+    ArtifactUnavailable,
+    EngagementNotWritable,
+    find_orphans,
+    read_artifact,
+    store_artifact,
+)
 from packages.database.audit import record_event, verify_chain
 from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
 from packages.database.models import (
     Approval,
+    Artifact,
     AuditEvent,
     Engagement,
     GlobalControl,
@@ -44,8 +54,16 @@ from packages.database.models import (
 from packages.database.roles import restricted_engine
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
-from packages.domain.identity import ApprovalStatus, MembershipRole, OrganizationStatus
+from packages.domain.identity import (
+    ApprovalStatus,
+    ArtifactSource,
+    ArtifactState,
+    MembershipRole,
+    OrganizationStatus,
+)
 from packages.domain.policy import Action
+from packages.domain.scope import Classification
+from packages.storage.objects import IntegrityFailure, LocalObjectStore, ObjectTooLarge
 
 ORIGIN = "https://sentinel.example.test"
 ISSUER = "https://identity.example.test"
@@ -1631,3 +1649,180 @@ def test_g1_denied_target_expired_and_revoked_scope_are_audited(client, organiza
     assert ("scope.denied", "denied", "scope_revoked") in denials
     assert ("policy.deny", "denied", "cloud_processing: action_not_enabled") in denials
     assert all("198.51.100.7" not in (event["reason"] or "") for event in events)
+
+
+# --- M2 artifacts -----------------------------------------------------------
+
+
+@pytest.fixture
+def artifact_store(tmp_path):
+    return LocalObjectStore(tmp_path / "artifacts")
+
+
+def store_as_lead(organizations, store, engagement, data, **overrides):
+    with as_member(organizations, "lead") as (connection, _):
+        arguments = {
+            "org_id": organizations.org,
+            "engagement_id": engagement,
+            "actor": organizations.people["lead"],
+            "source": io.BytesIO(data),
+            "media_type": "application/xml",
+            "origin": ArtifactSource.UPLOAD,
+            "classification": Classification.CONFIDENTIAL,
+            "display_name": "scan.xml",
+            "max_bytes": 1024,
+            **overrides,
+        }
+        return store_artifact(connection, store, **arguments)
+
+
+def test_artifacts_are_private_tenant_authorized_and_hash_verified(
+    client, organizations, artifact_store
+):
+    engagement, _, _ = approved_scope(client, organizations, "artifact-basic")
+    data = b"<nmaprun>synthetic</nmaprun>"
+    record = store_as_lead(
+        organizations,
+        artifact_store,
+        engagement,
+        data,
+        display_name="..\\../etc/passwd\x00‮.xml",
+    )
+    assert record.state is ArtifactState.QUARANTINED
+    assert record.sha256 == hashlib.sha256(data).hexdigest()
+    assert record.size_bytes == len(data)
+    assert record.display_name == "passwd.xml"
+    assert record.object_key.startswith(f"{organizations.org}/")
+    assert "passwd" not in record.object_key
+
+    with as_member(organizations, "lead") as (connection, _):
+        fetched, content = read_artifact(connection, artifact_store, record.id)
+        assert content == data and fetched == record
+
+    for role in ("analyst", "reviewer", "owner"):
+        with as_member(organizations, role) as (connection, _):
+            with pytest.raises(ArtifactUnavailable):
+                read_artifact(connection, artifact_store, record.id)
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (connection, _):
+        with pytest.raises(ArtifactUnavailable):
+            read_artifact(connection, artifact_store, record.id)
+        assert connection.execute(select(Artifact.object_key)).all() == []
+
+    (artifact_store.root / record.object_key).write_bytes(b"<nmaprun>forged!</nmaprun>")
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(IntegrityFailure):
+            read_artifact(connection, artifact_store, record.id)
+
+    events = audit_page(client, organizations)
+    stored = [e for e in events if e["action"] == "artifact.stored"]
+    assert stored[-1]["object_id"] == str(record.id)
+    assert record.sha256 in stored[-1]["reason"]
+
+
+def test_artifact_writes_fail_closed_and_leave_no_orphans(
+    client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(client, organizations, "artifact-failures")
+
+    with pytest.raises(ObjectTooLarge):
+        store_as_lead(organizations, artifact_store, engagement, b"x" * 1025)
+    with pytest.raises(ValueError):
+        store_as_lead(
+            organizations, artifact_store, engagement, b"x", media_type="Text/../x"
+        )
+    # Metadata rejected by row security: the already written object is removed.
+    with pytest.raises(ProgrammingError):
+        store_as_lead(
+            organizations,
+            artifact_store,
+            engagement,
+            b"x",
+            org_id=organizations.unrelated,
+        )
+    assert list(artifact_store.keys()) == []
+
+    with as_member(organizations, "analyst") as (connection, _):
+        with pytest.raises(EngagementNotWritable):
+            store_artifact(
+                connection,
+                artifact_store,
+                org_id=organizations.org,
+                engagement_id=engagement,
+                actor=organizations.people["analyst"],
+                source=io.BytesIO(b"x"),
+                media_type="text/plain",
+                origin=ArtifactSource.MANUAL,
+                classification=Classification.CONFIDENTIAL,
+                display_name=None,
+                max_bytes=10,
+            )
+    stopped = client.post(
+        f"/v1/engagements/{engagement}/stop", json={"reason": "hold"}, headers=headers
+    )
+    assert stopped.status_code == 200
+    with pytest.raises(EngagementNotWritable):
+        store_as_lead(organizations, artifact_store, engagement, b"x")
+    assert list(artifact_store.keys()) == []
+
+    orphan = artifact_store.put(organizations.org, io.BytesIO(b"lost"), max_bytes=10)
+    with organizations.admin.connect() as connection:
+        referenced = connection.scalars(select(Artifact.object_key)).all()
+    assert find_orphans(artifact_store, referenced) == [orphan.key]
+
+
+def test_artifact_metadata_is_immutable_and_state_moves_once(
+    client, organizations, artifact_store
+):
+    engagement, _, _ = approved_scope(client, organizations, "artifact-immutable")
+    record = store_as_lead(organizations, artifact_store, engagement, b"evidence")
+    with as_member(organizations, "lead") as (connection, _):
+        for values in ({"sha256": "0" * 64}, {"object_key": record.object_key}):
+            with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
+                connection.execute(
+                    update(Artifact).where(Artifact.id == record.id).values(**values)
+                )
+            assert denied.value.orig.sqlstate == "42501"
+        with pytest.raises(ProgrammingError) as removed, connection.begin_nested():
+            connection.execute(delete(Artifact).where(Artifact.id == record.id))
+        assert removed.value.orig.sqlstate == "42501"
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Artifact)
+                .where(Artifact.id == record.id)
+                .values(state="rejected")
+            )
+        connection.execute(
+            update(Artifact).where(Artifact.id == record.id).values(state="accepted")
+        )
+        with pytest.raises(IntegrityError) as moved, connection.begin_nested():
+            connection.execute(
+                update(Artifact)
+                .where(Artifact.id == record.id)
+                .values(state="rejected", state_reason="late")
+            )
+        assert moved.value.orig.sqlstate == "23514"
+
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError) as edit, connection.begin_nested():
+            connection.execute(
+                update(Artifact).where(Artifact.id == record.id).values(sha256="f" * 64)
+            )
+        assert edit.value.orig.sqlstate == "23514"
+        with pytest.raises(IntegrityError) as foreign_key, connection.begin_nested():
+            connection.execute(
+                insert(Artifact).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    sha256="0" * 64,
+                    size_bytes=0,
+                    media_type="text/plain",
+                    object_key=f"{organizations.unrelated}/{'a' * 64}",
+                    classification="internal",
+                    source="manual",
+                    created_by=organizations.people["lead"],
+                )
+            )
+        assert foreign_key.value.orig.sqlstate == "23514"
