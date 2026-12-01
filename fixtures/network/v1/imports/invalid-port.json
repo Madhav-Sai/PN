@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "source": "synthetic-network-summary",
+  "observed_at": "2026-01-15T10:00:00Z",
+  "observations": [
+    {
+      "id": "invalid-port",
+      "asset": "192.0.2.10",
+      "protocol": "tcp",
+      "port": 65536,
+      "service": "invalid"
+    }
+  ]
+}

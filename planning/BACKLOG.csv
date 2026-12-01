@@ -5,7 +5,7 @@ M0-03,M0,P0,M0-02,Create private repository and branch rules,Clean initial commi
 M0-04,M0,P0,M0-03,Initialize Python/TypeScript workspaces,Pinned lockfiles and reproducible installation.,"Verified, awaiting review","pyproject.toml, uv.lock and apps/web/package-lock.json; locked install and build results in planning/PROGRESS.md"
 M0-05,M0,P0,M0-04,Configure lint/type/test tooling,"Clean lint, type checks and sample tests.","Verified, awaiting review",scripts/check.sh; six passing tests and lint/type checks in planning/PROGRESS.md
 M0-06,M0,P0,M0-05,Create dev Compose skeleton,Private services boot; only intended ingress accessible.,"Verified, awaiting review",compose.yaml and scripts/check-compose.sh; healthy service and ingress results in planning/PROGRESS.md
-M0-07,M0,P0,M0-06,Build synthetic fixture dataset,"Expected inventory, candidates, rejected cases and metadata documented.",Not started,
+M0-07,M0,P0,M0-06,Build synthetic fixture dataset,"Expected inventory, candidates, rejected cases and metadata documented.","Verified, awaiting review",fixtures/network/v1/expected.json and SHA256SUMS; fixture checks in tests/test_network_fixture.py
 M0-08,M0,P0,M0-07,Configure CI and secret scanning,CI succeeds on clean checkout; simulated secret rejected.,Not started,
 M0-09,M0,P0,M0-08,Write developer setup and ADR template,Second clean setup documented; G0 evidence recorded.,Not started,
 M1-01,M1,P0,M0-09,Define domain IDs and typed status enums,Schema tests reject invalid states and IDs.,Not started,

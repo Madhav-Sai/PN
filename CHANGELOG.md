@@ -6,3 +6,4 @@
 - M0-04 adds pinned FastAPI and Next.js workspaces, an API liveness endpoint and a web development shell.
 - M0-05 adds pinned lint, type and test tooling with a single local check command.
 - M0-06 adds the local Compose stack with internal PostgreSQL and API services and loopback-only web ingress.
+- M0-07 adds the versioned network fixture, expected review and rejection outcomes, and integrity tests.

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "mode": "simulation",
+  "name": "Synthetic network evidence review",
+  "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+  "scope_revision": 1,
+  "scoped_targets": ["192.0.2.10/32", "2001:db8::20/128"],
+  "target_network_access": false,
+  "cloud_enabled": false,
+  "monthly_budget_inr": 0
+}

@@ -37,6 +37,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M0-07 — Build synthetic fixture dataset**
   - Dependency: M0-06
   - Acceptance: Expected inventory, candidates, rejected cases and metadata documented.
+  - Status: Verified, awaiting review
 
 - [ ] **M0-08 — Configure CI and secret scanning**
   - Dependency: M0-07

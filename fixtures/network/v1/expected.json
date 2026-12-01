@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "inventory": [
+    {
+      "asset": "192.0.2.10",
+      "services": [{"protocol": "tcp", "port": 443, "observations": ["tls-configuration", "tls-service-banner"]}]
+    },
+    {
+      "asset": "2001:db8::20",
+      "services": [{"protocol": "tcp", "port": 443, "observations": ["ipv6-service"]}]
+    }
+  ],
+  "review": [
+    {"observation_id": "tls-configuration", "disposition": "candidate_pending_analyst_review"},
+    {"observation_id": "tls-service-banner", "disposition": "needs_evidence"}
+  ],
+  "quarantined": [{"observation_id": "out-of-scope", "reason": "outside_scope"}],
+  "rejected": [{"artifact": "imports/invalid-port.json", "reason": "port_out_of_range"}]
+}

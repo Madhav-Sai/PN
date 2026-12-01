@@ -86,3 +86,11 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - The first container build exhausted Docker's VFS storage. Smaller pinned Alpine images and single build layers resolved that failure. The build accepts an optional BuildKit proxy CA secret for managed environments. The API image installs its source with explicit read permissions so the non-root process starts on restrictive checkouts.
 - `docker compose config --quiet`, API and web image builds, `docker compose up --detach --wait`, `scripts/check-compose.sh`, an in-container API request and a PostgreSQL `select 1` all exited 0. All 3 containers were healthy. Only `127.0.0.1:3000` was published and Docker reported the API/database network as internal.
 - This foundation uses PostgreSQL 17. The pgvector extension and broader runtime services remain scheduled for the tasks that use them. M0-06 is locally verified. Next implementation task is M0-07.
+
+## 2026-12-01 — M0-07 ownership
+
+- Codex, `main`, base `ab9f33b`. M0-06 is locally verified.
+- Add a versioned synthetic network dataset with pinned input bytes, expected inventory, candidate and rejected cases. Test the dataset's references, outcomes and provenance.
+- Added synthetic IPv4 and IPv6 observations, a duplicate service observation, a candidate, a version-only observation needing evidence, an out-of-scope record and an invalid-port artifact.
+- `sha256sum -c SHA256SUMS` from `fixtures/network/v1` exited 0 for both inputs. `scripts/check.sh` exited 0 and all 9 tests passed, including 3 fixture integrity and consistency tests. These checks exercise the dataset. Runtime adapters are later backlog tasks.
+- M0-07 is locally verified. Next implementation task is M0-08.
