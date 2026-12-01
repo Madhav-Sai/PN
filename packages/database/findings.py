@@ -428,6 +428,8 @@ def merge_duplicate(
             status="duplicate", duplicate_of=target_id, revision=expected_revision + 1
         )
     )
+    # The target changed: new revision, and a confirmed target goes back for review.
+    touch_finding(connection, target_id)
     record_event(
         connection,
         org_id=org_id,
@@ -613,3 +615,67 @@ def finding_revisions(
         .order_by(FindingRevision.revision)
     ).mappings()
     return [dict(row) for row in rows]
+
+
+def touch_finding(connection: Connection, finding_id: UUID) -> None:
+    """Record that a finding's instances or evidence changed.
+
+    Bumps the revision (so a snapshot is taken) and sends a confirmed finding back
+    to candidate: what the reviewer confirmed is no longer what the finding says.
+    """
+    current = connection.execute(
+        select(Finding.revision, Finding.status)
+        .where(Finding.id == finding_id)
+        .with_for_update()
+    ).one()
+    values: dict[str, object] = {"revision": current.revision + 1}
+    if current.status == "confirmed":
+        values.update(status="candidate", reviewed_by=None, review_reason=None)
+    connection.execute(update(Finding).where(Finding.id == finding_id).values(**values))
+
+
+def add_finding_evidence(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    finding_id: UUID,
+    evidence: EvidenceInput,
+    expected_revision: int,
+    actor: UserId,
+) -> None:
+    """Add evidence (for example after "needs evidence"). History keeps the prior state."""
+    current = connection.execute(
+        select(Finding.revision, Finding.status, Finding.engagement_id).where(
+            Finding.id == finding_id
+        )
+    ).one_or_none()
+    if current is None:
+        raise ReviewRejected("finding_unavailable")
+    if current.revision != expected_revision:
+        raise ReviewRejected("stale_revision")
+    if current.status in ("rejected", "duplicate"):
+        raise ReviewRejected("already_decided")
+    connection.execute(
+        insert(EvidenceLink).values(
+            org_id=org_id,
+            engagement_id=current.engagement_id,
+            finding_id=finding_id,
+            artifact_id=evidence.artifact_id,
+            observation_id=evidence.observation_id,
+            locator=evidence.locator,
+            relation=evidence.relation,
+            note=evidence.note,
+            created_by=actor,
+        )
+    )
+    touch_finding(connection, finding_id)
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="finding.evidence_added",
+        object_type="finding",
+        object_id=finding_id,
+        object_revision=expected_revision + 1,
+        reason=evidence.relation,
+    )

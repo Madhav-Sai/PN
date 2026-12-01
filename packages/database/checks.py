@@ -241,3 +241,50 @@ def add_check_evidence(
         object_id=check_id,
     )
     return UUID(str(evidence_id))
+
+
+def approve_not_applicable(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    check_id: UUID,
+    expected_version: int,
+    actor: UserId,
+) -> None:
+    """A reviewer other than the decider accepts a not-applicable decision."""
+    current = connection.execute(
+        select(
+            MethodologyCheck.version,
+            MethodologyCheck.status,
+            MethodologyCheck.decided_by,
+        ).where(MethodologyCheck.id == check_id)
+    ).one_or_none()
+    if current is None:
+        raise CheckRejected("check_unavailable")
+    if current.version != expected_version:
+        raise CheckRejected("stale_version")
+    if current.status != CheckStatus.NOT_APPLICABLE:
+        raise CheckRejected("not_not_applicable")
+    if current.decided_by == actor:
+        raise CheckRejected("decider_cannot_approve")
+    connection.execute(
+        update(MethodologyCheck)
+        .where(MethodologyCheck.id == check_id)
+        .values(na_approved_by=actor, version=expected_version + 1)
+    )
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="check.not_applicable_approved",
+        object_type="methodology_check",
+        object_id=check_id,
+        object_revision=expected_version + 1,
+    )
+
+
+def coverage_status(status: str, na_approved_by: object) -> str:
+    """Not-applicable only leaves the denominator once a reviewer approved it."""
+    if status == CheckStatus.NOT_APPLICABLE and na_approved_by is None:
+        return CheckStatus.PENDING.value
+    return status

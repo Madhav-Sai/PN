@@ -178,15 +178,13 @@ CSV is canonical. Update both via generation; record actual test evidence before
 
 ## M3
 
-- [ ] **M3-01 — Define versioned methodology catalog**
+- [x] **M3-01 — Define versioned methodology catalog**
   - Dependency: M2-17
   - Acceptance: Checks have IDs, version, applicability and evidence requirements.
-  - Status: Verified, awaiting review
 
-- [ ] **M3-02 — Build network review checklist**
+- [x] **M3-02 — Build network review checklist**
   - Dependency: M3-01
   - Acceptance: Reviewed categories map to fixture observations.
-  - Status: Verified, awaiting review
 
 - [ ] **M3-03 — Implement applicability and status rules**
   - Dependency: M3-02
@@ -198,35 +196,31 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Zero denominator N/A; pending/blocked excluded from numerator.
   - Status: Verified, awaiting review
 
-- [ ] **M3-05 — Define finding and instance schema**
+- [x] **M3-05 — Define finding and instance schema**
   - Dependency: M3-04
   - Acceptance: Evidence and affected assets tenant-scoped.
-  - Status: Verified, awaiting review
 
-- [ ] **M3-06 — Implement candidate drafting endpoint**
+- [x] **M3-06 — Implement candidate drafting endpoint**
   - Dependency: M3-05
   - Acceptance: Model/analyst draft cannot directly become confirmed.
-  - Status: Verified, awaiting review
 
 - [ ] **M3-07 — Implement advisory applicability data model**
   - Dependency: M3-06
   - Acceptance: Version-only match remains candidate, not confirmed.
   - Status: Verified, awaiting review
 
-- [ ] **M3-08 — Add contradiction and uncertainty fields**
+- [x] **M3-08 — Add contradiction and uncertainty fields**
   - Dependency: M3-07
   - Acceptance: Conflicting evidence visible to reviewer.
-  - Status: Verified, awaiting review
 
 - [ ] **M3-09 — Implement duplicate suggestion and manual merge**
   - Dependency: M3-08
   - Acceptance: Evidence and instance history preserved; cross-tenant merge denied.
   - Status: Verified, awaiting review
 
-- [ ] **M3-10 — Integrate vetted CVSS calculation**
+- [x] **M3-10 — Integrate vetted CVSS calculation**
   - Dependency: M3-09
   - Acceptance: Known vectors match reference scores; missing data unscored.
-  - Status: Verified, awaiting review
 
 - [ ] **M3-11 — Implement review and rejection workflow**
   - Dependency: M3-10
@@ -243,10 +237,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Can inspect source artifact and status changes.
   - Status: Verified, awaiting review
 
-- [ ] **M3-14 — Run G3**
+- [x] **M3-14 — Run G3**
   - Dependency: M3-13
   - Acceptance: Unsupported fixture not confirmed; coverage and review gates pass.
-  - Status: Verified, awaiting review
 
 ## M4
 

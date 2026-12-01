@@ -63,19 +63,48 @@ SECRET_WORDS = r"password|passwd|secret|token|api[_-]?key|apikey|credential"
 # Order matters: whole blocks first, then specific formats, then generic assignments.
 # Every quantifier is bounded, so matching stays linear in the input size.
 PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
-    (
-        "private_key",
-        re.compile(
-            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]{0,20000}?"
-            r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
-        ),
-        0,
-    ),
-    # secretsdump / hashdump: user:rid:LM:NT:::
+    # secretsdump / hashdump / nxc output: user:rid:LM:NT::: anywhere on a line.
     (
         "ntlm_hash",
         re.compile(
-            r"(?m)^([^:\s]{1,256}:\d{1,10}:)([0-9A-Fa-f]{32}:[0-9A-Fa-f]{32})(:::)"
+            r"(?<![\w$])([^:\s]{1,256}:\d{1,10}:)([0-9A-Fa-f]{32}:[0-9A-Fa-f]{32})(:::)"
+        ),
+        2,
+    ),
+    # secretsdump Kerberos keys: user:aes256-cts-hmac-sha1-96:<hex>
+    (
+        "kerberos_key",
+        re.compile(
+            r"(?i)(?:aes(?:128|256)-cts-hmac-sha1-96|des-cbc-md5|rc4_hmac):([0-9a-f]{16,64})\b"
+        ),
+        1,
+    ),
+    (
+        "htpasswd_hash",
+        re.compile(r"(?m)^[^:\s]{1,64}:(\$(?:apr1|2[aby]|1|5|6)\$[^\s:]{4,200})"),
+        1,
+    ),
+    # impacket style DOMAIN/user:password@host
+    (
+        "impacket_credentials",
+        re.compile(
+            r"(?<![\w/])[\w.-]{1,64}/[\w.$-]{1,64}:([^\s@:]{1,256})@[\w.-]{1,253}"
+        ),
+        1,
+    ),
+    (
+        "smb_user_password",
+        re.compile(r"(?i)(?:^|\s)-U\s+['\"]?[^\s%'\"]{1,64}%([^\s'\"]{1,256})"),
+        1,
+    ),
+    ("rdp_password", re.compile(r"(?i)(?:^|\s)/p:(['\"]?)([^\s'\"]{1,256})\1"), 2),
+    # Credential flags of common assessment and admin tools, on the same line.
+    (
+        "tool_password",
+        re.compile(
+            r"(?im)\b(?:nxc|netexec|crackmapexec|cme|sshpass|ldapsearch|redis-cli|evil-winrm|"
+            r"hydra|snmpwalk|snmpget|onesixtyone|psexec\.py|wmiexec\.py|smbexec\.py)\b"
+            r"[^\n]{0,500}?\s(?:-p|-w|-a|-c|-P|--password|--pass)\s+(['\"]?)([^\s'\"]{1,256})\1"
         ),
         2,
     ),
@@ -128,7 +157,8 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         re.compile(
             r"(?im)^[ \t]*(?:enable[ \t]+(?:secret|password)"
             r"|username[ \t]+\S{1,64}(?:[ \t]+privilege[ \t]+\d{1,2})?[ \t]+(?:secret|password)"
-            r"|snmp-server[ \t]+community)[ \t]+(?:\d[ \t]+)?(\S{1,512})"
+            r"|snmp-server[ \t]+community|(?:tacacs|radius)-server[ \t]+(?:host[ \t]+\S{1,64}[ \t]+)?key"
+            r"|key[ \t]+(?=7[ \t]))[ \t]+(?:\d[ \t]+)?(\S{1,512})"
         ),
         1,
     ),
@@ -157,7 +187,34 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
 )
 HIGH_ENTROPY = re.compile(r"[A-Za-z0-9+/=_-]{32,4096}")
 LONG_DIGEST = re.compile(r"[0-9a-fA-F]{64}|[0-9a-fA-F]{128}")
-SHORT_HEX = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{40}")
+# Any other hex run of 32+ characters may be a hash or key: flag it for review.
+SHORT_HEX = re.compile(r"[0-9a-fA-F]{32,4096}")
+XML_SECRET_EXTRA: tuple[tuple[str, re.Pattern[str], int], ...] = (
+    (
+        "xml_secret_value",
+        re.compile(
+            r"(?i)<add\s[^>]{0,256}?key=\"[^\"]{0,128}(?:password|secret|token|key)[^\"]{0,128}\""
+            r"[^>]{0,256}?value=\"([^\"]{1,4096})\""
+        ),
+        1,
+    ),
+    (
+        "xml_secret_cdata",
+        re.compile(
+            r"(?is)<([a-z0-9_.:-]{0,64}(?:password|passwd|secret|token|credential)[a-z0-9_.:-]{0,64})"
+            r"(?:\s[^<>]{0,512})?>\s{0,64}<!\[CDATA\[(.{1,4096}?)\]\]>"
+        ),
+        2,
+    ),
+    (
+        "unattend_value",
+        re.compile(r"(?is)<Password>\s{0,64}<Value>([^<]{1,4096})</Value>"),
+        1,
+    ),
+)
+PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
+PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----")
+MAX_KEY_BLOCK = 20_000
 MAX_RECORDED_HITS = 10_000
 
 
@@ -191,7 +248,24 @@ def redact_text(text: str) -> Redaction:
         else:
             overflow += 1
 
-    for kind, pattern, group in PATTERNS:
+    # Private key blocks first, with a linear scan (no backtracking over long input).
+    pieces_key: list[str] = []
+    position = 0
+    key_lines = _Lines(text)
+    for begin in PRIVATE_KEY_BEGIN.finditer(text):
+        if begin.start() < position:
+            continue
+        closing = PRIVATE_KEY_END.search(text, begin.end(), begin.end() + MAX_KEY_BLOCK)
+        if closing is None:
+            continue
+        pieces_key.append(text[position : begin.start()])
+        pieces_key.append("[REDACTED:private_key]")
+        record(Hit("private_key", key_lines.at(begin.start()), Action.MASKED))
+        position = closing.end()
+    pieces_key.append(text[position:])
+    text = "".join(pieces_key)
+
+    for kind, pattern, group in PATTERNS + XML_SECRET_EXTRA:
         pieces: list[str] = []
         last = 0
         lines = _Lines(text)

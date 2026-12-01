@@ -34,6 +34,8 @@ EXPECTED = {
         "decide_approval",
         "read_findings",
         "review_findings",
+        "approve_not_applicable",
+        "read_artifact",
     },
     MembershipRole.CLIENT: set(),
 }

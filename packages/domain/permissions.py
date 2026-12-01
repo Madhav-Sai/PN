@@ -31,6 +31,7 @@ class Permission(StrEnum):
     READ_FINDINGS = "read_findings"
     MERGE_FINDINGS = "merge_findings"
     REVIEW_FINDINGS = "review_findings"
+    APPROVE_NOT_APPLICABLE = "approve_not_applicable"
 
 
 ROLE_PERMISSIONS = {
@@ -69,6 +70,8 @@ ROLE_PERMISSIONS = {
             Permission.DECIDE_APPROVAL,
             Permission.READ_FINDINGS,
             Permission.REVIEW_FINDINGS,
+            Permission.APPROVE_NOT_APPLICABLE,
+            Permission.READ_ARTIFACT,
         }
     ),
     MembershipRole.CLIENT: frozenset(),

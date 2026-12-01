@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
@@ -19,6 +19,8 @@ from packages.database.checks import (
     CheckRejected,
     CheckStatus,
     add_check_evidence,
+    approve_not_applicable,
+    coverage_status,
     decide_check,
     sync_checks,
 )
@@ -55,6 +57,11 @@ class StatusInput(BaseModel):
 
     status: CheckStatus
     rationale: Annotated[str, Field(max_length=2000)] | None = None
+    version: Annotated[int, Field(ge=1)]
+
+
+class NaApprovalBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     version: Annotated[int, Field(ge=1)]
 
 
@@ -177,12 +184,22 @@ def checks_router(
             request, store, engine, org_id, Permission.READ_CHECKS
         ) as (connection, _, _):
             require_engagement(connection, engagement_id)
+            # Only this catalog's checks, and only for engagement-level targets or
+            # assets still in scope now, count toward coverage.
             rows = connection.execute(
                 select(
                     MethodologyCheck.check_id,
                     MethodologyCheck.status,
                     MethodologyCheck.asset_id,
-                ).where(MethodologyCheck.engagement_id == engagement_id)
+                    MethodologyCheck.na_approved_by,
+                )
+                .outerjoin(Asset, Asset.id == MethodologyCheck.asset_id)
+                .where(
+                    MethodologyCheck.engagement_id == engagement_id,
+                    MethodologyCheck.catalog_name == catalog.catalog.name,
+                    MethodologyCheck.catalog_version == catalog.catalog.version,
+                    or_(MethodologyCheck.asset_id.is_(None), EFFECTIVE == "in_scope"),
+                )
             ).all()
             in_scope = {
                 str(row.id)
@@ -192,16 +209,17 @@ def checks_router(
                     )
                 )
             }
+        statuses = [coverage_status(row.status, row.na_approved_by) for row in rows]
         categories: dict[str, list[str]] = {}
-        for row in rows:
+        for row, status in zip(rows, statuses, strict=True):
             category = catalog.catalog.check(row.check_id).category
-            categories.setdefault(category, []).append(row.status)
+            categories.setdefault(category, []).append(status)
         assets = asset_coverage(
             in_scope,
             {str(r.asset_id) for r in rows if r.asset_id and r.status in ASSESSED},
         )
         return CoverageReport(
-            checks=_out(coverage([row.status for row in rows])),
+            checks=_out(coverage(statuses)),
             by_category={
                 name: _out(coverage(s)) for name, s in sorted(categories.items())
             },
@@ -252,6 +270,42 @@ def checks_router(
                 headers=PRIVATE_HEADERS,
             ) from None
         return {"id": evidence_id}
+
+    @router.post("/v1/checks/{check_id}/na-approval")
+    def approve_na(
+        request: Request,
+        response: Response,
+        check_id: UUID,
+        body: NaApprovalBody,
+        org_id: OrgHeader,
+    ) -> dict[str, str]:
+        """Reviewer only: accept a lead's not-applicable decision so coverage excludes it."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.APPROVE_NOT_APPLICABLE,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                approve_not_applicable(
+                    connection,
+                    org_id=access.org_id,
+                    check_id=check_id,
+                    expected_version=body.version,
+                    actor=principal.id,
+                )
+        except CheckRejected as rejected:
+            raise HTTPException(
+                {"not_not_applicable": 409, "decider_cannot_approve": 403}.get(
+                    rejected.reason, CONFLICTS.get(rejected.reason, 409)
+                ),
+                {"detail": "approval refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return {"status": "approved"}
 
     @router.post("/v1/checks/{check_id}/status")
     def decide(

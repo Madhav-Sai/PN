@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -23,6 +24,7 @@ from packages.auth.store import AuthStore
 from packages.database.connection import database_url
 from packages.database.imports import ParseRunner
 from packages.database.roles import restricted_engine
+from packages.domain.advisories import Advisory, load_advisories
 from packages.domain.methodology import load_catalog
 from packages.storage.objects import ObjectStore, artifact_store_from_environment
 from packages.storage.parse_jobs import spool_runner
@@ -37,6 +39,7 @@ def create_app(
     artifact_store: ObjectStore | None = None,
     max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
     parse_runner: ParseRunner | None = None,
+    advisories: Mapping[str, Advisory] | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="PN Sentinel",
@@ -74,7 +77,9 @@ def create_app(
                 inventory_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(
-                findings_router(auth_store, tenant_engine, oidc.settings.public_origin)
+                findings_router(
+                    auth_store, tenant_engine, oidc.settings.public_origin, advisories
+                )
             )
             app.include_router(
                 checks_router(
@@ -127,6 +132,9 @@ def configured_app() -> FastAPI:
         int(limit),
         spool_runner(Path(os.environ["PARSER_SPOOL"]), timeout=120.0)
         if os.environ.get("PARSER_SPOOL")
+        else None,
+        load_advisories(Path(os.environ["ADVISORY_CATALOG"]))
+        if os.environ.get("ADVISORY_CATALOG")
         else None,
     )
 

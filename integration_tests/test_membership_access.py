@@ -1740,10 +1740,13 @@ def test_artifacts_are_private_tenant_authorized_and_hash_verified(
         fetched, content = read_artifact(connection, artifact_store, record.id)
         assert content == data and fetched == record
 
-    for role in ("analyst", "reviewer", "owner"):
+    for role in ("analyst", "owner"):
         with as_member(organizations, role) as (connection, _):
             with pytest.raises(ArtifactUnavailable):
                 read_artifact(connection, artifact_store, record.id)
+    # Reviewers may inspect cited sources (third review); downloads stay lead-only.
+    with as_member(organizations, "reviewer") as (connection, _):
+        assert read_artifact(connection, artifact_store, record.id)[1] == data
     attacker = foreign_lead(organizations)
     with tenant_transaction(
         organizations.runtime, attacker, organizations.unrelated
@@ -1881,6 +1884,9 @@ def sandbox_runner(parser, data):
 
 @contextmanager
 def make_client(organizations, artifact_store, runner, max_bytes=1024 * 1024):
+    advisories = load_advisories(
+        Path(__file__).resolve().parents[1] / "fixtures/advisories/v1/advisories.json"
+    )
     settings = OIDCSettings(
         issuer=ISSUER,
         authorization_endpoint=ISSUER + "/authorize",
@@ -1897,6 +1903,7 @@ def make_client(organizations, artifact_store, runner, max_bytes=1024 * 1024):
         artifact_store,
         max_artifact_bytes=max_bytes,
         parse_runner=runner,
+        advisories=advisories,
     )
     with TestClient(app, base_url=ORIGIN) as client:
         yield client
@@ -4190,11 +4197,11 @@ def test_m3_04_coverage_endpoint_counts_only_assessed_checks(
 
     report = upload_client.get(route, headers=plain).json()
     assert report["checks"]["total"] == 12
-    assert report["checks"]["applicable"] == 11
+    assert report["checks"]["applicable"] == 12  # N/A awaits reviewer approval
     assert report["checks"]["assessed"] == 2
-    assert report["checks"]["completion"] == "18.1%"  # 2/11, rounded down
+    assert report["checks"]["completion"] == "16.6%"  # 2/12, rounded down
     assert report["checks"]["by_status"]["blocked"] == 1
-    assert report["by_category"]["segmentation"]["completion"] == "N/A"
+    assert report["by_category"]["segmentation"]["completion"] == "0.0%"
     assert report["by_category"]["inventory"] == {
         "total": 2,
         "applicable": 2,
@@ -5468,3 +5475,288 @@ def test_settlement_expiry_and_defaults(organizations):
     ):
         assert connection.execute(select(BudgetReservation.id)).all() == []
         assert budget_state(connection, organizations.org).limit_inr == 0
+
+
+# --- Third independent review regressions (R3-1..R3-5) -----------------------------
+
+
+def test_r3_1_merging_into_a_confirmed_finding_sends_it_back_for_review(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "r3-merge"
+    )
+    route = f"/v1/engagements/{engagement}/findings"
+    target = upload_client.post(
+        route, json=draft_body(asset_id, service_id, observation), headers=plain
+    ).json()
+    assert (
+        review(
+            upload_client,
+            organizations,
+            target,
+            "confirm",
+            "Configuration export reviewed",
+            1,
+        ).status_code
+        == 200
+    )
+    items = upload_client.get(
+        f"/v1/engagements/{engagement}/assets", headers=plain
+    ).json()["items"]
+    other_asset = next(i["id"] for i in items if i["id"] != asset_id)
+    source = upload_client.post(
+        route,
+        json={
+            **draft_body(asset_id, service_id, observation),
+            "instances": [{"asset_id": other_asset}],
+        },
+        headers=plain,
+    ).json()
+    merged = upload_client.post(
+        f"/v1/findings/{source['id']}/merge",
+        json={
+            "target_id": target["id"],
+            "reason": "Same issue on another host",
+            "revision": 1,
+        },
+        headers=plain,
+    )
+    assert merged.status_code == 200, merged.text
+    after = upload_client.get(f"/v1/findings/{target['id']}", headers=plain).json()
+    assert after["status"] == "candidate" and after["reviewed_by"] is None
+    assert len(after["instances"]) == 2 and after["revision"] == 3
+    history = upload_client.get(
+        f"/v1/findings/{target['id']}/revisions", headers=plain
+    ).json()
+    assert [
+        (r["revision"], r["status"], len(r["snapshot"]["instances"])) for r in history
+    ] == [
+        (1, "candidate", 0),
+        (2, "confirmed", 1),
+        (3, "candidate", 2),
+    ]
+
+
+def test_r3_2_returned_findings_can_be_completed_by_the_lead(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "r3-return"
+    )
+    finding = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation, "context"),
+        headers=plain,
+    ).json()
+    assert (
+        review(
+            upload_client,
+            organizations,
+            finding,
+            "needs_evidence",
+            "Need the configuration export",
+            2,
+        ).status_code
+        == 200
+    )
+    route = f"/v1/findings/{finding['id']}"
+    edited = upload_client.post(
+        route + "/edit",
+        json={
+            "summary": "Clarified after review",
+            "reason": "Reviewer asked for detail",
+            "revision": 3,
+        },
+        headers=plain,
+    )
+    assert edited.status_code == 200, edited.text
+    scored = upload_client.post(
+        route + "/cvss",
+        json={"vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N", "revision": 4},
+        headers=plain,
+    )
+    assert scored.status_code == 200, scored.text
+    added = upload_client.post(
+        route + "/evidence",
+        json={
+            "artifact_id": observation["artifact_id"],
+            "observation_id": observation["id"],
+            "locator": observation["locator"],
+            "relation": "supports",
+            "revision": 5,
+        },
+        headers=plain,
+    )
+    assert added.status_code == 200, added.text
+    assert added.json()["conflicts"]["supporting"] == 1
+    confirmed = review(
+        upload_client,
+        organizations,
+        added.json(),
+        "confirm",
+        "Evidence now supports it",
+        6,
+    )
+    assert confirmed.json()["status"] == "confirmed"
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == UUID(finding["id"]))
+                .values(
+                    status="candidate",
+                    reviewed_by=organizations.people["reviewer"],
+                    review_reason="Forged by the lead",
+                    revision=8,
+                )
+            )
+
+
+def test_r3_3_advisory_control_is_reachable_and_patch_findings_need_it(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "r3-advisory", SCOPE_TARGETS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    artifact = uploaded(
+        upload_client, headers, engagement, BANNER_ONLY, "application/json"
+    )
+    assert (
+        run_import(upload_client, headers, artifact, "synthetic_network_v1").status_code
+        == 200
+    )
+    host = upload_client.get(
+        f"/v1/engagements/{engagement}/assets", headers=plain
+    ).json()["items"][0]
+    service = upload_client.get(f"/v1/assets/{host['id']}", headers=plain).json()[
+        "services"
+    ][0]
+    body = {
+        **draft_body(host["id"], service["id"], service["observations"][0]),
+        "category": "patch_applicability",
+    }
+    finding = upload_client.post(
+        f"/v1/engagements/{engagement}/findings", json=body, headers=plain
+    ).json()
+    unassessed = review(
+        upload_client, organizations, finding, "confirm", "Version is in range", 1
+    )
+    assert unassessed.json()["detail"]["code"] == "confirmation_requirements_unmet"
+    linked = upload_client.post(
+        f"/v1/findings/{finding['id']}/advisory-matches",
+        json={"advisory_id": "PNSA-2026-0001", "service_id": service["id"]},
+        headers=plain,
+    )
+    assert linked.status_code == 200 and linked.json()["basis"] == "version_only"
+    assert (
+        upload_client.post(
+            f"/v1/findings/{finding['id']}/advisory-matches",
+            json={"advisory_id": "PNSA-9999-0001", "service_id": service["id"]},
+            headers=plain,
+        ).status_code
+        == 404
+    )
+    still = review(
+        upload_client, organizations, finding, "confirm", "Version is in range", 1
+    )
+    assert still.json()["detail"]["code"] == "confirmation_requirements_unmet"
+
+
+def test_r3_4_and_5_coverage_needs_approved_na_and_current_scope(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "r3-coverage", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    revision = revise(1)
+    assert decide(upload_client, headers, revision, "approval").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    checks = list_checks(upload_client, plain, engagement)
+    route = f"/v1/engagements/{engagement}/coverage"
+    seg = next(c for c in checks if c["check_id"] == "NET-SEG-001")
+    na = upload_client.post(
+        f"/v1/checks/{seg['id']}/status",
+        json={
+            "status": "not_applicable",
+            "rationale": "Single flat lab network",
+            "version": 1,
+        },
+        headers=plain,
+    ).json()
+    unapproved = upload_client.get(route, headers=plain).json()["checks"]
+    assert unapproved["applicable"] == 12  # Unapproved N/A still counts as work to do.
+    assert (
+        upload_client.post(
+            f"/v1/checks/{seg['id']}/na-approval", json={"version": 2}, headers=plain
+        ).status_code
+        == 403
+    )
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        approved = upload_client.post(
+            f"/v1/checks/{seg['id']}/na-approval",
+            json={"version": na["version"]},
+            headers=reviewer,
+        )
+        assert approved.status_code == 200, approved.text
+    assert upload_client.get(route, headers=plain).json()["checks"]["applicable"] == 11
+    with as_member(organizations, "reviewer") as (connection, _):
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(MethodologyCheck)
+                .where(MethodologyCheck.id == UUID(checks[0]["id"]))
+                .values(
+                    status="not_applicable",
+                    rationale="Reviewer deciding for the lead",
+                    decided_by=organizations.people["lead"],
+                    na_approved_by=organizations.people["reviewer"],
+                    version=checks[0]["version"] + 1,
+                )
+            )
+
+    # Once the scope is revoked, per-asset checks stop counting toward coverage.
+    assert decide(upload_client, headers, revision, "revocation").status_code == 200
+    revoked = upload_client.get(route, headers=plain).json()["checks"]
+    assert (
+        revoked["total"] == 1
+        and revoked["applicable"] == 0
+        and revoked["completion"] == "N/A"
+    )
+
+
+def test_r3_reviewers_inspect_redacted_sources_but_cannot_download(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "r3-inspect")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    note = upload_client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"text": "Observed legacy TLS on 192.0.2.10 during review"},
+        headers=plain,
+    ).json()
+    assert (
+        upload_client.post(
+            f"/v1/artifacts/{note['id']}/redactions", headers=plain
+        ).status_code
+        == 200
+    )
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        meta = upload_client.get(f"/v1/artifacts/{note['id']}", headers=reviewer)
+        assert meta.status_code == 200 and meta.json()["sha256"] == note["sha256"]
+        preview = upload_client.get(
+            f"/v1/artifacts/{note['id']}/preview", headers=reviewer
+        )
+        assert preview.status_code == 200 and "legacy TLS" in preview.json()["content"]
+        assert (
+            upload_client.post(
+                f"/v1/artifacts/{note['id']}/download-grants", headers=reviewer
+            ).status_code
+            == 403
+        )

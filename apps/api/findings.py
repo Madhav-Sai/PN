@@ -1,5 +1,6 @@
 """Finding drafts and reads. Confirmation is a separate, reviewer-only workflow."""
 
+from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -21,16 +22,19 @@ from packages.database.findings import (
     MergeRejected,
     ReviewRejected,
     ScoreRejected,
+    add_finding_evidence,
     draft_finding,
     edit_finding,
     finding_detail,
     finding_revisions,
+    link_advisory,
     merge_duplicate,
     review_finding,
     set_cvss,
     suggest_duplicates,
 )
 from packages.database.models import Engagement, Finding
+from packages.domain.advisories import Advisory
 from packages.domain.identity import EngagementId
 from packages.domain.permissions import Permission
 
@@ -183,7 +187,22 @@ MERGE_STATUS = {
 }
 
 
-def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
+class AddEvidenceBody(EvidenceBody):
+    revision: Annotated[int, Field(ge=1)]
+
+
+class AdvisoryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    advisory_id: Annotated[str, StringConstraints(max_length=24)]
+    service_id: UUID
+
+
+def findings_router(
+    store: AuthStore,
+    engine: Engine,
+    origin: str,
+    advisories: Mapping[str, Advisory] | None = None,
+) -> APIRouter:
     router = APIRouter()
 
     @router.post("/v1/engagements/{engagement_id}/findings", status_code=201)
@@ -432,6 +451,104 @@ def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
         if not rows:
             raise HTTPException(404, "finding unavailable", headers=PRIVATE_HEADERS)
         return [RevisionOut.model_validate(row) for row in rows]
+
+    @router.post("/v1/findings/{finding_id}/evidence")
+    def add_evidence(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: AddEvidenceBody,
+        org_id: OrgHeader,
+    ) -> FindingOut:
+        """Add evidence; a confirmed finding returns to review because it changed."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.DRAFT_FINDING,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                add_finding_evidence(
+                    connection,
+                    org_id=access.org_id,
+                    finding_id=finding_id,
+                    evidence=EvidenceInput(
+                        body.artifact_id,
+                        body.locator,
+                        body.relation,
+                        body.observation_id,
+                        body.note,
+                    ),
+                    expected_revision=body.revision,
+                    actor=principal.id,
+                )
+                detail = finding_detail(connection, finding_id)
+        except ReviewRejected as rejected:
+            raise HTTPException(
+                REVIEW_STATUS.get(rejected.reason, 409),
+                {"detail": "evidence refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        except (IntegrityError, ProgrammingError):
+            raise HTTPException(
+                422,
+                {"detail": "invalid request", "code": "reference_outside_engagement"},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return FindingOut.model_validate(detail)
+
+    @router.post("/v1/findings/{finding_id}/advisory-matches")
+    def advisory(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: AdvisoryBody,
+        org_id: OrgHeader,
+    ) -> dict[str, str]:
+        """The basis is computed from the service's evidence, never supplied by the caller."""
+        response.headers.update(PRIVATE_HEADERS)
+        if not advisories:
+            raise HTTPException(
+                503, "advisory catalog unavailable", headers=PRIVATE_HEADERS
+            )
+        item = advisories.get(body.advisory_id)
+        if item is None:
+            raise HTTPException(404, "advisory unknown", headers=PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.DRAFT_FINDING,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                engagement = connection.scalar(
+                    select(Finding.engagement_id).where(Finding.id == finding_id)
+                )
+                if engagement is None:
+                    raise HTTPException(
+                        404, "finding unavailable", headers=PRIVATE_HEADERS
+                    )
+                basis = link_advisory(
+                    connection,
+                    org_id=access.org_id,
+                    engagement_id=engagement,
+                    finding_id=finding_id,
+                    service_id=body.service_id,
+                    advisory=item,
+                    actor=principal.id,
+                )
+        except (IntegrityError, ProgrammingError):
+            raise HTTPException(
+                422,
+                {"detail": "invalid request", "code": "reference_outside_engagement"},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return {"advisory_id": item.id, "basis": basis.value}
 
     @router.post("/v1/findings/{finding_id}/merge")
     def merge(

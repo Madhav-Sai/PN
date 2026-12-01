@@ -188,3 +188,51 @@ def test_redaction_scales_linearly_with_many_hits():
     assert len(result.hits) == 10_001  # Capped, with a too_many_hits flag.
     assert result.ambiguous
     assert elapsed < 30, elapsed
+
+
+AES = filler("aes", 64, "0123456789abcdef")
+LONGHEX = filler("hex", 48, "0123456789abcdef")
+
+
+@pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        (f"nxc smb 192.0.2.10 -u admin -p '{PASSWORD}'", PASSWORD),
+        (f"crackmapexec winrm 192.0.2.10 -u admin -p {PASSWORD}", PASSWORD),
+        (f"psexec.py CORP/admin:{PASSWORD}@192.0.2.10", PASSWORD),
+        (f"smbclient //192.0.2.10/c$ -U admin%{PASSWORD}", PASSWORD),
+        (f"xfreerdp /v:192.0.2.10 /u:admin /p:{PASSWORD}", PASSWORD),
+        (f"sshpass -p {PASSWORD} ssh admin@192.0.2.10", PASSWORD),
+        (f"ldapsearch -x -H ldap://192.0.2.10 -D cn=admin -w {PASSWORD}", PASSWORD),
+        (f"redis-cli -h 192.0.2.10 -a {PASSWORD}", PASSWORD),
+        (f"snmpwalk -v2c -c {PASSWORD} 192.0.2.10", PASSWORD),
+        (f'<add key="DbPassword" value="{SPACED}" />', SPACED),
+        (f"<password><![CDATA[{SPACED}]]></password>", SPACED),
+        (f"<Password><Value>{PASSWORD}</Value></Password>", PASSWORD),
+        (f"tacacs-server key 7 {PASSWORD}", PASSWORD),
+        (f"radius-server key {PASSWORD}", PASSWORD),
+        (f"admin:$apr1${PASSWORD}", PASSWORD),
+        (f"CORP\\\\admin:aes256-cts-hmac-sha1-96:{AES}", AES),
+        (f"SMB 192.0.2.10 445 DC [+] Administrator:500:{LM}:{NT}:::", NT),
+    ],
+)
+def test_third_review_formats_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, line
+
+
+def test_other_long_hex_runs_are_flagged():
+    result = redact_text(f"blob {LONGHEX}\n")
+    assert result.ambiguous and [h.kind for h in result.hits] == ["high_entropy_string"]
+
+
+def test_unterminated_private_key_headers_stay_fast():
+    import time
+
+    hostile = "-----BEGIN RSA PRIVATE KEY-----\n" * 120_000  # About 4 MB, never closed.
+    started = time.monotonic()
+    redact_text(hostile)
+    assert time.monotonic() - started < 5
+    closed = redact_text("x\n" + PEM + "\ny\n")
+    assert KEY_BODY not in closed.text and "[REDACTED:private_key]" in closed.text
+    assert [(h.kind, h.line) for h in closed.hits] == [("private_key", 2)]

@@ -794,6 +794,10 @@ class MethodologyCheck(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    na_approved_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    na_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 def _bound(column: str, table: str) -> ForeignKeyConstraint:
