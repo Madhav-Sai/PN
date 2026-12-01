@@ -253,10 +253,12 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-01 — Create model request/response contracts**
   - Dependency: M3-14
   - Acceptance: Schema, token/time limits and usage metadata tested.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-02 — Build deterministic mock provider**
   - Dependency: M4-01
   - Acceptance: CI runs without network or model subscription.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-03 — Build local Ollama provider**
   - Dependency: M4-02

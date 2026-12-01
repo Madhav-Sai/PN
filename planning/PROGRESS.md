@@ -629,3 +629,11 @@ With the owner's standing direction, work continues to M3.
 | Unsupported fixture not confirmed | The synthetic fixture's version-only banner evidence cannot produce a confirmed finding. The configuration observation can, after independent review. |
 
 Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and `scripts/check-web-ui.sh` passed. G3 evidence is recorded. Independent review of M2-13 fixes and M3-01 to M3-14 is still pending. Next: M4.
+
+## 2026-12-01 — M4-01 and M4-02 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `56fa44f`. An independent review of the M2-13 fixes and M3 is running in the background. A continuation is scheduled at the owner's request.
+- M4-01 acceptance: schema, token and time limits, and usage metadata are tested. `packages/ai/contracts.py`: `ModelRequest` takes a registered task (`triage`, `finding_suggestion`), prompt version, response schema name, at most 64 messages, output ≤ 4,000 tokens, timeout ≤ 120 s, temperature 0–1 and the data classification. Extra fields such as `tools` are forbidden. Exactly one trusted system message must come first, evidence messages are marked `untrusted`, and input over 32,000 estimated tokens is refused before any call. `Usage` records provider, model, locality, tokens and latency. Local runs must cost nothing, and remote usage must label its cost as `estimate` or `actual`. `ModelResponse.json_object()` returns data only for a complete response that is a JSON object. `ProviderError` signals fallback.
+- M4-02 acceptance: CI runs without network or a model subscription. `packages/ai/mock.py` `MockProvider` is deterministic: the same request gives the same response, with a schema-shaped default per task. It can be scripted with invalid output, oversized output (truncated to `length`) or outages, records requests, and makes no network calls (asserted with sockets patched).
+- Tests: `tests/test_ai_contracts.py` (14). `scripts/check.sh` exited 0.
+- Next task: M4-03 local Ollama provider.

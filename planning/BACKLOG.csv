@@ -54,8 +54,8 @@ M3-11,M3,P0,M3-10,Implement review and rejection workflow,"Authorized reviewer, 
 M3-12,M3,P0,M3-11,Implement immutable finding revisions,Edit preserves prior status and evidence snapshot.,"Verified, awaiting review",0027_finding_revisions migration; edit and revisions API; PostgreSQL-backed history test
 M3-13,M3,P0,M3-12,Build findings/coverage API and review screens,Can inspect source artifact and status changes.,"Verified, awaiting review","apps/web review, artifact, findings and coverage screens; apps/web/e2e/review-ui.mjs via scripts/check-web-ui.sh"
 M3-14,M3,P0,M3-13,Run G3,Unsupported fixture not confirmed; coverage and review gates pass.,"Verified, awaiting review",G3 evidence in planning/PROGRESS.md; 0028_check_evidence; test_g3_findings_and_coverage_gate
-M4-01,M4,P0,M3-14,Create model request/response contracts,"Schema, token/time limits and usage metadata tested.",Not started,
-M4-02,M4,P0,M4-01,Build deterministic mock provider,CI runs without network or model subscription.,Not started,
+M4-01,M4,P0,M3-14,Create model request/response contracts,"Schema, token/time limits and usage metadata tested.","Verified, awaiting review",packages/ai/contracts.py; tests/test_ai_contracts.py
+M4-02,M4,P0,M4-01,Build deterministic mock provider,CI runs without network or model subscription.,"Verified, awaiting review","packages/ai/mock.py; deterministic, scripted and no-network tests"
 M4-03,M4,P0,M4-02,Build local Ollama provider,Structured local request works on verified runtime; private endpoint.,Not started,
 M4-04,M4,P0,M4-03,Benchmark candidate local models,"Record exact versions, RAM, latency, schema and grounding quality.",Not started,
 M4-05,M4,P0,M4-04,Implement model routing and rule-only fallback,No automatic cloud request on local failure.,Not started,
