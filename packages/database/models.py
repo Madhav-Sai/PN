@@ -813,6 +813,15 @@ class Finding(Base):
             ["sentinel.engagements.org_id", "sentinel.engagements.id"],
         ),
         _bound("check_id", "methodology_checks"),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "duplicate_of"],
+            [
+                "sentinel.findings.org_id",
+                "sentinel.findings.engagement_id",
+                "sentinel.findings.id",
+            ],
+            name="fk_finding_duplicate_of",
+        ),
         UniqueConstraint("org_id", "engagement_id", "id", name="uq_finding_binding"),
     )
 
@@ -837,6 +846,7 @@ class Finding(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     uncertainty: Mapped[str] = mapped_column(String(7), server_default="unknown")
+    duplicate_of: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 class FindingInstance(Base):

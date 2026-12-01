@@ -1,5 +1,6 @@
 """Draft findings with affected instances and cited evidence. Drafts are never confirmed."""
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
@@ -260,3 +261,177 @@ def link_advisory(
         reason=f"{advisory.id} v{advisory.version}: {basis.value}",
     )
     return basis
+
+
+def _tokens(title: str) -> set[str]:
+    return {
+        word for word in re.findall(r"[a-z0-9]+", title.casefold()) if len(word) > 2
+    }
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    finding_id: UUID
+    score: float
+    reasons: tuple[str, ...]
+
+
+def suggest_duplicates(connection: Connection, finding_id: UUID) -> list[Suggestion]:
+    """Deterministic similarity within the same engagement; a human decides any merge."""
+    source = connection.execute(
+        select(Finding).where(Finding.id == finding_id)
+    ).one_or_none()
+    if source is None:
+        return []
+
+    def targets(fid: UUID) -> set[tuple[UUID, UUID | None]]:
+        return {
+            (row.asset_id, row.service_id)
+            for row in connection.execute(
+                select(FindingInstance.asset_id, FindingInstance.service_id).where(
+                    FindingInstance.finding_id == fid
+                )
+            )
+        }
+
+    source_targets = targets(finding_id)
+    suggestions = []
+    for other in connection.execute(
+        select(Finding).where(
+            Finding.engagement_id == source.engagement_id,
+            Finding.id != finding_id,
+            Finding.status.notin_(("duplicate", "rejected")),
+        )
+    ):
+        reasons, score = [], 0.0
+        if other.category == source.category:
+            reasons.append("same_category")
+            score += 0.2
+        if source.cwe and other.cwe == source.cwe:
+            reasons.append("same_cwe")
+            score += 0.2
+        if source.check_id and other.check_id == source.check_id:
+            reasons.append("same_check")
+            score += 0.2
+        if source_targets & targets(other.id):
+            reasons.append("shared_affected_target")
+            score += 0.2
+        a, b = _tokens(source.title), _tokens(other.title)
+        similarity = len(a & b) / len(a | b) if a | b else 0.0
+        if similarity >= 0.5:
+            reasons.append("similar_title")
+            score += 0.2 * similarity
+        if score >= 0.4:
+            suggestions.append(Suggestion(other.id, round(score, 3), tuple(reasons)))
+    return sorted(suggestions, key=lambda s: (-s.score, str(s.finding_id)))
+
+
+class MergeRejected(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def merge_duplicate(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    source_id: UUID,
+    target_id: UUID,
+    expected_revision: int,
+    reason: str,
+    actor: UserId,
+) -> None:
+    """Mark source a duplicate of target and copy its instances and evidence forward.
+
+    Nothing on the source is deleted or rewritten: its own instance and evidence rows
+    remain as history, and the target receives new rows that name where they came from.
+    """
+    if len(reason.strip()) < 10:
+        raise MergeRejected("reason_required")
+    rows = {
+        row.id: row
+        for row in connection.execute(
+            select(Finding.id, Finding.engagement_id, Finding.status, Finding.revision)
+            .where(Finding.id.in_((source_id, target_id)))
+            .with_for_update()
+        )
+    }
+    if source_id not in rows or target_id not in rows or source_id == target_id:
+        raise MergeRejected("finding_unavailable")
+    source, target = rows[source_id], rows[target_id]
+    if source.engagement_id != target.engagement_id:
+        raise MergeRejected("different_engagement")
+    if source.revision != expected_revision:
+        raise MergeRejected("stale_revision")
+    if source.status in ("duplicate", "rejected") or target.status in (
+        "duplicate",
+        "rejected",
+    ):
+        raise MergeRejected("finding_closed")
+
+    existing = {
+        (row.asset_id, row.service_id)
+        for row in connection.execute(
+            select(FindingInstance.asset_id, FindingInstance.service_id).where(
+                FindingInstance.finding_id == target_id
+            )
+        )
+    }
+    for row in connection.execute(
+        select(
+            FindingInstance.asset_id,
+            FindingInstance.service_id,
+            FindingInstance.instance_status,
+        ).where(FindingInstance.finding_id == source_id)
+    ):
+        if (row.asset_id, row.service_id) not in existing:
+            connection.execute(
+                insert(FindingInstance).values(
+                    org_id=org_id,
+                    engagement_id=source.engagement_id,
+                    finding_id=target_id,
+                    asset_id=row.asset_id,
+                    service_id=row.service_id,
+                    instance_status=row.instance_status,
+                    created_by=actor,
+                )
+            )
+    for link in connection.execute(
+        select(
+            EvidenceLink.artifact_id,
+            EvidenceLink.observation_id,
+            EvidenceLink.locator,
+            EvidenceLink.relation,
+        ).where(EvidenceLink.finding_id == source_id)
+    ):
+        connection.execute(
+            insert(EvidenceLink).values(
+                org_id=org_id,
+                engagement_id=source.engagement_id,
+                finding_id=target_id,
+                artifact_id=link.artifact_id,
+                observation_id=link.observation_id,
+                locator=link.locator,
+                relation=link.relation,
+                note=f"merged from finding {source_id}"[:1000],
+                created_by=actor,
+            )
+        )
+    connection.execute(
+        update(Finding)
+        .where(Finding.id == source_id)
+        .values(
+            status="duplicate", duplicate_of=target_id, revision=expected_revision + 1
+        )
+    )
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="finding.merged",
+        object_type="finding",
+        object_id=source_id,
+        object_revision=expected_revision + 1,
+        reason=f"into {target_id}: {reason.strip()}"[:500],
+    )

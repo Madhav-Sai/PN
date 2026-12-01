@@ -48,7 +48,7 @@ M3-05,M3,P0,M3-04,Define finding and instance schema,Evidence and affected asset
 M3-06,M3,P0,M3-05,Implement candidate drafting endpoint,Model/analyst draft cannot directly become confirmed.,"Verified, awaiting review",packages/database/findings.py; apps/api/findings.py; database confirmation guard; draft tests
 M3-07,M3,P0,M3-06,Implement advisory applicability data model,"Version-only match remains candidate, not confirmed.","Verified, awaiting review",packages/domain/advisories.py; fixtures/advisories/v1; 0022_advisory_matches migration; 13 unit and 2 PostgreSQL-backed tests
 M3-08,M3,P0,M3-07,Add contradiction and uncertainty fields,Conflicting evidence visible to reviewer.,"Verified, awaiting review",0023_finding_uncertainty migration; conflict summary in finding detail; PostgreSQL-backed reviewer visibility test
-M3-09,M3,P0,M3-08,Implement duplicate suggestion and manual merge,Evidence and instance history preserved; cross-tenant merge denied.,Not started,
+M3-09,M3,P0,M3-08,Implement duplicate suggestion and manual merge,Evidence and instance history preserved; cross-tenant merge denied.,"Verified, awaiting review",0024_finding_duplicates migration; suggest_duplicates/merge_duplicate; suggestion and merge API; 2 PostgreSQL-backed tests
 M3-10,M3,P0,M3-09,Integrate vetted CVSS calculation,Known vectors match reference scores; missing data unscored.,Not started,
 M3-11,M3,P0,M3-10,Implement review and rejection workflow,"Authorized reviewer, reason and evidence required for confirmation.",Not started,
 M3-12,M3,P0,M3-11,Implement immutable finding revisions,Edit preserves prior status and evidence snapshot.,Not started,

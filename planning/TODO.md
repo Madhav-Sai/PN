@@ -221,6 +221,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-09 — Implement duplicate suggestion and manual merge**
   - Dependency: M3-08
   - Acceptance: Evidence and instance history preserved; cross-tenant merge denied.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-10 — Integrate vetted CVSS calculation**
   - Dependency: M3-09

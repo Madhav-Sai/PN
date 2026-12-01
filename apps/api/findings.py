@@ -17,8 +17,11 @@ from packages.auth.store import AuthStore
 from packages.database.findings import (
     EvidenceInput,
     InstanceInput,
+    MergeRejected,
     draft_finding,
     finding_detail,
+    merge_duplicate,
+    suggest_duplicates,
 )
 from packages.database.models import Engagement, Finding
 from packages.domain.identity import EngagementId
@@ -79,9 +82,34 @@ class FindingOut(BaseModel):
     created_by: UUID
     created_at: datetime
     uncertainty: str
+    duplicate_of: UUID | None = None
     instances: list[dict[str, object]] = []
     evidence: list[dict[str, object]] = []
     conflicts: dict[str, object] | None = None
+
+
+class SuggestionOut(BaseModel):
+    finding_id: UUID
+    score: float
+    reasons: list[str]
+
+
+class MergeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_id: UUID
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)
+    ]
+    revision: Annotated[int, Field(ge=1)]
+
+
+MERGE_STATUS = {
+    "finding_unavailable": 404,
+    "different_engagement": 422,
+    "stale_revision": 409,
+    "finding_closed": 409,
+    "reason_required": 422,
+}
 
 
 def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
@@ -188,5 +216,59 @@ def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 query.order_by(Finding.created_at, Finding.id)
             ).mappings()
             return [FindingOut.model_validate(dict(row)) for row in rows]
+
+    @router.get("/v1/findings/{finding_id}/duplicate-suggestions")
+    def suggestions(
+        request: Request, response: Response, finding_id: UUID, org_id: OrgHeader
+    ) -> list[SuggestionOut]:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.MERGE_FINDINGS
+        ) as (connection, _, _):
+            if finding_detail(connection, finding_id) is None:
+                raise HTTPException(404, "finding unavailable", headers=PRIVATE_HEADERS)
+            return [
+                SuggestionOut(
+                    finding_id=s.finding_id, score=s.score, reasons=list(s.reasons)
+                )
+                for s in suggest_duplicates(connection, finding_id)
+            ]
+
+    @router.post("/v1/findings/{finding_id}/merge")
+    def merge(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: MergeBody,
+        org_id: OrgHeader,
+    ) -> FindingOut:
+        """Manual only: mark this finding a duplicate of the target, keeping its history."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.MERGE_FINDINGS,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                merge_duplicate(
+                    connection,
+                    org_id=access.org_id,
+                    source_id=finding_id,
+                    target_id=body.target_id,
+                    expected_revision=body.revision,
+                    reason=body.reason,
+                    actor=principal.id,
+                )
+                detail = finding_detail(connection, finding_id)
+        except MergeRejected as rejected:
+            raise HTTPException(
+                MERGE_STATUS.get(rejected.reason, 409),
+                {"detail": "merge refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return FindingOut.model_validate(detail)
 
     return router

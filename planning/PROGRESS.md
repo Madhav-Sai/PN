@@ -559,3 +559,13 @@ With the owner's standing direction, work continues to M3.
 - Found while testing: reviewers could not see observations, so label conflicts silently came back empty for them. Fixed by the normalized-evidence read access above.
 - Tests: `scripts/check-db.sh` passed 110. A finding with supporting, contradicting and context evidence on a service labelled both https and http shows 1/1, the contradiction and the label conflict to a reviewer. Reviewers still get 403 for inventory and drafting, analysts 403, and an invalid uncertainty 422. `scripts/check.sh` exited 0.
 - Next task: M3-09 duplicate suggestion and manual merge.
+
+## 2026-12-01 — M3-09 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `27e31f7`. This was resumed after a worker restart; only this task's uncommitted work was present.
+- Acceptance: evidence and instance history is preserved, and cross-tenant merge is denied.
+- Migration `0024_finding_duplicates` adds `duplicate_of` with a composite (org, engagement) self foreign key, the rule that `status = 'duplicate'` exactly when `duplicate_of` is set, and a trigger requiring the target to be another open finding in the same engagement. `duplicate_of` cannot change otherwise.
+- `suggest_duplicates` scores other open findings in the same engagement deterministically (category, CWE, methodology check, shared affected target, title token similarity ≥ 0.5) and only suggests. `merge_duplicate` (manual) locks both findings, checks the source revision, reason and same engagement, copies missing instances and every evidence link to the target as new rows noting "merged from finding …", then marks the source a duplicate. Nothing on the source is deleted or rewritten, and the merge is audited as `finding.merged`.
+- API: `GET /v1/findings/{id}/duplicate-suggestions` and `POST /v1/findings/{id}/merge {target_id, reason, revision}`, lead only (`merge_findings`) with CSRF.
+- Tests: `scripts/check-db.sh` passed 112. Suggestions list the similar finding with its reasons and not the unrelated one. Merging is refused for a stale revision (409), a short reason (422) and a self-merge (404). After the merge, the source keeps identical instances and evidence, while the target gains the evidence (not the duplicate instance) with a provenance note. Re-merging, or merging into a closed finding, gives 409, and the merge is audited. A cross-engagement merge gives 422 `different_engagement`, a foreign tenant 404, an administrator's cross-engagement `duplicate_of` is refused by the database, and a reviewer gets 403. `scripts/check.sh` exited 0.
+- Next task: M3-10 vetted CVSS calculation.

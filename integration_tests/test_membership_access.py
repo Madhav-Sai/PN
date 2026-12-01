@@ -4596,3 +4596,168 @@ def test_conflicting_evidence_is_visible_to_the_reviewer(
             ).status_code
             == 403
         )
+
+
+# --- M3-09 duplicate suggestions and manual merge ----------------------------
+
+
+def test_duplicates_are_suggested_and_merged_without_losing_history(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "merge"
+    )
+    route = f"/v1/engagements/{engagement}/findings"
+
+    def draft(**changes):
+        body = {
+            **draft_body(asset_id, service_id, observation),
+            "cwe": "CWE-327",
+            **changes,
+        }
+        response = upload_client.post(route, json=body, headers=plain)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    source = draft()
+    target = draft(title="Legacy TLS protocol versions accepted")
+    unrelated = draft(
+        title="Cleartext management protocol exposed",
+        category="exposure",
+        cwe=None,
+        instances=[{"asset_id": asset_id}],
+    )
+    suggestions = upload_client.get(
+        f"/v1/findings/{source['id']}/duplicate-suggestions", headers=plain
+    ).json()
+    assert [s["finding_id"] for s in suggestions] == [target["id"]]
+    assert {
+        "same_category",
+        "same_cwe",
+        "shared_affected_target",
+        "similar_title",
+    } <= set(suggestions[0]["reasons"])
+    assert unrelated["id"] not in {s["finding_id"] for s in suggestions}
+
+    merge_route = f"/v1/findings/{source['id']}/merge"
+    body = {
+        "target_id": target["id"],
+        "reason": "Same TLS configuration issue",
+        "revision": 1,
+    }
+    assert (
+        upload_client.post(
+            merge_route, json={**body, "revision": 9}, headers=plain
+        ).status_code
+        == 409
+    )
+    assert (
+        upload_client.post(
+            merge_route, json={**body, "reason": "dup"}, headers=plain
+        ).status_code
+        == 422
+    )
+    assert (
+        upload_client.post(
+            merge_route, json={**body, "target_id": source["id"]}, headers=plain
+        ).status_code
+        == 404
+    )
+    merged = upload_client.post(merge_route, json=body, headers=plain)
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["status"] == "duplicate"
+    assert merged.json()["duplicate_of"] == target["id"]
+    # The source keeps its own instances and evidence unchanged.
+    assert merged.json()["instances"] == source["instances"]
+    assert merged.json()["evidence"] == source["evidence"]
+    after = upload_client.get(f"/v1/findings/{target['id']}", headers=plain).json()
+    assert len(after["instances"]) == 1  # Same affected target is not duplicated.
+    assert len(after["evidence"]) == 2
+    assert after["evidence"][-1]["note"] == f"merged from finding {source['id']}"
+    again = upload_client.post(merge_route, json={**body, "revision": 2}, headers=plain)
+    assert (
+        again.status_code == 409 and again.json()["detail"]["code"] == "finding_closed"
+    )
+    into_closed = upload_client.post(
+        f"/v1/findings/{unrelated['id']}/merge",
+        json={
+            "target_id": source["id"],
+            "reason": "Into a closed finding",
+            "revision": 1,
+        },
+        headers=plain,
+    )
+    assert into_closed.status_code == 409
+    actions = [e["action"] for e in audit_page(upload_client, organizations)]
+    assert "finding.merged" in actions
+
+
+def test_merges_across_engagements_or_tenants_are_denied(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "merge-a"
+    )
+    other, plain, other_asset, other_service, other_observation = finding_setup(
+        upload_client, organizations, "merge-b"
+    )
+    first = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    second = upload_client.post(
+        f"/v1/engagements/{other}/findings",
+        json=draft_body(other_asset, other_service, other_observation),
+        headers=plain,
+    ).json()
+    cross = upload_client.post(
+        f"/v1/findings/{first['id']}/merge",
+        json={
+            "target_id": second["id"],
+            "reason": "Different engagement",
+            "revision": 1,
+        },
+        headers=plain,
+    )
+    assert cross.status_code == 422
+    assert cross.json()["detail"]["code"] == "different_engagement"
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead") as foreign:
+        own = {**foreign, "X-Organization-ID": str(organizations.unrelated)}
+        response = upload_client.post(
+            f"/v1/findings/{first['id']}/merge",
+            json={
+                "target_id": second["id"],
+                "reason": "Cross tenant merge",
+                "revision": 1,
+            },
+            headers=own,
+        )
+        assert response.status_code == 404
+        assert (
+            upload_client.get(
+                f"/v1/findings/{first['id']}/duplicate-suggestions", headers=own
+            ).status_code
+            == 404
+        )
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == UUID(first["id"]))
+                .values(status="duplicate", duplicate_of=UUID(second["id"]), revision=2)
+            )
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        assert (
+            upload_client.post(
+                f"/v1/findings/{first['id']}/merge",
+                json={
+                    "target_id": second["id"],
+                    "reason": "Reviewer attempt",
+                    "revision": 1,
+                },
+                headers=reviewer,
+            ).status_code
+            == 403
+        )

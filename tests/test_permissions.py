@@ -26,6 +26,7 @@ EXPECTED = {
         "read_checks",
         "draft_finding",
         "read_findings",
+        "merge_findings",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {"read_organization", "decide_approval", "read_findings"},
