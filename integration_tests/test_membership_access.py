@@ -59,6 +59,9 @@ from packages.database.models import (
     AuditEvent,
     DownloadGrant,
     Engagement,
+    EvidenceLink,
+    Finding,
+    FindingInstance,
     GlobalControl,
     GlobalControlEvent,
     ImportAttempt,
@@ -4167,3 +4170,220 @@ def test_m3_04_coverage_endpoint_counts_only_assessed_checks(
     assert report["catalog"] == "pn-network-review 1.0.0"
     with other_session(upload_client, organizations, "analyst") as analyst:
         assert upload_client.get(route, headers=analyst).status_code == 403
+
+
+# --- M3-05/M3-06 findings: tenant-scoped, never directly confirmed -----------
+
+
+def finding_setup(client, organizations, key):
+    engagement, plain = checks_engagement(client, organizations, key)
+    items = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()[
+        "items"
+    ]
+    host = next(i for i in items if i["canonical_identifier"] == "192.0.2.10")
+    detail = client.get(f"/v1/assets/{host['id']}", headers=plain).json()
+    https = next(s for s in detail["services"] if s["port"] == 443)
+    observation = https["observations"][0]
+    return engagement, plain, host["id"], https["id"], observation
+
+
+def draft_body(asset_id, service_id, observation, relation="supports", **extra):
+    return {
+        "title": "Legacy TLS protocol versions enabled",
+        "category": "encryption",
+        "summary": "The gateway accepts legacy TLS versions per the configuration evidence.",
+        "instances": [{"asset_id": asset_id, "service_id": service_id}],
+        "evidence": [
+            {
+                "artifact_id": observation["artifact_id"],
+                "observation_id": observation["id"],
+                "locator": observation["locator"],
+                "relation": relation,
+            }
+        ],
+        **extra,
+    }
+
+
+def test_drafts_are_candidates_and_cannot_request_confirmation(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "findings-draft"
+    )
+    route = f"/v1/engagements/{engagement}/findings"
+    created = upload_client.post(
+        route, json=draft_body(asset_id, service_id, observation), headers=plain
+    )
+    assert created.status_code == 201, created.text
+    finding = created.json()
+    assert (finding["status"], finding["origin"], finding["revision"]) == (
+        "candidate",
+        "analyst",
+        1,
+    )
+    assert finding["instances"][0]["asset_id"] == asset_id
+    assert finding["evidence"][0]["observation_id"] == observation["id"]
+    assert (
+        upload_client.get(created.headers["location"], headers=plain).json() == finding
+    )
+
+    weak = upload_client.post(
+        route,
+        json=draft_body(asset_id, service_id, observation, "context"),
+        headers=plain,
+    ).json()
+    assert weak["status"] == "needs_evidence"
+    for forged in (
+        {"status": "confirmed"},
+        {"origin": "rule"},
+        {"reviewed_by": asset_id},
+    ):
+        response = upload_client.post(
+            route,
+            json=draft_body(asset_id, service_id, observation, **forged),
+            headers=plain,
+        )
+        assert response.status_code == 422, forged
+    listed = upload_client.get(
+        route, params={"status": "candidate"}, headers=plain
+    ).json()
+    assert [f["id"] for f in listed] == [finding["id"]]
+
+    finding_id = UUID(finding["id"])
+    lead = organizations.people["lead"]
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(IntegrityError) as direct, connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == finding_id)
+                .values(status="confirmed", revision=2)
+            )
+        with pytest.raises(IntegrityError) as self_review, connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == finding_id)
+                .values(
+                    status="confirmed",
+                    reviewed_by=lead,
+                    review_reason="Looks right to me, the author",
+                    revision=2,
+                )
+            )
+        assert self_review.value.orig.sqlstate == "23514"
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError) as raw, connection.begin_nested():
+            connection.execute(
+                insert(Finding).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    title="x",
+                    category="encryption",
+                    summary="x",
+                    origin="model",
+                    status="confirmed",
+                    created_by=lead,
+                )
+            )
+        assert raw.value.orig.sqlstate == "23514"
+        reviewer = organizations.people["reviewer"]
+        with pytest.raises(IntegrityError) as no_reason, connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == UUID(weak["id"]))
+                .values(
+                    status="confirmed",
+                    reviewed_by=reviewer,
+                    review_reason="ok",
+                    revision=3,
+                )
+            )
+        assert no_reason.value.orig.sqlstate == "23514"
+        with pytest.raises(IntegrityError) as no_support, connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == UUID(weak["id"]))
+                .values(
+                    status="confirmed",
+                    reviewed_by=reviewer,
+                    review_reason="Configuration evidence reviewed",
+                    revision=3,
+                )
+            )
+        assert no_support.value.orig.sqlstate == "23514"
+    assert direct.value.orig.sqlstate == "23514"
+
+
+def test_findings_evidence_and_instances_are_tenant_and_engagement_scoped(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "findings-scope"
+    )
+    other, other_plain, other_asset, other_service, other_observation = finding_setup(
+        upload_client, organizations, "findings-other"
+    )
+    plain = other_plain  # The second setup started a fresh session for the same lead.
+    route = f"/v1/engagements/{engagement}/findings"
+    cases = [
+        draft_body(other_asset, None, observation),  # Asset from another engagement.
+        draft_body(
+            asset_id, other_service, observation
+        ),  # Service from another engagement.
+        draft_body(
+            asset_id, service_id, other_observation
+        ),  # Artifact from another engagement.
+        {
+            **draft_body(asset_id, service_id, observation),
+            "evidence": [
+                {
+                    "artifact_id": observation["artifact_id"],
+                    "observation_id": other_observation["id"],
+                    "locator": "/",
+                    "relation": "supports",
+                }
+            ],
+        },  # Observation not from the cited artifact.
+    ]
+    for body in cases:
+        response = upload_client.post(route, json=body, headers=plain)
+        assert response.status_code == 422, body
+        assert response.json()["detail"]["code"] == "reference_outside_engagement"
+
+    finding = upload_client.post(
+        route, json=draft_body(asset_id, service_id, observation), headers=plain
+    ).json()
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead") as foreign:
+        own = {**foreign, "X-Organization-ID": str(organizations.unrelated)}
+        assert (
+            upload_client.get(f"/v1/findings/{finding['id']}", headers=own).status_code
+            == 404
+        )
+        assert (
+            upload_client.post(
+                route, json=draft_body(asset_id, service_id, observation), headers=own
+            ).status_code
+            == 404
+        )
+    with tenant_transaction(
+        organizations.runtime, foreign_lead(organizations), organizations.unrelated
+    ) as (connection, _):
+        for model in (Finding, FindingInstance, EvidenceLink):
+            assert connection.execute(select(model.id)).all() == []
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert (
+            upload_client.get(
+                f"/v1/findings/{finding['id']}", headers=analyst
+            ).status_code
+            == 403
+        )
+    with as_member(organizations, "lead") as (connection, _):
+        for statement in (
+            update(EvidenceLink).values(relation="contradicts"),
+            delete(EvidenceLink),
+            update(FindingInstance).values(instance_status="affected"),
+            delete(Finding),
+        ):
+            with pytest.raises(ProgrammingError), connection.begin_nested():
+                connection.execute(statement)

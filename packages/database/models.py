@@ -792,3 +792,104 @@ class MethodologyCheck(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+def _bound(column: str, table: str) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["org_id", "engagement_id", column],
+        [
+            f"sentinel.{table}.org_id",
+            f"sentinel.{table}.engagement_id",
+            f"sentinel.{table}.id",
+        ],
+    )
+
+
+class Finding(Base):
+    __tablename__ = "findings"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        _bound("check_id", "methodology_checks"),
+        UniqueConstraint("org_id", "engagement_id", "id", name="uq_finding_binding"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    title: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(40))
+    summary: Mapped[str] = mapped_column(String(4000))
+    check_id: Mapped[UUID | None] = mapped_column(Uuid())
+    cwe: Mapped[str | None] = mapped_column(String(16))
+    origin: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(14), server_default="candidate")
+    reviewed_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    review_reason: Mapped[str | None] = mapped_column(String(2000))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revision: Mapped[int] = mapped_column(Integer(), server_default="1")
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class FindingInstance(Base):
+    __tablename__ = "finding_instances"
+    __table_args__ = (
+        _bound("finding_id", "findings"),
+        _bound("asset_id", "assets"),
+        _bound("service_id", "services"),
+        UniqueConstraint(
+            "finding_id",
+            "asset_id",
+            "service_id",
+            name="uq_finding_instance",
+            postgresql_nulls_not_distinct=True,
+        ),
+        UniqueConstraint(
+            "org_id", "engagement_id", "id", name="uq_finding_instance_binding"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    finding_id: Mapped[UUID] = mapped_column(Uuid())
+    asset_id: Mapped[UUID] = mapped_column(Uuid())
+    service_id: Mapped[UUID | None] = mapped_column(Uuid())
+    instance_status: Mapped[str] = mapped_column(String(12), server_default="unknown")
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class EvidenceLink(Base):
+    __tablename__ = "evidence_links"
+    __table_args__ = (
+        _bound("finding_id", "findings"),
+        _bound("instance_id", "finding_instances"),
+        _bound("artifact_id", "artifacts"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    finding_id: Mapped[UUID] = mapped_column(Uuid())
+    instance_id: Mapped[UUID | None] = mapped_column(Uuid())
+    artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    observation_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.observations.id")
+    )
+    locator: Mapped[str] = mapped_column(String(256))
+    relation: Mapped[str] = mapped_column(String(11))
+    note: Mapped[str | None] = mapped_column(String(1000))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

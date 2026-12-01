@@ -27,6 +27,8 @@ class Permission(StrEnum):
     REVIEW_SCOPE = "review_scope"
     MANAGE_CHECKS = "manage_checks"
     READ_CHECKS = "read_checks"
+    DRAFT_FINDING = "draft_finding"
+    READ_FINDINGS = "read_findings"
 
 
 ROLE_PERMISSIONS = {
@@ -53,6 +55,8 @@ ROLE_PERMISSIONS = {
             Permission.REVIEW_SCOPE,
             Permission.MANAGE_CHECKS,
             Permission.READ_CHECKS,
+            Permission.DRAFT_FINDING,
+            Permission.READ_FINDINGS,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),
