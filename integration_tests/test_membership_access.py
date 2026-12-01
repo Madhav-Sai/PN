@@ -45,12 +45,14 @@ from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
 from packages.database.downloads import create_grant
+from packages.database.findings import link_advisory
 from packages.database.inventory import (
     acknowledge_quarantine,
     effective_scope_status,
     service_labels,
 )
 from packages.database.models import (
+    AdvisoryMatch,
     Approval,
     Artifact,
     ArtifactDerivative,
@@ -77,6 +79,7 @@ from packages.database.models import Observation as ObservationRow
 from packages.database.roles import restricted_engine
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
+from packages.domain.advisories import Basis, load_advisories
 from packages.domain.identity import (
     ApprovalStatus,
     ArtifactSource,
@@ -4387,3 +4390,105 @@ def test_findings_evidence_and_instances_are_tenant_and_engagement_scoped(
         ):
             with pytest.raises(ProgrammingError), connection.begin_nested():
                 connection.execute(statement)
+
+
+# --- M3-07 advisory applicability ---------------------------------------------
+
+ADVISORY = load_advisories(ROOT_DIR / "fixtures/advisories/v1/advisories.json")[
+    "PNSA-2026-0001"
+]
+BANNER_ONLY = synthetic(
+    "2026-01-15T10:00:00Z",
+    [endpoint("banner", "https", version_label="Example Gateway 1.0")],
+)
+
+
+def advisory_case(client, organizations, key, data):
+    headers = draft_session(client, organizations, "lead")
+    engagement, revise = engagement_with_scope(client, headers, key, SCOPE_TARGETS)
+    assert decide(client, headers, revise(1), "approval").status_code == 200
+    artifact = uploaded(client, headers, engagement, data, "application/json")
+    assert (
+        run_import(client, headers, artifact, "synthetic_network_v1").status_code == 200
+    )
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    items = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()[
+        "items"
+    ]
+    host = next(i for i in items if i["canonical_identifier"] == "192.0.2.10")
+    service = client.get(f"/v1/assets/{host['id']}", headers=plain).json()["services"][
+        0
+    ]
+    observation = service["observations"][0]
+    finding = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(host["id"], service["id"], observation),
+        headers=plain,
+    ).json()
+    with as_member(organizations, "lead") as (connection, _):
+        basis = link_advisory(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            finding_id=UUID(finding["id"]),
+            service_id=UUID(service["id"]),
+            advisory=ADVISORY,
+            actor=organizations.people["lead"],
+        )
+    return UUID(finding["id"]), basis
+
+
+def confirm_as_reviewer(organizations, finding_id):
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(Finding)
+            .where(Finding.id == finding_id)
+            .values(
+                status="confirmed",
+                reviewed_by=organizations.people["reviewer"],
+                review_reason="Configuration export reviewed against the advisory",
+                revision=Finding.revision + 1,
+            )
+        )
+
+
+def test_version_only_advisory_match_keeps_the_finding_a_candidate(
+    upload_client, organizations, artifact_store
+):
+    finding_id, basis = advisory_case(
+        upload_client, organizations, "advisory-version", BANNER_ONLY
+    )
+    assert basis is Basis.VERSION_ONLY
+    with pytest.raises(IntegrityError) as refused:
+        confirm_as_reviewer(organizations, finding_id)
+    assert refused.value.orig.sqlstate == "23514"
+    assert "more than a version match" in str(refused.value.orig)
+    with as_member(organizations, "lead") as (connection, _):
+        assert connection.scalar(
+            select(Finding.status).where(Finding.id == finding_id)
+        ) == ("candidate")
+        match = connection.execute(
+            select(
+                AdvisoryMatch.basis,
+                AdvisoryMatch.observed_product,
+                AdvisoryMatch.observed_version,
+            ).where(AdvisoryMatch.finding_id == finding_id)
+        ).one()
+        assert tuple(match) == ("version_only", "Example Gateway", "1.0")
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(update(AdvisoryMatch).values(basis="configuration"))
+
+
+def test_configuration_evidence_allows_independent_confirmation(
+    upload_client, organizations, artifact_store
+):
+    finding_id, basis = advisory_case(
+        upload_client, organizations, "advisory-config", SYNTHETIC_FIXTURE
+    )
+    assert basis is Basis.CONFIGURATION
+    confirm_as_reviewer(organizations, finding_id)
+    with as_member(organizations, "lead") as (connection, _):
+        row = connection.execute(
+            select(Finding.status, Finding.reviewed_at).where(Finding.id == finding_id)
+        ).one()
+    assert row.status == "confirmed" and row.reviewed_at is not None

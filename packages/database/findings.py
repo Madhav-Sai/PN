@@ -8,7 +8,14 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection
 
 from packages.database.audit import record_event
-from packages.database.models import EvidenceLink, Finding, FindingInstance
+from packages.database.models import (
+    AdvisoryMatch,
+    EvidenceLink,
+    Finding,
+    FindingInstance,
+    Observation,
+)
+from packages.domain.advisories import Advisory, Basis, assess
 from packages.domain.identity import EngagementId, OrganizationId, UserId
 
 
@@ -137,3 +144,70 @@ def finding_detail(
         "instances": [dict(row) for row in instances],
         "evidence": [dict(row) for row in evidence],
     }
+
+
+def service_evidence(
+    connection: Connection, service_id: UUID
+) -> tuple[str | None, str | None, dict[str, object]]:
+    """Product, version and configuration gathered from every observation of a service."""
+    product = version = None
+    configuration: dict[str, object] = {}
+    rows = connection.execute(
+        select(Observation.service, Observation.attributes)
+        .where(Observation.service_id == service_id)
+        .order_by(Observation.observed_at.nulls_first(), Observation.id)
+    )
+    for row in rows:
+        service = row.service or {}
+        attributes = row.attributes or {}
+        if service.get("product"):
+            product, version = service["product"], service.get("version")
+        label = attributes.get("version_label")
+        if isinstance(label, str) and label.strip():
+            parts = label.strip().rsplit(" ", 1)
+            if len(parts) == 2:
+                product, version = parts
+        for key, value in (attributes.get("configuration") or {}).items():
+            configuration[key] = value
+    return product, version, configuration
+
+
+def link_advisory(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    engagement_id: EngagementId,
+    finding_id: UUID,
+    service_id: UUID,
+    advisory: Advisory,
+    actor: UserId,
+) -> Basis:
+    """Record how an advisory relates to a service. The basis is computed, never supplied."""
+    product, version, configuration = service_evidence(connection, service_id)
+    basis = assess(
+        advisory, product=product, version=version, configuration=configuration
+    )
+    connection.execute(
+        insert(AdvisoryMatch).values(
+            org_id=org_id,
+            engagement_id=engagement_id,
+            finding_id=finding_id,
+            service_id=service_id,
+            advisory_id=advisory.id,
+            advisory_version=advisory.version,
+            basis=basis.value,
+            observed_product=product,
+            observed_version=version,
+            created_by=actor,
+        )
+    )
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="finding.advisory_matched",
+        object_type="finding",
+        object_id=finding_id,
+        reason=f"{advisory.id} v{advisory.version}: {basis.value}",
+    )
+    return basis

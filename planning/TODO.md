@@ -211,6 +211,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-07 — Implement advisory applicability data model**
   - Dependency: M3-06
   - Acceptance: Version-only match remains candidate, not confirmed.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-08 — Add contradiction and uncertainty fields**
   - Dependency: M3-07

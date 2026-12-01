@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "source": "Synthetic advisories for regression tests. Not real vulnerabilities.",
+  "advisories": [
+    {
+      "id": "PNSA-2026-0001",
+      "version": "1",
+      "title": "Synthetic gateway accepts legacy TLS when legacy mode is enabled",
+      "product": "Example Gateway",
+      "affected": [{"introduced": "1.0", "fixed": "1.2"}],
+      "requires_configuration": {"legacy_tls_enabled": true},
+      "cwe": "CWE-327"
+    },
+    {
+      "id": "PNSA-2026-0002",
+      "version": "1",
+      "title": "Synthetic gateway issue fixed in 0.9",
+      "product": "Example Gateway",
+      "affected": [{"introduced": "0.1", "fixed": "0.9"}],
+      "requires_configuration": {},
+      "cwe": null
+    }
+  ]
+}
