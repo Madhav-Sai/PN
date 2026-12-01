@@ -38,7 +38,7 @@ M2-12,M2,P0,M2-11,Add immutable originals and derived records,Original hash unch
 M2-13,M2,P0,M2-12,Implement redaction with restricted preview,Known token/secret fixtures masked; ambiguity flagged.,"Verified, awaiting review",packages/domain/redaction.py; packages/database/redactions.py; 0016 migration; redaction/preview API; 19 unit and 2 PostgreSQL-backed tests
 M2-14,M2,P0,M2-13,Create artifact access/download endpoint,Cross-tenant and expired access denied.,"Verified, awaiting review",0017_download_grants migration; packages/database/downloads.py; grant and redeem API; 2 PostgreSQL-backed tests
 M2-15,M2,P0,M2-14,Implement parser error and retry behavior,Truncated input never reported as complete.,"Verified, awaiting review",0019_import_attempts migration; completeness in parsers and contract; bounded transient retries; 8 PostgreSQL-backed tests
-M2-16,M2,P0,M2-15,Build inventory list/detail API,"Pagination, filters and source timestamps tested.",Not started,
+M2-16,M2,P0,M2-15,Build inventory list/detail API,"Pagination, filters and source timestamps tested.","Verified, awaiting review","apps/api/inventory.py; 2 PostgreSQL-backed pagination, filter, detail and scope-review tests"
 M2-17,M2,P0,M2-16,Run G2 with golden fixtures,"Counts, hash integrity, malformed input and quarantine verified.",Not started,
 M3-01,M3,P0,M2-17,Define versioned methodology catalog,"Checks have IDs, version, applicability and evidence requirements.",Not started,
 M3-02,M3,P0,M3-01,Build network review checklist,Reviewed categories map to fixture observations.,Not started,

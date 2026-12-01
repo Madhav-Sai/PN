@@ -12,6 +12,7 @@ from apps.api.audit import audit_router
 from apps.api.auth import PRIVATE_HEADERS, auth_router
 from apps.api.correlation import CorrelationMiddleware
 from apps.api.engagements import engagements_router
+from apps.api.inventory import inventory_router
 from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
 from apps.api.scopes import scopes_router
@@ -66,6 +67,9 @@ def create_app(
                 scopes_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(audit_router(auth_store, tenant_engine))
+            app.include_router(
+                inventory_router(auth_store, tenant_engine, oidc.settings.public_origin)
+            )
             if artifact_store is not None:
                 app.include_router(
                     artifacts_router(

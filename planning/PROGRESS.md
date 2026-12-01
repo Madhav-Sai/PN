@@ -455,3 +455,15 @@ Next task after the G1 decision: M2-01.
 - Migration `0019_import_attempts` adds an append-only per-artifact attempt log: outcome completed, incomplete, invalid_input, contract_violation, timeout, failed, unavailable or retry_limit, with detail, parser version and actor. Retry policy: timeouts and crashes leave the artifact quarantined, with `retryable …` and an `artifact.import_retryable` audit event. After 3 such failures the artifact is rejected (`retry_limit_reached`). Worker unavailability (503) is logged but does not count. Invalid input and contract violations reject immediately.
 - Tests: `scripts/check-db.sh` passed 98. Three truncations of the Nmap fixture were rejected and never complete, with no inventory. Truncated JSON is refused at upload. An unfinished scan and a scan with an error exit are imported as incomplete. timeout → failed → unavailable → success is retried to completion with all four attempts logged. Three timeouts are rejected at the limit and further imports refused. The attempt log cannot be edited. Two older tests were updated for the intended change (transient failures are now retryable, not rejected; results include `complete`). `scripts/check.sh` exited 0.
 - Next task: M2-16 inventory list and detail API.
+
+## 2026-12-01 — M2-16 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `e23cb06`.
+- Acceptance: pagination, filters and source timestamps are tested.
+- `apps/api/inventory.py`:
+  - `GET /v1/engagements/{id}/assets` uses keyset pagination by asset ID (`after`, `limit` ≤ 200) and filters by effective scope status (read-time, R3), review state, port and protocol. Each item has stored and effective status, review state, first and last seen, and a service count.
+  - `GET /v1/assets/{id}` returns services with every reported label (M2-10), observations with artifact, parser and version, state, source `observed_at` and locator, the current observation, aliases with evidence, and relationships.
+  - `POST /v1/assets/{id}/scope-review {"decision":"acknowledged"}` needs the lead role and CSRF. It records `asset.scope_review_acknowledged` and never changes scope status.
+  - Reads need `read_inventory` (lead) and are tenant- and engagement-scoped by RLS.
+- Tests: `scripts/check-db.sh` passed 100, including 2 new. Four pages of one walk all assets without duplicates. Scope, review, port and protocol filters give the expected sets, and bad filters give 422. The detail shows services in order, the Example Gateway label, the source time `2026-01-15T10:00:01Z` from the Nmap host start, the locator, the parser version, the current observation and aliases. The review acknowledges once, leaves the asset out of scope and is audited. Re-review and in-scope review give 409, extra fields 422 and no CSRF 403. Analyst 403, foreign tenant 404 and an unknown asset 404. `scripts/check.sh` exited 0.
+- Next task: M2-17 G2 gate with golden fixtures.

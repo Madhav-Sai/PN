@@ -3607,3 +3607,165 @@ def test_transient_failures_retry_then_stop_at_the_limit(organizations, artifact
     with as_member(organizations, "lead") as (connection, _):
         with pytest.raises(ProgrammingError), connection.begin_nested():
             connection.execute(update(ImportAttempt).values(outcome="completed"))
+
+
+# --- M2-16 inventory API -------------------------------------------------------
+
+
+def test_inventory_list_paginates_filters_and_shows_source_times(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "inventory-api", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    route = f"/v1/engagements/{engagement}/assets"
+
+    def listing(**params):
+        response = upload_client.get(route, params=params, headers=plain)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    everything = listing()
+    assert {item["canonical_identifier"] for item in everything["items"]} == {
+        "192.0.2.10",
+        "192.0.2.11",
+        "198.51.100.20",
+        "2001:db8::20",
+    }
+    assert everything["next_after"] is None
+
+    pages, after = [], None
+    while True:
+        page = listing(limit=1, **({"after": after} if after else {}))
+        pages.extend(item["id"] for item in page["items"])
+        after = page["next_after"]
+        if after is None:
+            break
+    assert pages == sorted(pages) and len(set(pages)) == 4
+
+    def ips(**params):
+        return sorted(
+            item["canonical_identifier"] for item in listing(**params)["items"]
+        )
+
+    assert ips(scope="in_scope") == ["192.0.2.10", "2001:db8::20"]
+    assert ips(scope="out_of_scope") == ["198.51.100.20"]
+    assert ips(scope="excluded") == ["192.0.2.11"]
+    assert ips(review="pending") == ["192.0.2.11", "198.51.100.20"]
+    assert ips(port=443) == ["192.0.2.10", "2001:db8::20"]
+    assert ips(port=443, protocol="udp") == []
+    assert ips(port=161, protocol="udp") == ["192.0.2.10"]
+    for bad in (
+        {"scope": "everything"},
+        {"limit": 500},
+        {"port": 70000},
+        {"after": "x"},
+    ):
+        assert upload_client.get(route, params=bad, headers=plain).status_code == 422
+
+    host = next(
+        i for i in everything["items"] if i["canonical_identifier"] == "192.0.2.10"
+    )
+    assert host["service_count"] == 3
+    assert host["first_seen"] == host["last_seen"] == "2026-01-15T10:00:01Z"
+    detail = upload_client.get(f"/v1/assets/{host['id']}", headers=plain).json()
+    assert [(s["protocol"], s["port"]) for s in detail["services"]] == [
+        ("tcp", 22),
+        ("tcp", 443),
+        ("udp", 161),
+    ]
+    https = detail["services"][1]
+    assert https["labels"][0]["product"] == "Example Gateway"
+    observation = https["observations"][0]
+    assert observation["artifact_id"] == xml
+    assert observation["observed_at"] == "2026-01-15T10:00:01Z"
+    assert observation["locator"] == "/nmaprun/host[1]/ports/port[2]"
+    assert (observation["parser"], observation["parser_version"]) == ("nmap_xml", "1")
+    assert https["current_observation_id"] == observation["id"]
+    assert {(a["alias_type"], a["alias"]) for a in detail["aliases"]} == {
+        ("hostname", "gateway.example.test"),
+        ("hostname", "gw.example.test"),
+        ("mac", "00:00:5e:00:53:01"),
+    }
+    assert detail["scope_status"] == "in_scope" and detail["scope_revision_id"]
+
+
+def test_scope_review_acknowledges_without_bringing_assets_into_scope(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "inventory-review", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    items = upload_client.get(
+        f"/v1/engagements/{engagement}/assets", headers=plain
+    ).json()["items"]
+    by_ip = {item["canonical_identifier"]: item["id"] for item in items}
+
+    route = f"/v1/assets/{by_ip['198.51.100.20']}/scope-review"
+    reviewed = upload_client.post(
+        route, json={"decision": "acknowledged"}, headers=plain
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["scope_status"] == "out_of_scope"
+    assert reviewed.json()["scope_review"] == "acknowledged"
+    assert (
+        upload_client.post(
+            route, json={"decision": "acknowledged"}, headers=plain
+        ).status_code
+        == 409
+    )
+    in_scope = f"/v1/assets/{by_ip['192.0.2.10']}/scope-review"
+    assert (
+        upload_client.post(
+            in_scope, json={"decision": "acknowledged"}, headers=plain
+        ).status_code
+        == 409
+    )
+    for bad in (
+        {"decision": "in_scope"},
+        {"decision": "acknowledged", "scope": "in_scope"},
+    ):
+        assert upload_client.post(route, json=bad, headers=plain).status_code == 422
+    no_csrf = {k: v for k, v in plain.items() if k != "X-CSRF-Token"}
+    assert (
+        upload_client.post(
+            route, json={"decision": "acknowledged"}, headers=no_csrf
+        ).status_code
+        == 403
+    )
+    actions = [e["action"] for e in audit_page(upload_client, organizations)]
+    assert "asset.scope_review_acknowledged" in actions
+
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert (
+            upload_client.get(
+                f"/v1/engagements/{engagement}/assets", headers=analyst
+            ).status_code
+            == 403
+        )
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead") as foreign:
+        own = {**foreign, "X-Organization-ID": str(organizations.unrelated)}
+        assert (
+            upload_client.get(
+                f"/v1/engagements/{engagement}/assets", headers=own
+            ).status_code
+            == 404
+        )
+        assert (
+            upload_client.get(
+                f"/v1/assets/{by_ip['192.0.2.10']}", headers=own
+            ).status_code
+            == 404
+        )
+    assert upload_client.get(f"/v1/assets/{uuid4()}", headers=plain).status_code == 404
