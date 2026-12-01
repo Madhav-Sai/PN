@@ -281,6 +281,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-08 — Implement usage and pricing metadata**
   - Dependency: M4-07
   - Acceptance: Local/cloud distinguished; estimates labeled.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-09 — Create curated knowledge document schema**
   - Dependency: M4-08

@@ -1028,3 +1028,33 @@ class BudgetReservation(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ModelUsage(Base):
+    __tablename__ = "model_usage"
+    __table_args__ = (Index("ix_sentinel_model_usage_period", "org_id", "created_at"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    engagement_id: Mapped[UUID | None] = mapped_column(Uuid())
+    task: Mapped[str] = mapped_column(String(32))
+    prompt_version: Mapped[str] = mapped_column(String(40))
+    provider: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(120))
+    local: Mapped[bool] = mapped_column(Boolean())
+    mode: Mapped[str] = mapped_column(String(9))
+    outcome: Mapped[str] = mapped_column(String(32))
+    input_tokens: Mapped[int] = mapped_column(Integer())
+    output_tokens: Mapped[int] = mapped_column(Integer())
+    latency_ms: Mapped[int] = mapped_column(Integer())
+    cost_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4), server_default="0")
+    cost_basis: Mapped[str] = mapped_column(String(8))
+    reservation_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.budget_reservations.id")
+    )
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

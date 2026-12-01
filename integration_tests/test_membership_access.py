@@ -26,6 +26,17 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
 from apps.parser.sandbox import Limits, run_parser
+from packages.ai.contracts import (
+    FinishReason,
+    Message,
+    ModelRequest,
+    ModelResponse,
+    ModelTask,
+    Role,
+    Usage,
+)
+from packages.ai.mock import MockProvider
+from packages.ai.router import Mode, ModelRouter, Routed
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.approvals import (
@@ -75,6 +86,7 @@ from packages.database.models import (
     ImportAttempt,
     Membership,
     MethodologyCheck,
+    ModelUsage,
     Organization,
     OrgBudget,
     Relationship,
@@ -86,6 +98,7 @@ from packages.database.models import Observation as ObservationRow
 from packages.database.roles import restricted_engine
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
+from packages.database.usage import record_usage
 from packages.domain.advisories import Basis, load_advisories
 from packages.domain.coverage import Coverage
 from packages.domain.identity import (
@@ -5760,3 +5773,101 @@ def test_r3_reviewers_inspect_redacted_sources_but_cannot_download(
             ).status_code
             == 403
         )
+
+
+# --- M4-08 usage and pricing metadata ------------------------------------------------
+
+
+def test_usage_records_distinguish_local_remote_and_label_costs(organizations):
+    request = ModelRequest(
+        task=ModelTask.TRIAGE,
+        prompt_version="triage-1",
+        response_schema="triage.v1",
+        messages=(
+            Message(role=Role.SYSTEM, content="s"),
+            Message(role=Role.USER, content="u"),
+        ),
+    )
+    local = ModelRouter(MockProvider()).run(request)
+    fallback = ModelRouter(MockProvider([RuntimeError("down")])).run(request)
+    lead = organizations.people["lead"]
+    set_budget(organizations, Decimal("5.00"))
+    reservation = reserve_as_lead(organizations, "1.00")
+    remote = Routed(
+        Mode.MODEL,
+        "ok",
+        "cloud",
+        ModelResponse(
+            finish_reason=FinishReason.STOP,
+            text="{}",
+            usage=Usage(
+                provider="cloud",
+                model="c-1",
+                local=False,
+                input_tokens=10,
+                output_tokens=5,
+                latency_ms=900,
+                cost_inr=0.42,
+                cost_basis="estimate",
+            ),
+        ),
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        ids = [
+            record_usage(
+                connection,
+                org_id=organizations.org,
+                actor=lead,
+                request=request,
+                routed=local,
+            ),
+            record_usage(
+                connection,
+                org_id=organizations.org,
+                actor=lead,
+                request=request,
+                routed=fallback,
+            ),
+            record_usage(
+                connection,
+                org_id=organizations.org,
+                actor=lead,
+                request=request,
+                routed=remote,
+                reservation_id=reservation,
+            ),
+        ]
+        rows = {
+            row.id: row
+            for row in connection.execute(
+                select(ModelUsage).where(ModelUsage.id.in_(ids))
+            )
+        }
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            record_usage(
+                connection,
+                org_id=organizations.org,
+                actor=lead,
+                request=request,
+                routed=remote,
+            )
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(update(ModelUsage).values(cost_inr=Decimal("0")))
+    first, second, third = (rows[i] for i in ids)
+    assert (first.local, first.mode, first.cost_basis, first.provider) == (
+        True,
+        "model",
+        "none",
+        "mock",
+    )
+    assert (second.mode, second.outcome, second.cost_inr) == (
+        "rule_only",
+        "mock_unavailable",
+        0,
+    )
+    assert (third.local, third.cost_basis, third.cost_inr) == (
+        False,
+        "estimate",
+        Decimal("0.4200"),
+    )
+    assert third.reservation_id == reservation

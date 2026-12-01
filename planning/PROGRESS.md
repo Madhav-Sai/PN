@@ -697,3 +697,11 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
   - Also: reviewers can now read artifact metadata and redacted previews ("Inspect source artifact"). Downloads stay lead-only.
 - Tests: `scripts/check.sh` exited 0 with 459 unit tests, and `scripts/check-db.sh` passed 125. Three older tests were updated for intended behaviour changes: unapproved N/A counts toward the denominator, the needs-evidence draft starts at revision 2, and reviewers can read cited artifacts.
 - M2-13, M3-03, M3-04, M3-07, M3-09, M3-11, M3-12 and M3-13 await re-review. Next task: M4-08.
+
+## 2026-12-01 — M4-08 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `cc56e78`.
+- Acceptance: local and cloud are distinguished, and estimates are labelled.
+- Migration `0031_model_usage` adds an append-only, tenant-scoped per-call record: task, prompt version, provider, model, local flag, mode (model/rule_only), outcome, tokens, latency, cost and cost basis, and budget reservation. A constraint requires local and rule-only rows to cost 0 with basis `none` and no reservation, and remote rows to label cost as `estimate` or `actual` and reference a budget reservation. `record_usage` records every routed request, including rule-only fallbacks.
+- Test: `scripts/check-db.sh` passed 126. A local mock call, a rule-only fallback (`mock_unavailable`) and a remote estimate of 0.42 against a reservation are recorded correctly. A remote record without a reservation is refused, and usage cannot be edited. `scripts/check.sh` exited 0.
+- Next task: M4-09 curated knowledge document schema.
