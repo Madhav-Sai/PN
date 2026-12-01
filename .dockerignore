@@ -1,8 +1,13 @@
 *
 !pyproject.toml
 !uv.lock
-!apps
+!apps/
 apps/*
-!apps/api
+!apps/__init__.py
+!apps/api/
 apps/api/*
-!apps/api/main.py
+!apps/api/*.py
+!packages/
+packages/**
+!packages/**/
+!packages/**/*.py

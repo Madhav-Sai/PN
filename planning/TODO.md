@@ -69,6 +69,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-04 — Integrate OIDC and session handling**
   - Dependency: M1-03
   - Acceptance: Login/logout, expired session and CSRF tests pass.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-05 — Implement role matrix**
   - Dependency: M1-04

@@ -29,7 +29,7 @@ Use the dedicated migration credentials for the intended private PostgreSQL inst
 In separate shells from the checkout root:
 
 ```sh
-uv run --locked uvicorn apps.api.main:app --host 127.0.0.1 --port 8000
+uv run --locked uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
 ```sh
@@ -37,6 +37,14 @@ NEXT_TELEMETRY_DISABLED=1 npm --prefix apps/web run dev
 ```
 
 The API returns `{"status":"ok"}` at `/health/live`. The web shell is at `http://127.0.0.1:3000` on the development host. Use the ports printed by the processes if they differ.
+
+## Authentication configuration
+
+Configure a private HTTPS origin for `PUBLIC_BASE_URL` and register its `/v1/auth/callback` URL with the intended OIDC provider. Set `OIDC_ISSUER`, `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT` and `OIDC_JWKS_URI` from that provider's verified configuration. The client uses authorization code with S256 PKCE, RS256 ID tokens and `client_secret_basic`. Supply `OIDC_CLIENT_ID` and a restricted `OIDC_CLIENT_SECRET_FILE`, plus the runtime database connection. Apply the migrations before starting the configured API.
+
+Provision the user's exact issuer and subject in `sentinel.users` through a trusted administration path. Authentication grants an identity. Membership and tenant authorization are separate checks. Browser sessions use Secure cookies and require HTTPS. POST logout requires the configured origin and the `X-CSRF-Token` header with the CSRF cookie value. Keep access logging of callback query strings disabled throughout the ingress path.
+
+An unset `OIDC_ISSUER` leaves the API health route available and authentication disabled. The integration suite exercises the real protocol and session database with a synthetic signed issuer. Verify the actual deployment provider before enabling authentication outside development.
 
 ## Compose development stack
 

@@ -145,3 +145,11 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Migration `0002_identity` adds organizations, users and memberships with UUID keys. Memberships enforce one role per organization/user pair. OIDC identity is unique by issuer and subject.
 - `scripts/check-db.sh` exited 0 with all 5 integration tests passing. PostgreSQL rejected a duplicate membership, invalid role, dangling user reference, duplicate OIDC identity and non-ASCII subject. SQLAlchemy metadata matched the Alembic schema.
 - `scripts/check.sh` exited 0 with 27 passing unit tests and clean lint and type checks. M1-04 is next.
+
+## 2026-12-01 — M1-04 ownership
+
+- Codex, `main`, base `8040d07`. M1-03 is locally verified.
+- Add a provider-neutral OIDC authorization-code flow with PKCE and short-lived server-side login attempts. Persist sessions in PostgreSQL, validate session expiry and CSRF, and verify the protocol with a synthetic signed provider. Select and verify the deployment issuer separately.
+- Added code-flow OIDC with S256 PKCE, a one-time login attempt, RS256 issuer/audience/nonce/expiry validation and server-side opaque sessions. Existing active identity records are required. Logout validates the origin and CSRF token and revokes the persisted session.
+- `scripts/check-db.sh` exited 0 with 14 PostgreSQL integration tests, including 9 auth cases with a synthetic signed issuer. `scripts/check.sh` exited 0 with 28 passing unit tests. The rebuilt non-root Compose API passed its health check and the published ports were unchanged.
+- Real-provider verification and production issuer choice remain open. No live identity service was contacted. Next task is M1-05.

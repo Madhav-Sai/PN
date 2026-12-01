@@ -12,3 +12,4 @@
 - M1-01 adds validated UUID identifiers and typed identity, membership and engagement states.
 - M1-02 adds pinned PostgreSQL migrations and a real upgrade and rollback check against a disposable PostgreSQL 17 database.
 - M1-03 creates the PostgreSQL organization, user and membership schema and verifies its constraints.
+- M1-04 adds OIDC authorization code with PKCE, server-side sessions, guarded logout and synthetic protocol tests.
