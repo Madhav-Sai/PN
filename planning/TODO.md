@@ -9,9 +9,10 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Write accepted MVP scope and unresolved decisions.
   - Status: Verified, awaiting review
 
-- [ ] **M0-02 — Inventory Dell/Mac hardware**
+- [ ] **M0-02 — Inventory the selected development host**
   - Dependency: M0-01
   - Acceptance: Record CPU, RAM, disk, OS and baseline free resources.
+  - Status: Verified, awaiting review
 
 - [ ] **M0-03 — Create private repository and branch rules**
   - Dependency: M0-02

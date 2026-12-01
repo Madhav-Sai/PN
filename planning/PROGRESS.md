@@ -48,3 +48,10 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - `lscpu`, `free -k`, `df -k .` and `docker version` each exited 0. The workspace exposed an x86-64 Linux guest, a 2-CPU cgroup quota, an 8 GiB memory limit, about 7.4 GiB of available workspace filesystem space and a reachable Docker 29.9.2 server.
 - `python3 design/verify_blueprint.py`, `python3 planning/generate_todo.py --check` and `python3 -B -m unittest discover -s tests -v` exited 0. All 3 planning tests passed. Windows and macOS collection steps await use on their respective hosts.
 - Remaining evidence: confirm the intended physical hosts and obtain measured OS, CPU, available memory and storage data. The backlog and checklist still show M0-02 as unchecked. G0 remains open.
+
+## 2026-12-01 — M0-02 development baseline verified
+
+- The owner authorized proceeding with the available Cloud workspace. Codex Cloud is the M0 development host. The physical host inventory is deferred to staging and the actual-hardware benchmarks.
+- The measured development baseline meets the CPU, OS, total and available RAM, and total and available disk acceptance criteria for the selected host. See `planning/HARDWARE.md`.
+- `python3 design/verify_blueprint.py`, `python3 planning/generate_todo.py --check` and `python3 -B -m unittest discover -s tests -v` exited 0, with 3 tests passing.
+- M0-02 is verified locally. Independent review of M0-01 and M0-02 is pending. Next implementation task is M0-03.

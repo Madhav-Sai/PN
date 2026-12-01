@@ -1,6 +1,6 @@
 # Development hardware inventory
 
-The Codex Cloud workspace is the current development host. The physical host roles for development, staging and model testing remain open.
+The Codex Cloud workspace is the M0 development host. Measure the selected physical hosts before staging and hardware-dependent model qualification or performance benchmarks.
 
 | Machine | Source | CPU and GPU | RAM | OS | Disk |
 |---|---|---|---|---|---|

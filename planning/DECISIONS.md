@@ -31,7 +31,7 @@ The [product definition](../design/docs/01-product.md), [policy](../design/docs/
 
 | Decision | Needed for |
 |---|---|
-| Measure the Dell and Mac CPU, memory, disk, OS and idle free resources. Confirm Docker support, power reliability and backup destination. | M0-02 hardware inventory and later deployment planning |
+| Confirm the physical deployment and model hosts. Measure their CPU, memory, disk, OS and idle free resources. Confirm Docker support, power reliability and backup destination. | Staging and hardware-dependent benchmarks. M0-02 uses the measured Codex Cloud workspace. |
 | Confirm the private Git repository and branch rules. | M0-03 |
 | Select OIDC provider, dependency versions and licenses, private artifact storage configuration and local model candidates. | Workspace, authentication, evidence and model milestones |
 | Identify the actual ScanRunner repository and versioned export samples. Confirm the SysReptor deployment, API/authentication, report design and license. | Import and reporting integration tasks |
