@@ -613,3 +613,19 @@ With the owner's standing direction, work continues to M3.
 - Test: `scripts/check-web-ui.sh` builds the app and runs `apps/web/e2e/review-ui.mjs` in Chromium against `next start`, with the API mocked at the browser's network layer. It checks list → detail navigation, the conflict alert, the evidence and contradiction rows, the r1 candidate → r2 confirmed (with reason) → r3 candidate history, CVSS display, a review decision sent with the tenant and CSRF headers and the current revision, "Inspect source artifact" leading to the hash and redacted preview with its warning, coverage 18.1%, and the missing-organization message. Mutation check: dropping the CSRF header made it fail. Added to CI with pinned Playwright 1.63.0. `scripts/check.sh` exited 0.
 - Limitations: functional screens without a design system. No login page yet (the OIDC `/v1/auth/login` flow exists). Asset and service IDs are shown raw. The screens were not tested against the live API in Compose, because the API image cannot be built here (blocked registry).
 - Next task: M3-14 G3 gate.
+
+## 2026-12-01 — M3-14 and the G3 findings gate (Claude Code)
+
+- Writer: Claude Code. Base `c8009b5`.
+- Gap closed before recording the gate: G3 requires "no completion on absent evidence", but methodology checks could be marked pass/fail/partial without evidence. Migration `0028_check_evidence` adds append-only check evidence (artifact, optional observation from that artifact, locator, note; tenant/engagement-bound, RLS), and a trigger refusing pass, fail or partial unless at least one citation exists. `POST /v1/checks/{id}/evidence` attaches evidence. Status changes without it give 422 `evidence_required`. The M3-03 and M3-04 tests now cite evidence first and assert the refusal.
+
+| G3 criterion | Observed result (`test_g3_findings_and_coverage_gate` and the M3 tests) |
+|---|---|
+| Version-only candidate not confirmed | A banner-only service gives advisory basis `version_only`. Reviewer confirmation is refused with `confirmation_requirements_unmet` and the finding stays a candidate (also enforced by the database trigger, M3-07). |
+| Supporting and contradictory evidence visible | A reviewer sees supporting 1 / contradicting 1 / `has_conflicts` on the finding, and the UI shows the conflict alert and contradiction rows (M3-08, M3-13). |
+| Unauthorized confirmation blocked | Lead, analyst and owner get 403. The author cannot review. A finding with only context evidence cannot be confirmed. The database requires an org reviewer, a reason and supporting evidence, and refuses impersonation and administrator shortcuts (M3-06, M3-11). |
+| Coverage math correct | 0 assessed shows 0.0%. One cited pass plus one blocked check gives exactly 1/N, with blocked counted in the denominator only, and N/A for zero applicable (M3-04, 13 unit cases). |
+| No completion on absent evidence | An uncited check cannot pass, and findings cannot be confirmed without a supporting link. |
+| Unsupported fixture not confirmed | The synthetic fixture's version-only banner evidence cannot produce a confirmed finding. The configuration observation can, after independent review. |
+
+Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and `scripts/check-web-ui.sh` passed. G3 evidence is recorded. Independent review of M2-13 fixes and M3-01 to M3-14 is still pending. Next: M4.

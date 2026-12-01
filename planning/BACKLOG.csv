@@ -53,7 +53,7 @@ M3-10,M3,P0,M3-09,Integrate vetted CVSS calculation,Known vectors match referenc
 M3-11,M3,P0,M3-10,Implement review and rejection workflow,"Authorized reviewer, reason and evidence required for confirmation.","Verified, awaiting review",0026_finding_review migration; review_finding; review API; 3 PostgreSQL-backed tests
 M3-12,M3,P0,M3-11,Implement immutable finding revisions,Edit preserves prior status and evidence snapshot.,"Verified, awaiting review",0027_finding_revisions migration; edit and revisions API; PostgreSQL-backed history test
 M3-13,M3,P0,M3-12,Build findings/coverage API and review screens,Can inspect source artifact and status changes.,"Verified, awaiting review","apps/web review, artifact, findings and coverage screens; apps/web/e2e/review-ui.mjs via scripts/check-web-ui.sh"
-M3-14,M3,P0,M3-13,Run G3,Unsupported fixture not confirmed; coverage and review gates pass.,Not started,
+M3-14,M3,P0,M3-13,Run G3,Unsupported fixture not confirmed; coverage and review gates pass.,"Verified, awaiting review",G3 evidence in planning/PROGRESS.md; 0028_check_evidence; test_g3_findings_and_coverage_gate
 M4-01,M4,P0,M3-14,Create model request/response contracts,"Schema, token/time limits and usage metadata tested.",Not started,
 M4-02,M4,P0,M4-01,Build deterministic mock provider,CI runs without network or model subscription.,Not started,
 M4-03,M4,P0,M4-02,Build local Ollama provider,Structured local request works on verified runtime; private endpoint.,Not started,

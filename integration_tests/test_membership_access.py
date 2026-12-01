@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -82,6 +83,7 @@ from packages.database.roles import restricted_engine
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.domain.advisories import Basis, load_advisories
+from packages.domain.coverage import Coverage
 from packages.domain.identity import (
     ApprovalStatus,
     ArtifactSource,
@@ -3988,6 +3990,29 @@ def test_checks_are_planned_for_in_scope_targets_only_and_sync_is_idempotent(
     )
 
 
+def cite(client, plain, engagement, check):
+    """Attach real evidence from the engagement's inventory to a methodology check."""
+    items = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()[
+        "items"
+    ]
+    host = next(i for i in items if i["service_count"])
+    service = client.get(f"/v1/assets/{host['id']}", headers=plain).json()["services"][
+        0
+    ]
+    observation = service["observations"][0]
+    response = client.post(
+        f"/v1/checks/{check['id']}/evidence",
+        json={
+            "artifact_id": observation["artifact_id"],
+            "observation_id": observation["id"],
+            "locator": observation["locator"],
+        },
+        headers=plain,
+    )
+    assert response.status_code == 201, response.text
+    return observation
+
+
 def test_not_applicable_and_blocked_need_rationale_and_versions_prevent_lost_updates(
     upload_client, organizations, artifact_store
 ):
@@ -4015,6 +4040,10 @@ def test_not_applicable_and_blocked_need_rationale_and_versions_prevent_lost_upd
     assert blocked.json()["status"] == "blocked" and blocked.json()["version"] == 2
     assert blocked.json()["decided_by"] == str(organizations.people["lead"])
     assert blocked.json()["decided_at"] is not None
+    uncited = set_status(checks[2], "pass", 1)
+    assert uncited.status_code == 422
+    assert uncited.json()["detail"]["code"] == "evidence_required"
+    cite(upload_client, plain, engagement, first)
     stale = set_status(first, "pass", 1)
     assert (
         stale.status_code == 409 and stale.json()["detail"]["code"] == "stale_version"
@@ -4138,6 +4167,8 @@ def test_m3_04_coverage_endpoint_counts_only_assessed_checks(
         by_check.setdefault(check["check_id"], []).append(check)
 
     def set_status(check, status, rationale=None):
+        if status in ("pass", "fail", "partial"):
+            cite(upload_client, plain, engagement, check)
         body = {"status": status, "version": check["version"]}
         if rationale:
             body["rationale"] = rationale
@@ -5143,3 +5174,187 @@ def test_edits_keep_prior_status_and_evidence_snapshots(
                 .where(FindingRevision.finding_id == finding_id)
                 .values(status="rejected")
             )
+
+
+# --- M3-14 G3 findings gate --------------------------------------------------------
+
+
+def test_g3_findings_and_coverage_gate(upload_client, organizations, artifact_store):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "g3", SCOPE_TARGETS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    artifact = uploaded(
+        upload_client, headers, engagement, SYNTHETIC_FIXTURE, "application/json"
+    )
+    assert (
+        run_import(upload_client, headers, artifact, "synthetic_network_v1").status_code
+        == 200
+    )
+    host = next(
+        i
+        for i in upload_client.get(
+            f"/v1/engagements/{engagement}/assets", headers=plain
+        ).json()["items"]
+        if i["canonical_identifier"] == "192.0.2.10"
+    )
+    service = upload_client.get(f"/v1/assets/{host['id']}", headers=plain).json()[
+        "services"
+    ][0]
+    by_source = {o["source_observation_id"]: o for o in service["observations"]}
+
+    def draft(source, relation="supports", extra=()):
+        evidence = [
+            {
+                "artifact_id": by_source[source]["artifact_id"],
+                "observation_id": by_source[source]["id"],
+                "locator": by_source[source]["locator"],
+                "relation": relation,
+            },
+            *extra,
+        ]
+        response = upload_client.post(
+            f"/v1/engagements/{engagement}/findings",
+            json={
+                "title": f"Gate finding from {source}",
+                "category": "encryption",
+                "summary": "Synthetic G3 gate finding.",
+                "instances": [{"asset_id": host["id"], "service_id": service["id"]}],
+                "evidence": evidence,
+            },
+            headers=plain,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    # 1. Unsupported (version-only) fixture evidence is never confirmed.
+    banner = draft("tls-service-banner")
+    with as_member(organizations, "lead") as (connection, _):
+        assert link_advisory(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            finding_id=UUID(banner["id"]),
+            service_id=UUID(service["id"]),
+            advisory=ADVISORY,
+            actor=organizations.people["lead"],
+        ) in (Basis.CONFIGURATION, Basis.VERSION_ONLY)
+    version_only_service = synthetic(
+        "2026-01-15T10:00:00Z",
+        [endpoint("banner-only", "https", version_label="Example Gateway 1.0")],
+    )
+    finding_id, basis = advisory_case(
+        upload_client, organizations, "g3-version-only", version_only_service
+    )
+    assert basis is Basis.VERSION_ONLY
+    refused = review(
+        upload_client,
+        organizations,
+        {"id": str(finding_id)},
+        "confirm",
+        "Version is in range",
+        1,
+    )
+    assert refused.json()["detail"]["code"] == "confirmation_requirements_unmet"
+
+    # 2. Supporting and contradictory evidence are both visible to the reviewer.
+    headers = draft_session(upload_client, organizations, "lead")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    mixed = draft(
+        "tls-configuration",
+        extra=[
+            {
+                "artifact_id": by_source["tls-service-banner"]["artifact_id"],
+                "observation_id": by_source["tls-service-banner"]["id"],
+                "locator": by_source["tls-service-banner"]["locator"],
+                "relation": "contradicts",
+            }
+        ],
+    )
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        conflicts = upload_client.get(
+            f"/v1/findings/{mixed['id']}", headers=reviewer
+        ).json()["conflicts"]
+    assert (
+        conflicts["supporting"],
+        conflicts["contradicting"],
+        conflicts["has_conflicts"],
+    ) == (
+        1,
+        1,
+        True,
+    )
+
+    # 3. Unauthorized confirmation is blocked; the reviewer can confirm with reason.
+    for role in ("lead", "analyst", "owner"):
+        assert (
+            review(
+                upload_client,
+                organizations,
+                mixed,
+                "confirm",
+                "Unauthorized confirmation",
+                1,
+                role,
+            ).status_code
+            == 403
+        )
+    unsupported = draft("tls-configuration", relation="context")
+    assert (
+        review(
+            upload_client,
+            organizations,
+            unsupported,
+            "confirm",
+            "No supporting evidence",
+            2,
+        ).json()["detail"]["code"]
+        == "confirmation_requirements_unmet"
+    )
+    assert (
+        review(
+            upload_client,
+            organizations,
+            mixed,
+            "confirm",
+            "Configuration shows legacy TLS",
+            1,
+        ).json()["status"]
+        == "confirmed"
+    )
+
+    # 4/5. Coverage math is correct and nothing completes without evidence.
+    route = f"/v1/engagements/{engagement}/coverage"
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    checks = list_checks(upload_client, plain, engagement)
+    first, second = checks[0], checks[1]
+    uncited = upload_client.post(
+        f"/v1/checks/{first['id']}/status",
+        json={"status": "pass", "version": 1},
+        headers=plain,
+    )
+    assert uncited.json()["detail"]["code"] == "evidence_required"
+    before = upload_client.get(route, headers=plain).json()["checks"]
+    assert before["assessed"] == 0 and before["completion"] == "0.0%"
+    cite(upload_client, plain, engagement, first)
+    assert (
+        upload_client.post(
+            f"/v1/checks/{first['id']}/status",
+            json={"status": "pass", "version": 1},
+            headers=plain,
+        ).status_code
+        == 200
+    )
+    upload_client.post(
+        f"/v1/checks/{second['id']}/status",
+        json={"status": "blocked", "rationale": "Host offline in window", "version": 1},
+        headers=plain,
+    )
+    after = upload_client.get(route, headers=plain).json()["checks"]
+    assert after["assessed"] == 1
+    assert after["applicable"] == len(checks)
+    assert after["by_status"]["blocked"] == 1
+    expected = Fraction(1, len(checks))
+    assert after["completion"] == Coverage(0, 0, 0, {}, expected).percent

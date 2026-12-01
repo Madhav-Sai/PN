@@ -964,3 +964,26 @@ class FindingRevision(Base):
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class CheckEvidence(Base):
+    __tablename__ = "check_evidence"
+    __table_args__ = (
+        _bound("check_id", "methodology_checks"),
+        _bound("artifact_id", "artifacts"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    check_id: Mapped[UUID] = mapped_column(Uuid())
+    artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    observation_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.observations.id")
+    )
+    locator: Mapped[str] = mapped_column(String(256))
+    note: Mapped[str | None] = mapped_column(String(1000))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

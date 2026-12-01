@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
@@ -17,6 +18,7 @@ from packages.database.checks import (
     EFFECTIVE,
     CheckRejected,
     CheckStatus,
+    add_check_evidence,
     decide_check,
     sync_checks,
 )
@@ -83,7 +85,20 @@ def _out(result: Coverage) -> CoverageOut:
     )
 
 
-CONFLICTS = {"stale_version": 409, "rationale_required": 422, "check_unavailable": 404}
+CONFLICTS = {
+    "stale_version": 409,
+    "rationale_required": 422,
+    "check_unavailable": 404,
+    "evidence_required": 422,
+}
+
+
+class CheckEvidenceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    artifact_id: UUID
+    observation_id: UUID | None = None
+    locator: Annotated[str, Field(min_length=1, max_length=256)]
+    note: Annotated[str, Field(max_length=1000)] | None = None
 
 
 def checks_router(
@@ -195,6 +210,48 @@ def checks_router(
             asset_completion=Coverage(0, 0, 0, {}, assets.completion).percent,
             catalog=f"{catalog.catalog.name} {catalog.catalog.version}",
         )
+
+    @router.post("/v1/checks/{check_id}/evidence", status_code=201)
+    def evidence(
+        request: Request,
+        response: Response,
+        check_id: UUID,
+        body: CheckEvidenceBody,
+        org_id: OrgHeader,
+    ) -> dict[str, UUID]:
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.MANAGE_CHECKS,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                evidence_id = add_check_evidence(
+                    connection,
+                    org_id=access.org_id,
+                    check_id=check_id,
+                    artifact_id=body.artifact_id,
+                    observation_id=body.observation_id,
+                    locator=body.locator,
+                    note=body.note,
+                    actor=principal.id,
+                )
+        except CheckRejected as rejected:
+            raise HTTPException(
+                CONFLICTS.get(rejected.reason, 409),
+                {"detail": "evidence refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        except (IntegrityError, ProgrammingError):
+            raise HTTPException(
+                422,
+                {"detail": "invalid request", "code": "reference_outside_engagement"},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return {"id": evidence_id}
 
     @router.post("/v1/checks/{check_id}/status")
     def decide(

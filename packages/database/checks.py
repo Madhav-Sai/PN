@@ -4,12 +4,18 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.engine import Connection
 
 from packages.database.audit import record_event
-from packages.database.models import Asset, MethodologyCheck, Observation, Service
+from packages.database.models import (
+    Asset,
+    CheckEvidence,
+    MethodologyCheck,
+    Observation,
+    Service,
+)
 from packages.domain.identity import EngagementId, OrganizationId, UserId
 from packages.domain.methodology import AssetFacts, LoadedCatalog, ServiceFacts, plan
 
@@ -24,6 +30,7 @@ class CheckStatus(StrEnum):
 
 
 NEEDS_RATIONALE = frozenset({CheckStatus.NOT_APPLICABLE, CheckStatus.BLOCKED})
+ASSESSED_STATUSES = frozenset({CheckStatus.PASS, CheckStatus.FAIL, CheckStatus.PARTIAL})
 MIN_RATIONALE = 10
 
 
@@ -110,7 +117,7 @@ def sync_checks(
         )
         created += len(
             connection.execute(
-                insert(MethodologyCheck)
+                upsert(MethodologyCheck)
                 .values(
                     org_id=org_id,
                     engagement_id=engagement_id,
@@ -158,6 +165,10 @@ def decide_check(
         raise CheckRejected("check_unavailable")
     if current != expected_version:
         raise CheckRejected("stale_version")
+    if status in ASSESSED_STATUSES and not connection.scalar(
+        select(func.count()).where(CheckEvidence.check_id == check_id)
+    ):
+        raise CheckRejected("evidence_required")
     row = (
         connection.execute(
             update(MethodologyCheck)
@@ -189,3 +200,44 @@ def decide_check(
         reason=f"{row['check_id']}: {status.value}",
     )
     return dict(row)
+
+
+def add_check_evidence(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    check_id: UUID,
+    artifact_id: UUID,
+    locator: str,
+    actor: UserId,
+    observation_id: UUID | None = None,
+    note: str | None = None,
+) -> UUID:
+    engagement = connection.scalar(
+        select(MethodologyCheck.engagement_id).where(MethodologyCheck.id == check_id)
+    )
+    if engagement is None:
+        raise CheckRejected("check_unavailable")
+    evidence_id = connection.execute(
+        insert(CheckEvidence)
+        .values(
+            org_id=org_id,
+            engagement_id=engagement,
+            check_id=check_id,
+            artifact_id=artifact_id,
+            observation_id=observation_id,
+            locator=locator,
+            note=note,
+            created_by=actor,
+        )
+        .returning(CheckEvidence.id)
+    ).scalar_one()
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="check.evidence_added",
+        object_type="methodology_check",
+        object_id=check_id,
+    )
+    return UUID(str(evidence_id))

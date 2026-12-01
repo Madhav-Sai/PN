@@ -246,6 +246,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-14 — Run G3**
   - Dependency: M3-13
   - Acceptance: Unsupported fixture not confirmed; coverage and review gates pass.
+  - Status: Verified, awaiting review
 
 ## M4
 
