@@ -11,11 +11,18 @@ python3 design/verify_blueprint.py
 uv sync --locked
 npm --prefix apps/web ci
 scripts/check.sh
+scripts/check-db.sh
 NEXT_TELEMETRY_DISABLED=1 npm --prefix apps/web run build
 scripts/check-secrets.sh
 ```
 
 The verifier checks the archived blueprint. `scripts/check.sh` checks the live backlog, lint, types and tests. The secret scanner reads local Git history and generates a synthetic test value at runtime. A successful scan reports zero matches in history and one expected match in the canary.
+
+`scripts/check-db.sh` starts a disposable PostgreSQL container on a dynamically assigned loopback port, runs the database integration tests and removes the container. The development database volume is separate.
+
+## Database migrations
+
+Use the dedicated migration credentials for the intended private PostgreSQL instance. Set `DATABASE_URL_FILE` to a restricted file containing a `postgresql+psycopg` URL, then run `uv run --locked alembic upgrade head` from the repository root. Check the applied revision with `uv run --locked alembic current`. Validate any downgrade in the disposable test database before operating on a database with retained data.
 
 ## Local development processes
 

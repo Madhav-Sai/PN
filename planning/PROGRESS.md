@@ -129,3 +129,11 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Add validated domain IDs and string enums for the M1 security objects. Verify valid IDs and states round-trip and malformed IDs and unknown states are rejected.
 - Added canonical UUID validation and typed IDs for organizations, users, engagements and scope revisions. Added typed status and human membership values for M1.
 - `uv run --locked pytest tests/test_domain_identity.py` passed all 16 cases. `scripts/check.sh` exited 0 with 25 passing tests and clean lint and type checks. M1-02 is next.
+
+## 2026-12-01 — M1-02 ownership
+
+- Codex, `main`, base `0630c87`. M1-01 is locally verified.
+- Add pinned SQLAlchemy, Alembic and PostgreSQL driver dependencies, an initial migration, and a real PostgreSQL upgrade/rollback test using a disposable database.
+- Added the PostgreSQL URL configuration, pinned SQLAlchemy/Alembic/psycopg dependencies and initial schema migration. SQLAlchemy and Alembic report MIT licenses. Psycopg reports LGPL-3.0-only.
+- `scripts/check-db.sh` exited 0. A fresh PostgreSQL 17 database upgraded from empty, downgraded to base and upgraded again, with each revision and schema verified. The disposable container used a random password and a dynamically assigned loopback port. The development database stayed separate.
+- `scripts/check.sh` exited 0 with 27 passing unit tests. The new CI step runs the PostgreSQL regression on clean checkouts. Next task is M1-03.

@@ -36,6 +36,8 @@ jobs:
           npm --prefix apps/web ci
       - name: Lint, type check and test
         run: scripts/check.sh
+      - name: Test migrations on disposable PostgreSQL
+        run: scripts/check-db.sh
       - name: Build the web shell
         run: npm --prefix apps/web run build
       - name: Scan Git history and test the scanner

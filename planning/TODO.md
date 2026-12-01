@@ -59,6 +59,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-02 — Initialize Postgres and migrations**
   - Dependency: M1-01
   - Acceptance: Empty DB migrates and migration rollback tested.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-03 — Create org/user/membership schema**
   - Dependency: M1-02
