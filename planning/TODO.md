@@ -263,10 +263,12 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-03 — Build local Ollama provider**
   - Dependency: M4-02
   - Acceptance: Structured local request works on verified runtime; private endpoint.
+  - Status: Blocked: client verified against mock transport; real Ollama runtime check pending
 
 - [ ] **M4-04 — Benchmark candidate local models**
   - Dependency: M4-03
   - Acceptance: Record exact versions, RAM, latency, schema and grounding quality.
+  - Status: Blocked: needs the owner hardware and a local model runtime
 
 - [ ] **M4-05 — Implement model routing and rule-only fallback**
   - Dependency: M4-04

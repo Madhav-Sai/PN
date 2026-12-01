@@ -637,3 +637,16 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - M4-02 acceptance: CI runs without network or a model subscription. `packages/ai/mock.py` `MockProvider` is deterministic: the same request gives the same response, with a schema-shaped default per task. It can be scripted with invalid output, oversized output (truncated to `length`) or outages, records requests, and makes no network calls (asserted with sockets patched).
 - Tests: `tests/test_ai_contracts.py` (14). `scripts/check.sh` exited 0.
 - Next task: M4-03 local Ollama provider.
+
+## 2026-12-01 — M4-03 and M4-04 (Claude Code)
+
+- Writer: Claude Code. Base `40ceb14`.
+- M4-03 acceptance: a structured local request works on a verified runtime, through a private endpoint. `packages/ai/ollama.py` `OllamaProvider` calls `/api/chat` with `format: json`, `stream: false`, temperature and `num_predict`.
+  - Safety: endpoints must be bare http(s) origins on loopback, private IP ranges, single-label hostnames or internal suffixes. Public hosts, credentials, paths, queries and `0.0.0.0` are refused. Environment proxies are ignored, redirects are never followed, and responses are capped at 1 MB.
+  - Untrusted evidence is fenced in `<evidence>` tags that it cannot close.
+  - Non-200, malformed, oversized, timed-out and refused responses become `ProviderError` (the caller falls back). `done_reason: length` and incomplete responses are never treated as complete. Usage records token counts, local and no cost.
+  - Tests: `tests/test_ollama_provider.py` (23) through `httpx2.MockTransport`.
+- **Status: blocked on runtime verification.** No Ollama runtime or model weights are available in this environment (no GPU, multi-GB downloads). The acceptance requires a verified runtime, so this is not marked complete.
+- M4-04 (benchmark local models: exact versions, RAM, latency, schema and grounding quality) is **blocked**. It needs the owner's hardware and a runtime, and the evaluation protocol forbids claiming numbers that were not measured.
+- To unblock: on the owner's machine, install Ollama, pull candidate models, set `MODEL_BASE_URL=http://127.0.0.1:11434` and `MODEL_NAME`, and run the structured-request smoke test. A runbook will be added with M4-16.
+- Next task: M4-05 model routing and rule-only fallback.
