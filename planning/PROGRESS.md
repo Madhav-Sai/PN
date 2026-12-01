@@ -99,3 +99,7 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 
 - Codex, `main`, base `d4f376a`. M0-07 is locally verified.
 - Add a pinned CI workflow for the clean-checkout checks and secret scanner. Verify the scanner rejects a synthetic canary and inspect the hosted workflow result.
+- GitHub Actions [run 46690679780](https://github.com/Madhav-Sai/PN/actions/runs/46690679780) completed successfully at `2ecaf35`. The locked installs, lint, type checks, tests, web build and secret scanner all passed on Ubuntu 24.04.
+- `scripts/check-secrets.sh` exited 0. The Git history scan found zero matches and the redacted runtime canary returned the expected rejection exit code 23. The first sequential-character canary was ignored by the scanner. The current canary derives a deterministic test value at runtime and is detected.
+- Verified the same commands in a fresh clone of remote `main` at `2ecaf35` with Python 3.12.14 and Node 24.22.3. All 9 tests passed and `git status --porcelain` was empty afterward.
+- M0-08 is verified locally and in hosted CI. Next implementation task is M0-09.

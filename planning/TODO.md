@@ -42,6 +42,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M0-08 — Configure CI and secret scanning**
   - Dependency: M0-07
   - Acceptance: CI succeeds on clean checkout; simulated secret rejected.
+  - Status: Verified, awaiting review
 
 - [ ] **M0-09 — Write developer setup and ADR template**
   - Dependency: M0-08
