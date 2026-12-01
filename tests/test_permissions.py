@@ -1,0 +1,40 @@
+"""Pin the role matrix so any widening is a deliberate, reviewed change."""
+
+from packages.domain.identity import MembershipRole
+from packages.domain.permissions import ROLE_PERMISSIONS, Permission, permits
+
+EXPECTED = {
+    MembershipRole.OWNER: {"read_organization", "list_members", "read_audit"},
+    MembershipRole.LEAD: {
+        "read_organization",
+        "create_engagement_draft",
+        "read_engagement_draft",
+        "create_scope_draft",
+        "read_scope_draft",
+        "decide_scope",
+        "read_scope_authorization",
+        "decide_approval",
+        "control_engagement",
+        "evaluate_policy",
+    },
+    MembershipRole.ANALYST: {"read_organization"},
+    MembershipRole.REVIEWER: {"read_organization", "decide_approval"},
+    MembershipRole.CLIENT: set(),
+}
+
+
+def test_role_matrix_is_exactly_as_reviewed():
+    assert set(ROLE_PERMISSIONS) == set(MembershipRole)
+    for role, permissions in EXPECTED.items():
+        assert {
+            permission.value for permission in ROLE_PERMISSIONS[role]
+        } == permissions
+    for role in MembershipRole:
+        for permission in Permission:
+            assert permits(role, permission) is (permission.value in EXPECTED[role])
+
+
+def test_every_permission_is_granted_to_someone_and_client_has_none():
+    granted = set().union(*ROLE_PERMISSIONS.values())
+    assert granted == set(Permission)
+    assert ROLE_PERMISSIONS[MembershipRole.CLIENT] == frozenset()

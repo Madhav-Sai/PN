@@ -107,6 +107,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-15 — Run security gate G1**
   - Dependency: M1-14
   - Acceptance: Two-tenant test suite and scope negative tests recorded.
+  - Status: Verified, awaiting review
 
 ## M2
 

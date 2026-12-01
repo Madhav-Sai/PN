@@ -611,11 +611,7 @@ def test_scope_decisions_reject_role_csrf_tenant_and_other_leads(client, organiz
         )
     stranger = draft_session(client, organizations, "second-lead")
     assert decide(client, stranger, revision, "approval").status_code == 404
-    assert client.get(route + "/authorization", headers=stranger).status_code == 403
-    assert (
-        client.get(route + "/authorization", headers=stranger).json()["detail"]["code"]
-        == "engagement_unavailable"
-    )
+    assert client.get(route + "/authorization", headers=stranger).status_code == 404
 
     headers = draft_session(client, organizations, "lead")
     assert denial(client, headers, route) == "scope_unapproved"
@@ -1401,3 +1397,237 @@ def test_operator_command_reports_and_changes_global_stop(organizations, capsys)
     finally:
         assert controls_main(["resume", "--operator", "op", "--reason", "done"]) == 0
     assert capsys.readouterr().out.strip() == "global stop: inactive"
+
+
+# --- G1 security gate -------------------------------------------------------
+
+
+def foreign_lead(organizations):
+    with organizations.admin.begin() as connection:
+        existing = connection.scalar(
+            select(User.id).where(User.oidc_subject == "foreign-lead")
+        )
+        if existing is not None:
+            return existing
+        lead = connection.scalar(
+            insert(User)
+            .values(
+                oidc_issuer=ISSUER,
+                oidc_subject="foreign-lead",
+                display_name="Foreign lead",
+            )
+            .returning(User.id)
+        )
+        connection.execute(
+            insert(Membership).values(
+                org_id=organizations.unrelated, user_id=lead, role=MembershipRole.LEAD
+            )
+        )
+        return lead
+
+
+def victim_state(organizations, engagement, scope_id, approval_id):
+    with organizations.admin.connect() as connection:
+        return (
+            connection.execute(
+                select(Engagement.status, Engagement.version).where(
+                    Engagement.id == engagement
+                )
+            ).one(),
+            connection.execute(
+                select(ScopeRevision.status).where(ScopeRevision.id == scope_id)
+            ).scalar_one(),
+            connection.execute(
+                select(Approval.status, Approval.decided_by).where(
+                    Approval.id == approval_id
+                )
+            ).one(),
+        )
+
+
+def test_g1_tenant_b_cannot_read_or_write_any_tenant_a_object(client, organizations):
+    engagement, _, _ = approved_scope(client, organizations, "g1-victim")
+    with as_member(organizations, "lead") as (connection, _):
+        scope = authorized_scope(connection, engagement)
+    pending = request_export(organizations, engagement, "g1-victim")
+    before = victim_state(
+        organizations, engagement, scope.scope_revision_id, pending.id
+    )
+    foreign_lead(organizations)
+
+    e, s, a, org = engagement, scope.scope_revision_id, pending.id, organizations.org
+    rules = {
+        "authorization_reference": "SYNTHETIC",
+        "emergency_contact": "Attacker",
+        "starts_at": "2099-01-01T00:00:00Z",
+        "expires_at": "2099-01-02T00:00:00Z",
+        "targets": ["198.51.100.0/24"],
+        "allowed_activities": ["evidence_import"],
+        "retention_days": 1,
+    }
+    requests = [
+        ("GET", f"/v1/organizations/{org}", None),
+        ("GET", f"/v1/organizations/{org}/members", None),
+        ("GET", f"/v1/engagements/{e}", None),
+        ("POST", f"/v1/engagements/{e}/scope-revisions", rules),
+        ("GET", f"/v1/scope-revisions/{s}", None),
+        ("POST", f"/v1/scope-revisions/{s}/approval", None),
+        ("POST", f"/v1/scope-revisions/{s}/revocation", None),
+        ("GET", f"/v1/engagements/{e}/authorization", None),
+        ("POST", f"/v1/engagements/{e}/policy-decisions", {"action": "parse_fixture"}),
+        ("POST", f"/v1/engagements/{e}/stop", {"reason": "attack"}),
+        ("POST", f"/v1/engagements/{e}/resume", {"reason": "attack"}),
+        ("POST", f"/v1/approvals/{a}/decision", {"decision": "grant", "reason": "x"}),
+    ]
+    secrets_to_hide = {str(e), str(s), str(a), "Synthetic g1-victim", "192.0.2.1"}
+
+    for attacker in ("foreign-owner", "foreign-lead"):
+        with other_session(client, organizations, attacker) as headers:
+            for org_header in (organizations.org, organizations.unrelated):
+                attack = {
+                    **headers,
+                    "X-Organization-ID": str(org_header),
+                    "Idempotency-Key": f"g1-{attacker}",
+                }
+                for method, path, body in requests:
+                    response = client.request(method, path, json=body, headers=attack)
+                    label = (attacker, str(org_header) == str(org), method, path)
+                    # Hidden (404) or refused (403), and never a success.
+                    assert response.status_code in {403, 404}, label
+                    if org_header == organizations.org:
+                        assert response.status_code == 404, label
+                    for value in secrets_to_hide:
+                        assert value not in response.text, label
+
+            own = {**headers, "X-Organization-ID": str(organizations.unrelated)}
+            if attacker == "foreign-owner":
+                events = client.get(
+                    "/v1/audit-events", params={"limit": 100}, headers=own
+                )
+                assert events.status_code == 200
+                for value in secrets_to_hide:
+                    assert value not in events.text
+
+    assert victim_state(organizations, engagement, s, a) == before
+
+    # The database itself, not only the API, hides tenant A from tenant B.
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (connection, _):
+        for model in (Engagement, ScopeRevision, Approval, AuditEvent):
+            rows = connection.execute(
+                select(model.id).where(model.org_id == organizations.org)
+            ).all()
+            assert rows == [], model.__tablename__
+        assert (
+            connection.execute(
+                select(Membership.user_id).where(Membership.org_id == organizations.org)
+            ).all()
+            == []
+        )
+        with pytest.raises(ProgrammingError) as write, connection.begin_nested():
+            connection.execute(
+                insert(Engagement).values(
+                    org_id=organizations.org,
+                    lead_id=attacker,
+                    name="Injected",
+                    assessment_type="network",
+                    idempotency_key="g1-injected",
+                    request_digest="0" * 64,
+                )
+            )
+        assert write.value.orig.sqlstate == "42501"
+        changed = connection.execute(
+            update(Engagement)
+            .where(Engagement.id == engagement)
+            .values(status="stopped", version=Engagement.version + 1)
+        )
+        assert changed.rowcount == 0
+    with pytest.raises(OrganizationUnavailable):
+        with tenant_transaction(organizations.runtime, attacker, organizations.org):
+            pass
+
+
+def policy_check(client, headers, engagement, **proposal):
+    response = client.post(
+        f"/v1/engagements/{engagement}/policy-decisions",
+        json={"action": "parse_fixture", "targets": ["192.0.2.1"], **proposal},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_g1_denied_target_expired_and_revoked_scope_are_audited(client, organizations):
+    start = audit_page(client, organizations)
+    after = start[-1]["sequence"] if start else 0
+    engagement, revise, headers = approved_scope(client, organizations, "g1-audit")
+
+    allowed = policy_check(client, headers, engagement)
+    assert allowed["outcome"] == "allow"
+    assert allowed["scope_revision"] == 1
+    denied_target = policy_check(
+        client, headers, engagement, targets=["198.51.100.7", "192.0.2.1"]
+    )
+    assert denied_target["outcome"] == "deny"
+    assert denied_target["reasons"] == ["target_out_of_scope"]
+
+    for action in ("cloud_processing", "external_reference_retrieval"):
+        cloud = policy_check(
+            client, headers, engagement, action=action, destination="external"
+        )
+        assert cloud["outcome"] == "deny"
+        assert cloud["reasons"] == ["action_not_enabled"]
+    for action in ("active_scan", "exploit_execution", "shell_command"):
+        assert (
+            policy_check(client, headers, engagement, action=action)["outcome"]
+            == "deny"
+        )
+    unknown = policy_check(client, headers, engagement, action="run_nmap")
+    assert unknown["reasons"] == ["unknown_action"]
+
+    route, revise_expiring = scoped_engagement(client, headers, "g1-expired")
+    short = revise_expiring(1, expires=datetime.now(UTC) + timedelta(seconds=2))
+    assert decide(client, headers, short.json(), "approval").status_code == 200
+    expired_engagement = UUID(route.rsplit("/", 1)[1])
+    time.sleep(2.5)
+    expired = policy_check(client, headers, expired_engagement)
+    assert expired["outcome"] == "deny"
+    assert expired["reasons"] == ["no_authorized_scope", "scope_expired"]
+    assert denial(client, headers, route) == "scope_expired"
+
+    revoked_scope = client.get(
+        f"/v1/engagements/{engagement}/authorization", headers=headers
+    ).json()["scope_revision_id"]
+    assert (
+        client.post(
+            f"/v1/scope-revisions/{revoked_scope}/revocation", headers=headers
+        ).status_code
+        == 200
+    )
+    revoked = policy_check(client, headers, engagement)
+    assert revoked["reasons"] == ["no_authorized_scope", "scope_revoked"]
+    assert denial(client, headers, f"/v1/engagements/{engagement}") == "scope_revoked"
+
+    events = audit_page(client, organizations, after)
+    denials = [
+        (event["action"], event["outcome"], event["reason"])
+        for event in events
+        if event["outcome"] == "denied"
+    ]
+    assert ("policy.deny", "denied", "parse_fixture: target_out_of_scope") in denials
+    assert (
+        "policy.deny",
+        "denied",
+        "parse_fixture: no_authorized_scope, scope_expired",
+    ) in denials
+    assert (
+        "policy.deny",
+        "denied",
+        "parse_fixture: no_authorized_scope, scope_revoked",
+    ) in denials
+    assert ("scope.denied", "denied", "scope_expired") in denials
+    assert ("scope.denied", "denied", "scope_revoked") in denials
+    assert ("policy.deny", "denied", "cloud_processing: action_not_enabled") in denials
+    assert all("198.51.100.7" not in (event["reason"] or "") for event in events)

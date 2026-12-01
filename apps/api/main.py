@@ -9,6 +9,7 @@ from apps.api.auth import PRIVATE_HEADERS, auth_router
 from apps.api.correlation import CorrelationMiddleware
 from apps.api.engagements import engagements_router
 from apps.api.organizations import organizations_router
+from apps.api.policy import policy_router
 from apps.api.scopes import scopes_router
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
@@ -53,6 +54,9 @@ def create_app(
                 scopes_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(audit_router(auth_store, tenant_engine))
+            app.include_router(
+                policy_router(auth_store, tenant_engine, oidc.settings.public_origin)
+            )
             app.include_router(
                 approvals_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )

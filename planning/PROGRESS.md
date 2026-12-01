@@ -266,3 +266,31 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Tests: `scripts/check-db.sh` passed 40, including 3 new. They cover role, CSRF and blank-reason denials, stop idempotency, denial after a fresh application and connection pool (restart), blocked approval use and request, blocked scope approval, the version bump on resume, revoked scope with a stale approval after resume, re-approval of a new revision, audit entries, a refused runtime write to the global switch, global denial surviving restart, resume blocked during global stop, append-only control history, fail-closed behaviour with the row missing, and the operator command. Two older tests were updated: the M1-07 status-update test now expects the stricter trigger (23514), and the M1-10 stopped-engagement test uses the stop API. `scripts/check.sh` exited 0. Mutation check: removing the global-stop check, or the scope revocation on resume, made the new tests fail.
 - Limitations: no tasks or workers exist yet, so "new tasks rejected" is enforced at today's work boundaries (scope approval, approval request and use). Workers must call `authorized_scope` when they claim and before side effects (M5). Global stop changes are recorded in `global_control_events`, not the tenant audit trail. In-flight cancellation belongs with the workers.
 - Next task: M1-15 security gate G1.
+
+## 2026-12-01 — M1-15 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Branch `claude/magical-tesla-wk928m`, base `7ed3792`. M1-14 is locally verified.
+- Acceptance: the two-tenant test suite and scope negative tests are recorded.
+- Added `POST /v1/engagements/{id}/policy-decisions`. It runs the M1-11 evaluator against the currently authorized scope and the global stop, returns allow, require_approval or deny with reason codes, and performs no action. Every decision is audited as `policy.allow`, `policy.require_approval` or `policy.deny` with reason codes only. Target strings are never written to the audit trail. Scope-authorization denials are now audited as `scope.denied`.
+- Defect found and fixed by the new sweep: for another tenant's engagement, the policy endpoint returned 200 with `engagement_unavailable` instead of a hidden 404. The authorization endpoint returned 403 rather than 404. Neither leaked data, but both now return 404, the same as for a nonexistent object.
+- Tests: `scripts/check-db.sh` passed 42. `scripts/check.sh` exited 0 with 136 unit tests, including the new `tests/test_permissions.py` role-matrix snapshot.
+
+## G1 security evidence — 2026-12-01
+
+| Criterion | Observed result |
+|---|---|
+| Two tenant users cannot read or write each other's records | `test_g1_tenant_b_cannot_read_or_write_any_tenant_a_object`: a foreign owner and a foreign lead sent all 12 tenant routes (organization, roster, engagement, scope create/read/approve/revoke, authorization, policy, stop, resume, approval decision) with the victim's organization header (always 404) and with their own (403 or 404). No response contained a victim ID, name or target. Victim engagement, scope and approval state were unchanged. Directly in PostgreSQL, the foreign lead's runtime transaction saw zero victim engagements, scopes, approvals, audit events and memberships. A cross-tenant insert was refused (42501), a cross-tenant update changed 0 rows, and opening the victim tenant context was refused. Earlier tests also cover RLS isolation, pooled-context clearing, the audit trail and approval visibility. |
+| Denied target produces an auditable rejection | The policy endpoint denied `198.51.100.7` as `target_out_of_scope`, recorded as `policy.deny` "parse_fixture: target_out_of_scope". The target text is absent from the audit trail. |
+| Expired scope produces an auditable rejection | A scope expiring after 2 s was denied as `scope_expired` by the policy and authorization endpoints, and both were audited (`policy.deny`, `scope.denied`). |
+| Revoked scope produces an auditable rejection | After revocation, both endpoints denied `scope_revoked`, and both were audited. Revoking the newest approval does not revive an older one (M1-10). |
+| Default cloud off | `cloud_processing` and `external_reference_retrieval` are disabled in the policy table and denied as `action_not_enabled`, also through the API. A3 and A4 actions are denied even with approval. Unknown actions are denied. |
+| Role matrix tested | `tests/test_permissions.py` pins every role's exact permission set. Route-level tests cover all five roles on organization routes, plus analyst, reviewer, client and second-lead denials on engagement, scope, approval and stop routes. |
+| Supporting controls | Hash-chained append-only audit (M1-13), durable engagement and global stop (M1-14), one-time input-bound approvals (M1-12), and the immutable approved scope revision (M1-09/M1-10). |
+
+Gate status: G1 evidence is recorded and awaiting independent review and the owner's milestone decision. Open items carried into G1 review:
+1. G0 is still open: the GitHub repository is public (M0-03).
+2. M1-10 to M1-15 are verified only by their writer (Claude Code). Codex or the owner should review them.
+3. Hosted CI has not run on `claude/magical-tesla-wk928m`, because the workflow runs only for `main` and pull requests. Locally the secret scanner could not pull its image.
+4. The scope-decision route names differ from `design/docs/09-ui-api.md` (see the M1-12 note).
+
+Next task after the G1 decision: M2-01.

@@ -17,6 +17,7 @@ class Permission(StrEnum):
     DECIDE_APPROVAL = "decide_approval"
     READ_AUDIT = "read_audit"
     CONTROL_ENGAGEMENT = "control_engagement"
+    EVALUATE_POLICY = "evaluate_policy"
 
 
 ROLE_PERMISSIONS = {
@@ -34,6 +35,7 @@ ROLE_PERMISSIONS = {
             Permission.READ_SCOPE_AUTHORIZATION,
             Permission.DECIDE_APPROVAL,
             Permission.CONTROL_ENGAGEMENT,
+            Permission.EVALUATE_POLICY,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),

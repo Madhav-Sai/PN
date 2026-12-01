@@ -11,10 +11,14 @@ from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import IdempotencyHeader, OrgHeader
 from packages.auth.store import AuthStore
-from packages.database.audit import record_event
+from packages.database.audit import record_denial, record_event
 from packages.database.controls import global_stop_active
 from packages.database.models import Engagement, ScopeRevision
-from packages.database.scope_authorization import ScopeDenied, authorized_scope
+from packages.database.scope_authorization import (
+    ScopeDenial,
+    ScopeDenied,
+    authorized_scope,
+)
 from packages.domain.identity import (
     EngagementId,
     EngagementStatus,
@@ -361,23 +365,38 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
             engine,
             org_id,
             Permission.READ_SCOPE_AUTHORIZATION,
-        ) as (connection, _, _):
+        ) as (connection, access, principal):
+            reason: ScopeDenial | None = None
             try:
                 scope = authorized_scope(connection, engagement_id)
             except ScopeDenied as denied:
-                raise HTTPException(
-                    403,
-                    {"detail": "scope authorization denied", "code": denied.reason},
-                    headers=PRIVATE_HEADERS,
-                ) from None
-            return ScopeAuthorization(
-                engagement_id=scope.engagement_id,
-                scope_revision_id=scope.scope_revision_id,
-                revision=scope.revision,
-                rules_hash=scope.rules_hash,
-                starts_at=scope.starts_at,
-                expires_at=scope.expires_at,
-                checked_at=scope.checked_at,
+                reason = denied.reason
+        if reason is ScopeDenial.ENGAGEMENT_UNAVAILABLE:
+            raise HTTPException(404, "engagement unavailable", headers=PRIVATE_HEADERS)
+        if reason is not None:
+            # Written after the read transaction ends so the denial is kept.
+            record_denial(
+                engine,
+                org_id=access.org_id,
+                actor=principal.id,
+                action="scope.denied",
+                object_type="engagement",
+                object_id=engagement_id,
+                reason=reason.value,
             )
+            raise HTTPException(
+                403,
+                {"detail": "scope authorization denied", "code": reason},
+                headers=PRIVATE_HEADERS,
+            )
+        return ScopeAuthorization(
+            engagement_id=scope.engagement_id,
+            scope_revision_id=scope.scope_revision_id,
+            revision=scope.revision,
+            rules_hash=scope.rules_hash,
+            starts_at=scope.starts_at,
+            expires_at=scope.expires_at,
+            checked_at=scope.checked_at,
+        )
 
     return router
