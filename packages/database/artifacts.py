@@ -1,5 +1,7 @@
 """Store evidence bytes privately and expose them only through tenant-authorized metadata."""
 
+import hashlib
+import io
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -7,12 +9,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import BinaryIO
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection, RowMapping
 
 from packages.database.audit import record_event
 from packages.database.controls import global_stop_active
-from packages.database.models import Artifact, Engagement
+from packages.database.models import Artifact, ArtifactDerivative, Engagement
 from packages.domain.identity import (
     ArtifactId,
     ArtifactSource,
@@ -23,7 +25,7 @@ from packages.domain.identity import (
     UserId,
 )
 from packages.domain.scope import Classification
-from packages.storage.objects import ObjectStore, StoredObject
+from packages.storage.objects import IntegrityFailure, ObjectStore, StoredObject
 
 MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*")
 
@@ -180,3 +182,53 @@ def find_orphans(store: ObjectStore, referenced: Iterable[str]) -> list[str]:
     """Objects with no metadata row. Run by an operator with a view of every tenant."""
     known = set(referenced)
     return [key for key in store.keys() if key not in known]
+
+
+def store_derivative(
+    connection: Connection,
+    store: ObjectStore,
+    *,
+    original: ArtifactRecord,
+    data: bytes,
+    media_type: str,
+    tool: str,
+    tool_version: str,
+    reason: str,
+    actor: UserId,
+) -> ArtifactRecord:
+    """Store a derived artifact and link it. The original is re-verified first, unchanged."""
+    _, current = read_artifact(connection, store, original.id)
+    if hashlib.sha256(current).hexdigest() != original.sha256:
+        raise IntegrityFailure("original artifact changed")
+    derived = store_artifact(
+        connection,
+        store,
+        org_id=original.org_id,
+        engagement_id=original.engagement_id,
+        actor=actor,
+        source=io.BytesIO(data),
+        media_type=media_type,
+        origin=ArtifactSource.DERIVED,
+        classification=Classification(original.classification),
+        display_name=f"{reason} of {original.display_name or original.id}",
+        max_bytes=max(len(data), 1),
+    )
+    connection.execute(
+        update(Artifact)
+        .where(Artifact.id == derived.id)
+        .values(state=ArtifactState.ACCEPTED)
+    )
+    connection.execute(
+        insert(ArtifactDerivative).values(
+            org_id=original.org_id,
+            engagement_id=original.engagement_id,
+            original_artifact_id=original.id,
+            derived_artifact_id=derived.id,
+            tool=tool,
+            tool_version=tool_version,
+            reason=reason,
+            original_sha256=original.sha256,
+            created_by=actor,
+        )
+    )
+    return get_artifact(connection, derived.id)

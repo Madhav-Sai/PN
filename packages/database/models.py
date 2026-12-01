@@ -626,3 +626,47 @@ class Relationship(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ArtifactDerivative(Base):
+    __tablename__ = "artifact_derivatives"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "original_artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "derived_artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+        UniqueConstraint("derived_artifact_id", name="uq_derivative_once"),
+        Index(
+            "ix_sentinel_artifact_derivatives_original",
+            "org_id",
+            "original_artifact_id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    original_artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    derived_artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
+    tool: Mapped[str] = mapped_column(String(64))
+    tool_version: Mapped[str] = mapped_column(String(32))
+    reason: Mapped[str] = mapped_column(String(32))
+    original_sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[UserUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

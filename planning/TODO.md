@@ -168,6 +168,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-12 — Add immutable originals and derived records**
   - Dependency: M2-11
   - Acceptance: Original hash unchanged after parsing/redaction.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-13 — Implement redaction with restricted preview**
   - Dependency: M2-12

@@ -47,6 +47,7 @@ from packages.database.inventory import acknowledge_quarantine, service_labels
 from packages.database.models import (
     Approval,
     Artifact,
+    ArtifactDerivative,
     Asset,
     AssetAlias,
     AuditEvent,
@@ -2809,3 +2810,144 @@ def test_database_classification_matches_the_policy_engine(client, organizations
             else:
                 expected = "in_scope"
             assert database == expected, address
+
+
+# --- M2-12 immutable originals and derived records -------------------------
+
+
+def test_import_keeps_original_bytes_and_links_normalized_output(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "derived")
+    original_id = uploaded(
+        upload_client, headers, engagement, NMAP_FIXTURE, "application/xml"
+    )
+    assert (
+        run_import(upload_client, headers, original_id, "nmap_xml").status_code == 200
+    )
+
+    with as_member(organizations, "lead") as (connection, _):
+        original, original_bytes = read_artifact(
+            connection, artifact_store, UUID(original_id)
+        )
+        link = connection.execute(
+            select(ArtifactDerivative).where(
+                ArtifactDerivative.original_artifact_id == UUID(original_id)
+            )
+        ).one()
+        derived, derived_bytes = read_artifact(
+            connection, artifact_store, link.derived_artifact_id
+        )
+    upload_hash = hashlib.sha256(NMAP_FIXTURE).hexdigest()
+    assert original_bytes == NMAP_FIXTURE
+    assert original.sha256 == upload_hash == link.original_sha256
+    assert hashlib.sha256(
+        (artifact_store.root / original.object_key).read_bytes()
+    ).hexdigest() == (upload_hash)
+    assert original.state is ArtifactState.ACCEPTED
+    assert (link.tool, link.tool_version, link.reason) == (
+        "nmap_xml",
+        "1",
+        "normalized_output",
+    )
+    assert derived.source is ArtifactSource.DERIVED
+    assert derived.media_type == "application/json"
+    assert derived.state is ArtifactState.ACCEPTED
+    assert derived.classification == original.classification
+    output = json.loads(derived_bytes)
+    assert output == sandbox_runner("nmap_xml", NMAP_FIXTURE)["output"]
+    assert output["input_sha256"] == upload_hash
+
+
+def test_derivative_links_cannot_be_forged_or_changed(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "derived-lock"
+    )
+    original_id = uploaded(
+        upload_client, headers, engagement, NMAP_FIXTURE, "application/xml"
+    )
+    other_id = uploaded(upload_client, headers, engagement, b"note", "text/plain")
+    assert (
+        run_import(upload_client, headers, original_id, "nmap_xml").status_code == 200
+    )
+    lead = organizations.people["lead"]
+    with as_member(organizations, "lead") as (connection, _):
+        link = connection.execute(select(ArtifactDerivative)).all()[-1]
+        base = {
+            "org_id": organizations.org,
+            "engagement_id": engagement,
+            "tool": "forger",
+            "tool_version": "1",
+            "reason": "redaction",
+            "created_by": lead,
+        }
+        for values in (
+            # Wrong original hash.
+            {
+                "original_artifact_id": UUID(original_id),
+                "derived_artifact_id": UUID(other_id),
+                "original_sha256": "0" * 64,
+            },
+            # A non-derived artifact presented as a derivative.
+            {
+                "original_artifact_id": UUID(original_id),
+                "derived_artifact_id": UUID(other_id),
+                "original_sha256": hashlib.sha256(NMAP_FIXTURE).hexdigest(),
+            },
+        ):
+            with pytest.raises(ProgrammingError) as forged, connection.begin_nested():
+                connection.execute(insert(ArtifactDerivative).values(**base, **values))
+            assert forged.value.orig.sqlstate == "42501"
+        for statement in (
+            update(ArtifactDerivative).values(tool="edited"),
+            delete(ArtifactDerivative),
+        ):
+            with pytest.raises(ProgrammingError), connection.begin_nested():
+                connection.execute(statement)
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(ArtifactDerivative)
+                .where(ArtifactDerivative.id == link.id)
+                .values(original_sha256="f" * 64)
+            )
+
+
+def test_original_changed_during_parsing_aborts_the_whole_import(
+    organizations, artifact_store
+):
+    holder = {}
+
+    def tampering_runner(parser, data):
+        result = sandbox_runner(parser, data)
+        path = artifact_store.root / holder["key"]
+        path.write_bytes(path.read_bytes() + b"<!-- changed -->")
+        return result
+
+    with make_client(organizations, artifact_store, tampering_runner) as client:
+        engagement, _, headers = approved_scope(client, organizations, "derived-race")
+        artifact = uploaded(
+            client, headers, engagement, NMAP_FIXTURE, "application/xml"
+        )
+        with as_member(organizations, "lead") as (connection, _):
+            holder["key"] = connection.scalar(
+                select(Artifact.object_key).where(Artifact.id == UUID(artifact))
+            )
+        response = run_import(client, headers, artifact, "nmap_xml")
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "artifact_integrity_failure"
+        assert client.get(f"/v1/artifacts/{artifact}", headers=headers).json()[
+            "state"
+        ] == ("quarantined")
+    assert inventory(organizations, engagement) == ({}, [], [])
+    with as_member(organizations, "lead") as (connection, _):
+        assert (
+            connection.execute(
+                select(ArtifactDerivative.id).where(
+                    ArtifactDerivative.original_artifact_id == UUID(artifact)
+                )
+            ).all()
+            == []
+        )

@@ -4,6 +4,7 @@ Three steps so no database transaction stays open while untrusted input is parse
 prepare_import (read verified bytes), the isolated parser, then record_import.
 """
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,6 +21,7 @@ from packages.database.artifacts import (
     EngagementNotWritable,
     get_artifact,
     read_artifact,
+    store_derivative,
 )
 from packages.database.audit import Outcome, record_event
 from packages.database.controls import global_stop_active
@@ -134,6 +136,7 @@ def record_import(
     adapter: Adapter,
     result: Mapping[str, Any],
     actor: UserId,
+    store: ObjectStore,
 ) -> ImportSummary:
     """Persist a parser result atomically. Only complete, valid output is accepted."""
     locked = connection.execute(
@@ -332,6 +335,20 @@ def record_import(
                 .on_conflict_do_nothing(constraint="uq_relationship")
             ).rowcount
 
+    # Keep the normalized output as its own artifact; the original is never rewritten.
+    derived = store_derivative(
+        connection,
+        store,
+        original=artifact,
+        data=json.dumps(
+            result["output"], sort_keys=True, separators=(",", ":")
+        ).encode(),
+        media_type="application/json",
+        tool=adapter.parser,
+        tool_version=version,
+        reason="normalized_output",
+        actor=actor,
+    )
     connection.execute(
         update(Artifact)
         .where(Artifact.id == artifact.id)
@@ -347,7 +364,8 @@ def record_import(
         reason=(
             f"{adapter.name} v{version}: {len(asset_ids)} assets, "
             f"{len(parsed.observations)} observations, {len(service_ids)} services, "
-            f"{len(aliases)} aliases, {relationships} relationships"
+            f"{len(aliases)} aliases, {relationships} relationships; "
+            f"normalized output {derived.id}"
         ),
     )
     return ImportSummary(

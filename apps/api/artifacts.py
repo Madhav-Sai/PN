@@ -338,6 +338,7 @@ def artifacts_router(
                     adapter=adapter,
                     result=result,
                     actor=principal.id,
+                    store=objects,
                 )
         except ArtifactUnavailable:
             raise HTTPException(
