@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!apps
+apps/*
+!apps/api
+apps/api/*
+!apps/api/main.py

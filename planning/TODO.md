@@ -32,6 +32,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M0-06 — Create dev Compose skeleton**
   - Dependency: M0-05
   - Acceptance: Private services boot; only intended ingress accessible.
+  - Status: Verified, awaiting review
 
 - [ ] **M0-07 — Build synthetic fixture dataset**
   - Dependency: M0-06

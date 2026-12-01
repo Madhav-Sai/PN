@@ -78,3 +78,11 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 - Add local lint, type checking and automated tests with pinned tooling. Exercise the API health contract and the web shell through their normal checks.
 - `uv sync --locked`, `npm --prefix apps/web ci` and `scripts/check.sh` exited 0. The check ran blueprint and checklist verification, Ruff lint and formatting, mypy, pytest, ESLint with Next.js rules, and Next.js route type generation with TypeScript.
 - Pytest collected and passed all 6 tests, including the API success and missing-route cases. Next implementation task is M0-06.
+
+## 2026-12-01 — M0-06 ownership
+
+- Codex, `main`, base `1c09314`. M0-05 is locally verified.
+- Add a pinned development Compose stack. Acceptance requires a healthy database, API and web shell with only the loopback web port published.
+- The first container build exhausted Docker's VFS storage. Smaller pinned Alpine images and single build layers resolved that failure. The build accepts an optional BuildKit proxy CA secret for managed environments. The API image installs its source with explicit read permissions so the non-root process starts on restrictive checkouts.
+- `docker compose config --quiet`, API and web image builds, `docker compose up --detach --wait`, `scripts/check-compose.sh`, an in-container API request and a PostgreSQL `select 1` all exited 0. All 3 containers were healthy. Only `127.0.0.1:3000` was published and Docker reported the API/database network as internal.
+- This foundation uses PostgreSQL 17. The pgvector extension and broader runtime services remain scheduled for the tasks that use them. M0-06 is locally verified. Next implementation task is M0-07.
