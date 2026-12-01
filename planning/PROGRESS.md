@@ -522,3 +522,12 @@ With the owner's standing direction, work continues to M3.
 - F5: the global stop takes an exclusive advisory lock, and every locked authorization or import check holds it shared, so a global stop waits for in-flight authorized writes. Regression: an operator stop waited for an open authorized transaction.
 - F3 and F6 are accepted as limitations for now: leads can download originals anyway, and the grant is single-use and user-bound. Before pilot, revisit downloading ambiguous redacted copies, moving the download token out of the URL path, and auditing failed redemptions.
 - Verification: `scripts/check.sh` exited 0 with 335 unit tests, and `scripts/check-db.sh` passed 104. M2-13 awaits re-review of these fixes.
+
+## 2026-12-01 — M3-04 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `bb6ce08`.
+- Acceptance: a zero denominator gives N/A, and pending and blocked are excluded from the numerator.
+- `packages/domain/coverage.py` uses exact fractions. Applicable = total − not_applicable. Completion = (pass + fail) / applicable. Pending, blocked and partial stay in the denominator, unknown statuses are refused, and a zero denominator is `N/A`. Percentages are rounded down to one decimal, so 1999/2000 shows 99.9%, never 100%. Asset coverage (in-scope assets with at least one assessed check) is tracked separately.
+- `GET /v1/engagements/{id}/coverage` returns overall and per-category coverage, status counts, asset coverage and the pinned catalog. It needs the lead role (`read_checks`).
+- Tests: `tests/test_coverage.py` (13: empty, all not-applicable, all pending, mixed, partial, blocked, rounding, unknown status, asset coverage). Database: an engagement with 12 checks after one not-applicable, one blocked, one pass, one fail and one partial reports 11 applicable, 2 assessed, 18.1%, segmentation N/A, inventory 50.0%, analyst 403. `scripts/check.sh` and `scripts/check-db.sh` pass.
+- Next task: M3-05 finding and instance schema.

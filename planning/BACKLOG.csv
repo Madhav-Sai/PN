@@ -43,7 +43,7 @@ M2-17,M2,P0,M2-16,Run G2 with golden fixtures,"Counts, hash integrity, malformed
 M3-01,M3,P0,M2-17,Define versioned methodology catalog,"Checks have IDs, version, applicability and evidence requirements.","Verified, awaiting review",methodologies/network-review/1.0.0.json (pinned in methodologies/SHA256SUMS); packages/domain/methodology.py; catalog validation tests
 M3-02,M3,P0,M3-01,Build network review checklist,Reviewed categories map to fixture observations.,"Verified, awaiting review",Deterministic applicability plan; Nmap and synthetic fixture mapping tests in tests/test_methodology.py
 M3-03,M3,P0,M3-02,Implement applicability and status rules,Not-applicable requires reviewer rationale; blocked remains incomplete.,"Verified, awaiting review",0020_methodology_checks migration; packages/database/checks.py; checks API; 2 PostgreSQL-backed tests
-M3-04,M3,P0,M3-03,Compute coverage deterministically,Zero denominator N/A; pending/blocked excluded from numerator.,Not started,
+M3-04,M3,P0,M3-03,Compute coverage deterministically,Zero denominator N/A; pending/blocked excluded from numerator.,"Verified, awaiting review",packages/domain/coverage.py; coverage API; 13 unit and 1 PostgreSQL-backed test
 M3-05,M3,P0,M3-04,Define finding and instance schema,Evidence and affected assets tenant-scoped.,Not started,
 M3-06,M3,P0,M3-05,Implement candidate drafting endpoint,Model/analyst draft cannot directly become confirmed.,Not started,
 M3-07,M3,P0,M3-06,Implement advisory applicability data model,"Version-only match remains candidate, not confirmed.",Not started,

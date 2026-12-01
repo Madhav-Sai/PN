@@ -196,6 +196,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-04 — Compute coverage deterministically**
   - Dependency: M3-03
   - Acceptance: Zero denominator N/A; pending/blocked excluded from numerator.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-05 — Define finding and instance schema**
   - Dependency: M3-04

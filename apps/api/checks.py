@@ -14,12 +14,14 @@ from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
 from packages.auth.store import AuthStore
 from packages.database.checks import (
+    EFFECTIVE,
     CheckRejected,
     CheckStatus,
     decide_check,
     sync_checks,
 )
-from packages.database.models import Engagement, MethodologyCheck
+from packages.database.models import Asset, Engagement, MethodologyCheck
+from packages.domain.coverage import ASSESSED, Coverage, asset_coverage, coverage
 from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
@@ -52,6 +54,33 @@ class StatusInput(BaseModel):
     status: CheckStatus
     rationale: Annotated[str, Field(max_length=2000)] | None = None
     version: Annotated[int, Field(ge=1)]
+
+
+class CoverageOut(BaseModel):
+    total: int
+    applicable: int
+    assessed: int
+    completion: str
+    by_status: dict[str, int]
+
+
+class CoverageReport(BaseModel):
+    checks: CoverageOut
+    by_category: dict[str, CoverageOut]
+    in_scope_assets: int
+    assessed_assets: int
+    asset_completion: str
+    catalog: str
+
+
+def _out(result: Coverage) -> CoverageOut:
+    return CoverageOut(
+        total=result.total,
+        applicable=result.applicable,
+        assessed=result.assessed,
+        completion=result.percent,
+        by_status=result.by_status,
+    )
 
 
 CONFLICTS = {"stale_version": 409, "rationale_required": 422, "check_unavailable": 404}
@@ -120,6 +149,52 @@ def checks_router(
                 query = query.where(MethodologyCheck.id > after)
             rows = connection.execute(query.order_by(MethodologyCheck.id).limit(limit))
             return [CheckOut.model_validate(row) for row in rows.mappings()]
+
+    @router.get("/v1/engagements/{engagement_id}/coverage")
+    def coverage_report(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        org_id: OrgHeader,
+    ) -> CoverageReport:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_CHECKS
+        ) as (connection, _, _):
+            require_engagement(connection, engagement_id)
+            rows = connection.execute(
+                select(
+                    MethodologyCheck.check_id,
+                    MethodologyCheck.status,
+                    MethodologyCheck.asset_id,
+                ).where(MethodologyCheck.engagement_id == engagement_id)
+            ).all()
+            in_scope = {
+                str(row.id)
+                for row in connection.execute(
+                    select(Asset.id).where(
+                        Asset.engagement_id == engagement_id, EFFECTIVE == "in_scope"
+                    )
+                )
+            }
+        categories: dict[str, list[str]] = {}
+        for row in rows:
+            category = catalog.catalog.check(row.check_id).category
+            categories.setdefault(category, []).append(row.status)
+        assets = asset_coverage(
+            in_scope,
+            {str(r.asset_id) for r in rows if r.asset_id and r.status in ASSESSED},
+        )
+        return CoverageReport(
+            checks=_out(coverage([row.status for row in rows])),
+            by_category={
+                name: _out(coverage(s)) for name, s in sorted(categories.items())
+            },
+            in_scope_assets=assets.in_scope_assets,
+            assessed_assets=assets.assessed_assets,
+            asset_completion=Coverage(0, 0, 0, {}, assets.completion).percent,
+            catalog=f"{catalog.catalog.name} {catalog.catalog.version}",
+        )
 
     @router.post("/v1/checks/{check_id}/status")
     def decide(

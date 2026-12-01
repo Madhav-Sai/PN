@@ -4108,3 +4108,62 @@ def test_f5_global_stop_waits_for_an_in_flight_authorized_write(client, organiza
     finally:
         with organizations.admin.begin() as connection:
             set_global_stop(connection, stopped=False, operator="f5", reason="Done")
+
+
+def test_m3_04_coverage_endpoint_counts_only_assessed_checks(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "coverage")
+    route = f"/v1/engagements/{engagement}/coverage"
+    empty = upload_client.get(route, headers=plain).json()
+    assert empty["checks"]["completion"] == "N/A"
+    assert empty["asset_completion"] == "0.0%" and empty["in_scope_assets"] == 2
+
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    checks = list_checks(upload_client, plain, engagement)
+    by_check = {}
+    for check in checks:
+        by_check.setdefault(check["check_id"], []).append(check)
+
+    def set_status(check, status, rationale=None):
+        body = {"status": status, "version": check["version"]}
+        if rationale:
+            body["rationale"] = rationale
+        response = upload_client.post(
+            f"/v1/checks/{check['id']}/status", json=body, headers=plain
+        )
+        assert response.status_code == 200, response.text
+
+    set_status(by_check["NET-SEG-001"][0], "not_applicable", "Single flat test network")
+    set_status(by_check["NET-PATCH-001"][0], "blocked", "Vendor advisory unavailable")
+    inventory_checks = by_check["NET-INV-001"]
+    set_status(inventory_checks[0], "pass")
+    set_status(by_check["NET-TLS-001"][0], "fail")
+    set_status(by_check["NET-EXP-001"][0], "partial")
+
+    report = upload_client.get(route, headers=plain).json()
+    assert report["checks"]["total"] == 12
+    assert report["checks"]["applicable"] == 11
+    assert report["checks"]["assessed"] == 2
+    assert report["checks"]["completion"] == "18.1%"  # 2/11, rounded down
+    assert report["checks"]["by_status"]["blocked"] == 1
+    assert report["by_category"]["segmentation"]["completion"] == "N/A"
+    assert report["by_category"]["inventory"] == {
+        "total": 2,
+        "applicable": 2,
+        "assessed": 1,
+        "completion": "50.0%",
+        "by_status": {
+            "blocked": 0,
+            "fail": 0,
+            "not_applicable": 0,
+            "partial": 0,
+            "pass": 1,
+            "pending": 1,
+        },
+    }
+    assert report["in_scope_assets"] == 2
+    assert report["assessed_assets"] in (1, 2)
+    assert report["catalog"] == "pn-network-review 1.0.0"
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert upload_client.get(route, headers=analyst).status_code == 403
