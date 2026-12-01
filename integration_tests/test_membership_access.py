@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +43,7 @@ from packages.database.audit import record_event, verify_chain
 from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
+from packages.database.inventory import service_labels
 from packages.database.models import (
     Approval,
     Artifact,
@@ -53,7 +55,9 @@ from packages.database.models import (
     GlobalControlEvent,
     Membership,
     Organization,
+    Relationship,
     ScopeRevision,
+    Service,
     User,
 )
 from packages.database.models import Observation as ObservationRow
@@ -2421,3 +2425,184 @@ def test_inventory_is_tenant_isolated_and_immutable(
             connection.execute(update(ObservationRow).values(port=1))
         with pytest.raises(IntegrityError), connection.begin_nested():
             connection.execute(update(Asset).values(canonical_identifier="192.0.2.99"))
+
+
+# --- M2-10 services and relationships --------------------------------------
+
+
+def synthetic(observed_at, observations):
+    return json.dumps(
+        {
+            "schema_version": 1,
+            "source": "synthetic-network-summary",
+            "observed_at": observed_at,
+            "observations": observations,
+        }
+    ).encode()
+
+
+def endpoint(
+    identifier, service, protocol="tcp", port=443, asset="192.0.2.10", **extra
+):
+    return {
+        "id": identifier,
+        "asset": asset,
+        "protocol": protocol,
+        "port": port,
+        "service": service,
+        **extra,
+    }
+
+
+def services_of(organizations, engagement):
+    with as_member(organizations, "lead") as (connection, _):
+        rows = connection.execute(
+            select(*Service.__table__.columns, Asset.canonical_identifier)
+            .join(Asset, Asset.id == Service.asset_id)
+            .where(Service.engagement_id == engagement)
+        ).all()
+        return {(row.canonical_identifier, row.protocol, row.port): row for row in rows}
+
+
+def test_services_separate_protocols_and_retain_conflicting_labels(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "services")
+    early = synthetic(
+        "2026-01-15T10:00:00Z",
+        [
+            endpoint("tcp-https", "https", version_label="Example Gateway 1.0"),
+            endpoint("udp-quic", "quic", protocol="udp"),
+        ],
+    )
+    late = synthetic("2026-01-16T10:00:00Z", [endpoint("tcp-http", "http")])
+    for data in (early, late):
+        artifact = uploaded(
+            upload_client, headers, engagement, data, "application/json"
+        )
+        assert (
+            run_import(upload_client, headers, artifact, "synthetic_network_v1").json()[
+                "state"
+            ]
+            == "accepted"
+        )
+
+    services = services_of(organizations, engagement)
+    assert set(services) == {("192.0.2.10", "tcp", 443), ("192.0.2.10", "udp", 443)}
+    tcp = services[("192.0.2.10", "tcp", 443)]
+    with as_member(organizations, "lead") as (connection, _):
+        labels = service_labels(connection, tcp.id)
+        current = connection.execute(
+            select(
+                ObservationRow.source_observation_id, ObservationRow.service_id
+            ).where(ObservationRow.id == tcp.current_observation_id)
+        ).one()
+        udp_observations = connection.scalars(
+            select(ObservationRow.source_observation_id).where(
+                ObservationRow.service_id == services[("192.0.2.10", "udp", 443)].id
+            )
+        ).all()
+    assert sorted(label.name for label in labels) == ["http", "https"]
+    assert all(len(label.observation_ids) == 1 for label in labels)
+    assert current.source_observation_id == "tcp-http"
+    assert current.service_id == tcp.id
+    assert udp_observations == ["udp-quic"]
+
+
+DUAL_STACK = b"""<?xml version="1.0"?>
+<nmaprun scanner="nmap" version="7.95" start="1768471200">
+<host><status state="up"/><address addr="192.0.2.30" addrtype="ipv4"/>
+<address addr="00:00:5e:00:53:30" addrtype="mac"/>
+<hostnames><hostname name="dual.example.test" type="PTR"/></hostnames></host>
+<host><status state="up"/><address addr="2001:db8::30" addrtype="ipv6"/>
+<hostnames><hostname name="dual.example.test" type="PTR"/></hostnames></host>
+</nmaprun>"""
+LATER_MAC = b"""<?xml version="1.0"?>
+<nmaprun scanner="nmap" version="7.95" start="1768557600">
+<host><status state="up"/><address addr="192.0.2.31" addrtype="ipv4"/>
+<address addr="00:00:5E:00:53:30" addrtype="mac"/></host>
+</nmaprun>"""
+
+
+def test_shared_aliases_relate_assets_with_evidence_across_imports(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "relations")
+    first = uploaded(upload_client, headers, engagement, DUAL_STACK, "application/xml")
+    assert run_import(upload_client, headers, first, "nmap_xml").status_code == 200
+    second = uploaded(upload_client, headers, engagement, LATER_MAC, "application/xml")
+    assert run_import(upload_client, headers, second, "nmap_xml").status_code == 200
+
+    with as_member(organizations, "lead") as (connection, _):
+        assets = {
+            row.id: row.canonical_identifier
+            for row in connection.execute(
+                select(Asset.id, Asset.canonical_identifier).where(
+                    Asset.engagement_id == engagement
+                )
+            )
+        }
+        relations = {
+            (
+                frozenset({assets[row.from_asset_id], assets[row.to_asset_id]}),
+                row.relationship_type,
+                row.evidence,
+                row.confidence,
+                row.artifact_id,
+            )
+            for row in connection.execute(
+                select(Relationship).where(Relationship.engagement_id == engagement)
+            )
+        }
+    assert relations == {
+        (
+            frozenset({"192.0.2.30", "2001:db8::30"}),
+            "shared_hostname",
+            "dual.example.test",
+            "medium",
+            UUID(first),
+        ),
+        (
+            frozenset({"192.0.2.30", "192.0.2.31"}),
+            "shared_mac",
+            "00:00:5e:00:53:30",
+            "high",
+            UUID(second),
+        ),
+    }
+
+
+def test_services_and_relationships_are_tamper_resistant(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "service-lock"
+    )
+    xml = uploaded(upload_client, headers, engagement, DUAL_STACK, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    with as_member(organizations, "lead") as (connection, _):
+        for statement in (
+            update(Service).values(port=1),
+            delete(Service),
+            update(Relationship).values(evidence="forged.example.test"),
+            delete(Relationship),
+        ):
+            with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
+                connection.execute(statement)
+            assert denied.value.orig.sqlstate == "42501"
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Relationship).values(evidence="forged.example.test")
+            )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(update(Service).values(port=1))
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (
+        connection,
+        _,
+    ):
+        assert connection.execute(select(Service.id)).all() == []
+        assert connection.execute(select(Relationship.id)).all() == []

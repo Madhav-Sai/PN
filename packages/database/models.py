@@ -450,6 +450,16 @@ class Observation(Base):
             "source_observation_id",
             name="uq_observation_source",
         ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "service_id"],
+            [
+                "sentinel.services.org_id",
+                "sentinel.services.engagement_id",
+                "sentinel.services.id",
+            ],
+            name="fk_observation_service",
+            use_alter=True,
+        ),
         Index(
             "ix_sentinel_observations_asset",
             "org_id",
@@ -477,6 +487,7 @@ class Observation(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    service_id: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 class AssetAlias(Base):
@@ -515,6 +526,97 @@ class AssetAlias(Base):
     alias: Mapped[str] = mapped_column(String(253))
     artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
     locator: Mapped[str] = mapped_column(String(256))
+    confidence: Mapped[str] = mapped_column(String(6))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Service(Base):
+    __tablename__ = "services"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "asset_id"],
+            [
+                "sentinel.assets.org_id",
+                "sentinel.assets.engagement_id",
+                "sentinel.assets.id",
+            ],
+        ),
+        UniqueConstraint(
+            "org_id",
+            "engagement_id",
+            "asset_id",
+            "protocol",
+            "port",
+            name="uq_service_endpoint",
+        ),
+        UniqueConstraint("org_id", "engagement_id", "id", name="uq_service_binding"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    asset_id: Mapped[UUID] = mapped_column(Uuid())
+    protocol: Mapped[str] = mapped_column(String(4))
+    port: Mapped[int] = mapped_column(Integer())
+    current_observation_id: Mapped[UUID | None] = mapped_column(
+        Uuid(),
+        ForeignKey(
+            "sentinel.observations.id",
+            name="fk_service_current_observation",
+            use_alter=True,
+        ),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Relationship(Base):
+    __tablename__ = "relationships"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "from_asset_id"],
+            [
+                "sentinel.assets.org_id",
+                "sentinel.assets.engagement_id",
+                "sentinel.assets.id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "to_asset_id"],
+            [
+                "sentinel.assets.org_id",
+                "sentinel.assets.engagement_id",
+                "sentinel.assets.id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+        UniqueConstraint(
+            "from_asset_id",
+            "to_asset_id",
+            "relationship_type",
+            "evidence",
+            name="uq_relationship",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    from_asset_id: Mapped[UUID] = mapped_column(Uuid())
+    to_asset_id: Mapped[UUID] = mapped_column(Uuid())
+    relationship_type: Mapped[str] = mapped_column(String(16))
+    evidence: Mapped[str] = mapped_column(String(253))
+    artifact_id: Mapped[ArtifactUUID] = mapped_column(Uuid())
     confidence: Mapped[str] = mapped_column(String(6))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

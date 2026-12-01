@@ -23,7 +23,14 @@ from packages.database.artifacts import (
 )
 from packages.database.audit import Outcome, record_event
 from packages.database.controls import global_stop_active
-from packages.database.models import Artifact, Asset, AssetAlias, Engagement
+from packages.database.models import (
+    Artifact,
+    Asset,
+    AssetAlias,
+    Engagement,
+    Relationship,
+    Service,
+)
 from packages.database.models import Observation as ObservationRow
 from packages.domain.identity import ArtifactId, ArtifactState, EngagementStatus, UserId
 from packages.domain.imports import (
@@ -196,6 +203,31 @@ def record_import(
             ).returning(Asset.id)
         ).scalar_one()
 
+    service_ids: dict[tuple[str, str, int], Any] = {}
+    for item in parsed.observations:
+        endpoint = (item.asset, item.protocol, item.port)
+        if endpoint in service_ids:
+            continue
+        connection.execute(
+            insert(Service)
+            .values(
+                org_id=artifact.org_id,
+                engagement_id=artifact.engagement_id,
+                asset_id=asset_ids[item.asset],
+                protocol=item.protocol,
+                port=item.port,
+            )
+            .on_conflict_do_nothing(constraint="uq_service_endpoint")
+        )
+        service_ids[endpoint] = connection.execute(
+            select(Service.id).where(
+                Service.engagement_id == artifact.engagement_id,
+                Service.asset_id == asset_ids[item.asset],
+                Service.protocol == item.protocol,
+                Service.port == item.port,
+            )
+        ).scalar_one()
+
     if parsed.observations:
         connection.execute(
             insert(ObservationRow),
@@ -205,6 +237,7 @@ def record_import(
                     "engagement_id": artifact.engagement_id,
                     "artifact_id": artifact.id,
                     "asset_id": asset_ids[item.asset],
+                    "service_id": service_ids[(item.asset, item.protocol, item.port)],
                     "source_observation_id": item.observation_id,
                     "parser": adapter.parser,
                     "parser_version": version,
@@ -250,6 +283,55 @@ def record_import(
             ],
         )
 
+    # Each service points at its most recent observation; older ones stay linked.
+    for service_id in service_ids.values():
+        latest = (
+            select(ObservationRow.id)
+            .where(ObservationRow.service_id == service_id)
+            .order_by(
+                ObservationRow.observed_at.desc().nulls_last(),
+                ObservationRow.created_at.desc(),
+                ObservationRow.id,
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
+        connection.execute(
+            update(Service)
+            .where(Service.id == service_id)
+            .values(current_observation_id=latest)
+        )
+
+    relationships = 0
+    for kind, value, _, host, _ in aliases:
+        mine = asset_ids[str(host["address"])]
+        others = connection.scalars(
+            select(AssetAlias.asset_id)
+            .where(
+                AssetAlias.engagement_id == artifact.engagement_id,
+                AssetAlias.alias_type == kind,
+                AssetAlias.alias == value,
+                AssetAlias.asset_id != mine,
+            )
+            .distinct()
+        ).all()
+        for other in others:
+            low, high = sorted((mine, other))
+            relationships += connection.execute(
+                insert(Relationship)
+                .values(
+                    org_id=artifact.org_id,
+                    engagement_id=artifact.engagement_id,
+                    from_asset_id=low,
+                    to_asset_id=high,
+                    relationship_type=f"shared_{kind}",
+                    evidence=value,
+                    artifact_id=artifact.id,
+                    confidence="high" if kind == "mac" else "medium",
+                )
+                .on_conflict_do_nothing(constraint="uq_relationship")
+            ).rowcount
+
     connection.execute(
         update(Artifact)
         .where(Artifact.id == artifact.id)
@@ -264,7 +346,8 @@ def record_import(
         object_id=artifact.id,
         reason=(
             f"{adapter.name} v{version}: {len(asset_ids)} assets, "
-            f"{len(parsed.observations)} observations, {len(aliases)} aliases"
+            f"{len(parsed.observations)} observations, {len(service_ids)} services, "
+            f"{len(aliases)} aliases, {relationships} relationships"
         ),
     )
     return ImportSummary(

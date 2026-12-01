@@ -158,6 +158,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-10 — Normalize services and relationships**
   - Dependency: M2-09
   - Acceptance: Ports/protocols correct; conflicting labels retained.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-11 — Quarantine out-of-scope observations**
   - Dependency: M2-10

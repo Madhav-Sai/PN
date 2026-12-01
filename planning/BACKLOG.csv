@@ -32,7 +32,7 @@ M2-06,M2,P0,M2-05,Implement manual evidence import,Text and images stored withou
 M2-07,M2,P0,M2-06,Add ScanRunner adapter interface,Inspect actual output and document compatibility before implementation.,Blocked: ScanRunner output not inspected,Adapter contract in packages/domain/imports.py; ScanRunner registered as blocked; docs/integrations/scanrunner.md lists what is needed
 M2-08,M2,P0,M2-07,Implement ScanRunner import if verified,Versioned fixture passes; otherwise explicitly mark blocked.,Blocked: depends on M2-07 ScanRunner inspection,Explicitly blocked per acceptance; import refused with adapter_blocked
 M2-09,M2,P0,M2-08,Normalize scoped assets and aliases,Duplicate observations preserve provenance and stable asset IDs.,"Verified, awaiting review","0012_inventory migration; packages/database/imports.py; import API; 8 PostgreSQL-backed import, provenance, stability, contract and isolation tests"
-M2-10,M2,P0,M2-09,Normalize services and relationships,Ports/protocols correct; conflicting labels retained.,Not started,
+M2-10,M2,P0,M2-09,Normalize services and relationships,Ports/protocols correct; conflicting labels retained.,"Verified, awaiting review",0013_services migration; services and relationships in packages/database/imports.py; service_labels; 3 PostgreSQL-backed tests
 M2-11,M2,P0,M2-10,Quarantine out-of-scope observations,No automatic scope expansion; review status visible.,Not started,
 M2-12,M2,P0,M2-11,Add immutable originals and derived records,Original hash unchanged after parsing/redaction.,Not started,
 M2-13,M2,P0,M2-12,Implement redaction with restricted preview,Known token/secret fixtures masked; ambiguity flagged.,Not started,
