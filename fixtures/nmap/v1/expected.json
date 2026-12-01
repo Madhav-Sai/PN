@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "scanner_version": "7.95",
+  "started_at": "2026-01-15T10:00:00Z",
+  "hosts": [
+    {"address": "192.0.2.10", "status": "up", "hostnames": ["gateway.example.test", "gw.example.test"], "mac": "00:00:5e:00:53:01"},
+    {"address": "192.0.2.11", "status": "down", "hostnames": [], "mac": null},
+    {"address": "198.51.100.20", "status": "up", "hostnames": [], "mac": null},
+    {"address": "2001:db8::20", "status": "up", "hostnames": [], "mac": null}
+  ],
+  "observations": [
+    {"observation_id": "192.0.2.10-tcp-22", "state": "closed", "service": "ssh"},
+    {"observation_id": "192.0.2.10-tcp-443", "state": "open", "service": "https", "product": "Example Gateway", "version": "1.0"},
+    {"observation_id": "192.0.2.10-udp-161", "state": "open|filtered", "service": "snmp"},
+    {"observation_id": "198.51.100.20-tcp-80", "state": "open", "service": "http"},
+    {"observation_id": "2001:db8::20-tcp-443", "state": "open", "service": "https"}
+  ]
+}

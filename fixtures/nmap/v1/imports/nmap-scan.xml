@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Synthetic Nmap output for regression tests. Documentation addresses only. -->
+<nmaprun scanner="nmap" args="nmap -sV -oX - 192.0.2.0/28 2001:db8::20 198.51.100.20" start="1768471200" startstr="Thu Jan 15 10:00:00 2026" version="7.95" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="1000" services="1-1000"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1768471201" endtime="1768471230"><status state="up" reason="syn-ack" reason_ttl="64"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<address addr="00:00:5E:00:53:01" addrtype="mac" vendor="Synthetic"/>
+<hostnames>
+<hostname name="gateway.example.test" type="PTR"/>
+<hostname name="GW.Example.Test" type="user"/>
+</hostnames>
+<ports><extraports state="closed" count="997"><extrareasons reason="reset" count="997" proto="tcp" ports="1-21,23-442,444-1000"/></extraports>
+<port protocol="tcp" portid="22"><state state="closed" reason="reset" reason_ttl="64"/><service name="ssh" method="table" conf="3"/></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="https" product="Example Gateway" version="1.0" extrainfo="synthetic" tunnel="ssl" method="probed" conf="10"><cpe>cpe:/a:example:gateway:1.0</cpe></service></port>
+<port protocol="udp" portid="161"><state state="open|filtered" reason="no-response" reason_ttl="0"/><service name="snmp" method="table" conf="3"/></port>
+</ports>
+<times srtt="400" rttvar="200" to="100000"/>
+</host>
+<host starttime="1768471201" endtime="1768471215"><status state="down" reason="no-response" reason_ttl="0"/>
+<address addr="192.0.2.11" addrtype="ipv4"/>
+</host>
+<host starttime="1768471202" endtime="1768471240"><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="2001:db8::20" addrtype="ipv6"/>
+<hostnames/>
+<ports>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="https" method="probed" conf="10" tunnel="ssl"/></port>
+</ports>
+</host>
+<host starttime="1768471203" endtime="1768471250"><status state="up" reason="syn-ack" reason_ttl="64"/>
+<address addr="198.51.100.20" addrtype="ipv4"/>
+<ports>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="http" method="probed" conf="10"/></port>
+</ports>
+</host>
+<runstats><finished time="1768471260" timestr="Thu Jan 15 10:01:00 2026" summary="Nmap done" elapsed="60.00" exit="success"/><hosts up="3" down="1" total="4"/>
+</runstats>
+</nmaprun>

@@ -4,9 +4,10 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from apps.parser import nmap_xml, synthetic_network
+from apps.parser.errors import ParseError
 
-class ParseError(Exception):
-    """The input is not valid for this parser. The message must not echo input content."""
+__all__ = ["PARSERS", "ParseError", "Parser"]
 
 
 @dataclass(frozen=True)
@@ -26,13 +27,12 @@ def byte_summary(data: bytes) -> object:
 
 
 def _parsers() -> dict[str, Parser]:
-    from apps.parser import synthetic_network
-
     return {
         parser.name: parser
         for parser in (
             Parser("byte_summary", "1", byte_summary),
             Parser("synthetic_network_v1", "1", synthetic_network.parse),
+            Parser("nmap_xml", "1", nmap_xml.parse),
         )
     }
 

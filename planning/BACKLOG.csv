@@ -27,7 +27,7 @@ M2-01,M2,P0,M1-15,Create artifact metadata and object storage abstraction,"Priva
 M2-02,M2,P0,M2-01,Implement bounded quarantine upload,"Size/type limits, safe names and rejected payload handling.","Verified, awaiting review",apps/api/artifacts.py; packages/domain/uploads.py; 28 content-check unit tests; 13 PostgreSQL-backed upload tests
 M2-03,M2,P0,M2-02,Isolate parser worker,"No target network, host sockets or privileged mounts; test denial.","Verified, awaiting review","apps/parser; compose parser service; scripts/check-parser-isolation.sh (passed, negative control fails); 15 sandbox tests"
 M2-04,M2,P0,M2-03,Build synthetic fixture adapter,Expected output deterministic across repeated imports.,"Verified, awaiting review",apps/parser/synthetic_network.py; 32 sandboxed parser tests including repeat-import determinism
-M2-05,M2,P0,M2-04,Build Nmap XML import adapter,Host/service fixture parsed; external entities disabled.,Not started,
+M2-05,M2,P0,M2-04,Build Nmap XML import adapter,Host/service fixture parsed; external entities disabled.,"Verified, awaiting review",apps/parser/nmap_xml.py; fixtures/nmap/v1; 36 tests including 8 XXE/DTD attacks with zero fetches
 M2-06,M2,P0,M2-05,Implement manual evidence import,Text and images stored without altering originals.,Not started,
 M2-07,M2,P0,M2-06,Add ScanRunner adapter interface,Inspect actual output and document compatibility before implementation.,Not started,
 M2-08,M2,P0,M2-07,Implement ScanRunner import if verified,Versioned fixture passes; otherwise explicitly mark blocked.,Not started,

@@ -12,7 +12,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from apps.parser.registry import ParseError
+from apps.parser.errors import ParseError
 
 FORMAT = "synthetic-network-summary"
 MAX_OBSERVATIONS = 10_000

@@ -133,6 +133,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-05 — Build Nmap XML import adapter**
   - Dependency: M2-04
   - Acceptance: Host/service fixture parsed; external entities disabled.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-06 — Implement manual evidence import**
   - Dependency: M2-05
