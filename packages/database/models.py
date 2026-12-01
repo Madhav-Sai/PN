@@ -11,6 +11,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     MetaData,
     String,
@@ -23,6 +24,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from packages.domain.identity import (
+    ApprovalStatus,
+    ApprovalUUID,
     AssessmentType,
     EngagementStatus,
     EngagementUUID,
@@ -183,6 +186,9 @@ class ScopeRevision(Base):
             "idempotency_key",
             name="uq_scope_revision_create_key",
         ),
+        UniqueConstraint(
+            "org_id", "engagement_id", "id", name="uq_scope_revision_binding"
+        ),
         CheckConstraint("revision >= 1", name="ck_scope_revision_positive"),
         CheckConstraint("expires_at > starts_at", name="ck_scope_revision_time_window"),
         CheckConstraint(
@@ -225,3 +231,52 @@ class ScopeRevision(Base):
         Uuid(), ForeignKey("sentinel.users.id")
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "scope_revision_id"],
+            [
+                "sentinel.scope_revisions.org_id",
+                "sentinel.scope_revisions.engagement_id",
+                "sentinel.scope_revisions.id",
+            ],
+        ),
+        UniqueConstraint(
+            "org_id", "requested_by", "idempotency_key", name="uq_approval_request_key"
+        ),
+        Index(
+            "ix_sentinel_approvals_engagement_status",
+            "org_id",
+            "engagement_id",
+            "status",
+        ),
+    )
+
+    id: Mapped[ApprovalUUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    scope_revision_id: Mapped[ScopeRevisionUUID] = mapped_column(Uuid())
+    action: Mapped[str] = mapped_column(String(64))
+    input_hash: Mapped[str] = mapped_column(String(64))
+    input_summary: Mapped[str] = mapped_column(String(1200))
+    requested_by: Mapped[UserUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    status: Mapped[ApprovalStatus] = mapped_column(
+        constrained_enum(ApprovalStatus, "ck_approval_status"),
+        server_default="pending",
+    )
+    decided_by: Mapped[UserUUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(String(1000))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

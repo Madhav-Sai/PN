@@ -17,8 +17,17 @@ from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
+from packages.database.approvals import (
+    ApprovalConflict,
+    ApprovalRejected,
+    ApprovalRejection,
+    consume_approval,
+    get_approval,
+    request_approval,
+)
 from packages.database.connection import database_url
 from packages.database.models import (
+    Approval,
     Engagement,
     Membership,
     Organization,
@@ -26,8 +35,10 @@ from packages.database.models import (
     User,
 )
 from packages.database.roles import restricted_engine
+from packages.database.scope_authorization import authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
-from packages.domain.identity import MembershipRole, OrganizationStatus
+from packages.domain.identity import ApprovalStatus, MembershipRole, OrganizationStatus
+from packages.domain.policy import Action
 
 ORIGIN = "https://sentinel.example.test"
 ISSUER = "https://identity.example.test"
@@ -664,3 +675,266 @@ def test_runtime_role_cannot_forge_backdate_or_revive_scope_decisions(
                 delete(ScopeRevision).where(ScopeRevision.id == scope_id)
             )
         assert removed.value.orig.sqlstate == "42501"
+
+
+def approved_scope(client, organizations, key):
+    headers = draft_session(client, organizations, "lead")
+    route, revise = scoped_engagement(client, headers, key)
+    revision = revise(1).json()
+    assert decide(client, headers, revision, "approval").status_code == 200
+    return UUID(route.rsplit("/", 1)[1]), revise, headers
+
+
+def as_member(organizations, role):
+    return tenant_transaction(
+        organizations.runtime, organizations.people[role], organizations.org
+    )
+
+
+EXPORT = {"report_snapshot": "synthetic-snapshot-1", "destination": "sysreptor"}
+
+
+def request_export(organizations, engagement, key, lifetime=timedelta(hours=1)):
+    with as_member(organizations, "lead") as (connection, _):
+        return request_approval(
+            connection,
+            org_id=organizations.org,
+            requester=organizations.people["lead"],
+            scope=authorized_scope(connection, engagement),
+            action=Action.EXPORT_REPORT,
+            inputs=EXPORT,
+            summary="Export synthetic report snapshot 1",
+            lifetime=lifetime,
+            idempotency_key=key,
+        )
+
+
+def consume_export(organizations, engagement, approval_id, inputs=EXPORT, **kwargs):
+    role = kwargs.pop("role", "lead")
+    action = kwargs.pop("action", Action.EXPORT_REPORT)
+    with as_member(organizations, "lead") as (connection, _):
+        scope = authorized_scope(connection, engagement)
+    with as_member(organizations, role) as (connection, _):
+        return consume_approval(
+            connection,
+            approval_id=approval_id,
+            actor=organizations.people[role],
+            action=action,
+            inputs=inputs,
+            scope=scope,
+        )
+
+
+def rejection(organizations, engagement, approval_id, **kwargs):
+    with pytest.raises(ApprovalRejected) as rejected:
+        consume_export(organizations, engagement, approval_id, **kwargs)
+    return rejected.value.reason.value
+
+
+def decide_approval_route(client, organizations, role, approval_id, decision="grant"):
+    previous = client.cookies.get(SESSION_COOKIE)
+    headers = draft_session(client, organizations, role)
+    try:
+        return client.post(
+            f"/v1/approvals/{approval_id}/decision",
+            json={"decision": decision, "reason": "Synthetic review reason"},
+            headers=headers,
+        )
+    finally:
+        if previous is not None:
+            client.cookies.set(
+                SESSION_COOKIE, previous, domain="sentinel.example.test", path="/"
+            )
+
+
+def test_approval_is_bound_one_time_and_rejects_changed_input(client, organizations):
+    engagement, _, _ = approved_scope(client, organizations, "approval-bound")
+    pending = request_export(organizations, engagement, "export-1")
+    assert pending.status is ApprovalStatus.PENDING
+    assert request_export(organizations, engagement, "export-1") == pending
+    assert len(pending.input_hash) == 64
+
+    assert rejection(organizations, engagement, pending.id) == "approval_not_granted"
+    own = decide_approval_route(client, organizations, "lead", pending.id)
+    assert own.status_code == 403
+    analyst = decide_approval_route(client, organizations, "analyst", pending.id)
+    assert analyst.status_code == 403
+
+    granted = decide_approval_route(client, organizations, "reviewer", pending.id)
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["status"] == "granted"
+    assert granted.json()["decided_by"] == str(organizations.people["reviewer"])
+    assert granted.json()["reason"] == "Synthetic review reason"
+    again = decide_approval_route(client, organizations, "reviewer", pending.id)
+    assert again.status_code == 409
+
+    changed = {**EXPORT, "destination": "attacker-controlled"}
+    assert (
+        rejection(organizations, engagement, pending.id, inputs=changed)
+        == "approval_input_changed"
+    )
+    assert (
+        rejection(organizations, engagement, pending.id, action=Action.DRAFT_REPORT)
+        == "approval_action_changed"
+    )
+    assert (
+        rejection(organizations, engagement, pending.id, role="reviewer")
+        == "approval_wrong_requester"
+    )
+    reordered = dict(reversed(list(EXPORT.items())))
+    used = consume_export(organizations, engagement, pending.id, inputs=reordered)
+    assert used.status is ApprovalStatus.CONSUMED
+    assert used.consumed_at is not None
+    assert rejection(organizations, engagement, pending.id) == "approval_already_used"
+    assert rejection(organizations, engagement, uuid4()) == "approval_unavailable"
+
+
+def test_rejected_stale_and_expired_approvals_cannot_be_used(client, organizations):
+    engagement, revise, headers = approved_scope(
+        client, organizations, "approval-stale"
+    )
+
+    rejected = request_export(organizations, engagement, "rejected")
+    response = decide_approval_route(
+        client, organizations, "reviewer", rejected.id, "reject"
+    )
+    assert response.json()["status"] == "rejected"
+    assert rejection(organizations, engagement, rejected.id) == "approval_not_granted"
+
+    stale = request_export(organizations, engagement, "stale")
+    assert (
+        decide_approval_route(client, organizations, "reviewer", stale.id).status_code
+        == 200
+    )
+    newer = revise(2).json()
+    assert decide(client, headers, newer, "approval").status_code == 200
+    assert rejection(organizations, engagement, stale.id) == "approval_stale_scope"
+
+    short = request_export(organizations, engagement, "short", timedelta(seconds=2))
+    assert (
+        decide_approval_route(client, organizations, "reviewer", short.id).status_code
+        == 200
+    )
+    unanswered = request_export(
+        organizations, engagement, "unanswered", timedelta(seconds=2)
+    )
+    time.sleep(2.5)
+    assert rejection(organizations, engagement, short.id) == "approval_expired"
+    late = decide_approval_route(client, organizations, "reviewer", unanswered.id)
+    assert late.status_code == 409
+    assert late.json()["detail"] == "approval has expired"
+
+    with pytest.raises(ApprovalConflict):
+        with as_member(organizations, "lead") as (connection, _):
+            request_approval(
+                connection,
+                org_id=organizations.org,
+                requester=organizations.people["lead"],
+                scope=authorized_scope(connection, engagement),
+                action=Action.EXPORT_REPORT,
+                inputs={**EXPORT, "report_snapshot": "different"},
+                summary="Export synthetic report snapshot 1",
+                lifetime=timedelta(hours=1),
+                idempotency_key="short",
+            )
+
+
+def test_concurrent_use_succeeds_once(client, organizations):
+    engagement, _, _ = approved_scope(client, organizations, "approval-race")
+    pending = request_export(organizations, engagement, "race")
+    decide_approval_route(client, organizations, "reviewer", pending.id)
+
+    def attempt(_):
+        try:
+            return consume_export(organizations, engagement, pending.id).status
+        except ApprovalRejected as rejected:
+            return rejected.reason
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(attempt, range(4)))
+    assert results.count(ApprovalStatus.CONSUMED) == 1
+    assert results.count(ApprovalRejection.REPLAYED) == 3
+
+
+def test_database_rejects_forged_or_unbound_approvals(client, organizations):
+    engagement, revise, _ = approved_scope(client, organizations, "approval-forgery")
+    pending = request_export(organizations, engagement, "forgery")
+    draft = revise(2).json()
+
+    with as_member(organizations, "lead") as (connection, _):
+        self_grant = connection.execute(
+            update(Approval)
+            .where(Approval.id == pending.id)
+            .values(
+                status="granted",
+                decided_by=organizations.people["reviewer"],
+                decided_at=datetime.now(UTC),
+                reason="self",
+            )
+        )
+        assert self_grant.rowcount == 0
+        with pytest.raises(ProgrammingError) as unbound, connection.begin_nested():
+            connection.execute(
+                insert(Approval).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    scope_revision_id=UUID(draft["id"]),
+                    action="export_report",
+                    input_hash="0" * 64,
+                    input_summary="Unapproved scope",
+                    requested_by=organizations.people["lead"],
+                    expires_at=datetime.now(UTC) + timedelta(hours=1),
+                    idempotency_key="unbound",
+                )
+            )
+        assert unbound.value.orig.sqlstate == "42501"
+
+    with as_member(organizations, "reviewer") as (connection, _):
+        with pytest.raises(ProgrammingError) as edited, connection.begin_nested():
+            connection.execute(
+                update(Approval)
+                .where(Approval.id == pending.id)
+                .values(input_hash="f" * 64)
+            )
+        assert edited.value.orig.sqlstate == "42501"
+        # Naming another member as decider fails row security.
+        with pytest.raises(ProgrammingError) as forged, connection.begin_nested():
+            connection.execute(
+                update(Approval)
+                .where(Approval.id == pending.id)
+                .values(
+                    status="granted",
+                    decided_by=organizations.people["analyst"],
+                    decided_at=datetime.now(UTC),
+                    reason="forged",
+                )
+            )
+        assert forged.value.orig.sqlstate == "42501"
+        # Naming the requester as decider fails the separation guard.
+        with pytest.raises(IntegrityError) as own, connection.begin_nested():
+            connection.execute(
+                update(Approval)
+                .where(Approval.id == pending.id)
+                .values(
+                    status="granted",
+                    decided_by=organizations.people["lead"],
+                    decided_at=datetime.now(UTC),
+                    reason="forged",
+                )
+            )
+        assert own.value.orig.sqlstate == "23514"
+        with pytest.raises(ProgrammingError) as removed, connection.begin_nested():
+            connection.execute(delete(Approval).where(Approval.id == pending.id))
+        assert removed.value.orig.sqlstate == "42501"
+
+    with as_member(organizations, "analyst") as (connection, _):
+        assert get_approval(connection, pending.id) is None
+
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError) as consumed, connection.begin_nested():
+            connection.execute(
+                update(Approval)
+                .where(Approval.id == pending.id)
+                .values(status="consumed", consumed_at=datetime.now(UTC))
+            )
+        assert consumed.value.orig.sqlstate == "23514"

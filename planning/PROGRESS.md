@@ -229,3 +229,16 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Tests: `tests/test_policy.py` (59 cases). `scripts/check.sh` exit 0 with 134 unit tests. `scripts/check-db.sh` passed 29.
 - Limitations: `approved` is a boolean input until M1-12 binds approvals to exact inputs. Budget checks arrive with the job and budget tasks. Callers must load scope via `authorized_scope` and recheck at each boundary.
 - Next task: M1-12 approval schema and exact-input binding.
+
+## 2026-12-01 — M1-12 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Branch `claude/magical-tesla-wk928m`, base `c1ac993`. M1-11 is locally verified.
+- Acceptance: a stale, changed or replayed approval is rejected.
+- Migration `0008_approvals` adds the approvals table. Each approval binds an action, a SHA-256 hash of the canonical input, the approved scope revision, the requester, an expiry and a human-readable summary. A trigger freezes the binding and allows only pending → granted/rejected → consumed. The database clock sets the decision and use times, and expired approvals cannot be granted or used. Deletes are refused.
+- RLS: only the requester or the organization's leads and reviewers can see an approval. A request must bind the currently approved scope revision. Only a lead or reviewer other than the requester can decide, under their own name. Only the requester can consume a granted approval.
+- `packages/database/approvals.py`: request (idempotent, conflicting reuse refused), decide, and consume. Consume is one atomic conditional update and reports `approval_not_granted`, `approval_already_used`, `approval_expired`, `approval_wrong_requester`, `approval_action_changed`, `approval_input_changed`, `approval_stale_scope` or `approval_unavailable`.
+- API: `POST /v1/approvals/{id}/decision` with `grant` or `reject` and a reason. It needs the lead or reviewer role, a CSRF token and the trusted origin. A requester deciding their own request gets 403.
+- Tests: `scripts/check-db.sh` passed 33, including 4 new. They cover input change, action change, wrong requester, replay, rejection, stale scope after re-approval, expiry, an idempotency conflict, four concurrent uses with exactly one success, and direct database forgery and edits. `scripts/check.sh` exited 0. Mutation check: removing the input-hash condition made the binding test fail.
+- ADR-014 records requester/decider separation.
+- Deviation to resolve: `design/docs/09-ui-api.md` names `POST /v1/scope-revisions/{id}/approve` with a reason. M1-10 implemented `/approval` and `/revocation` without a stored reason. Reconcile before the UI task M6-04.
+- Next task: M1-13 audit event service.

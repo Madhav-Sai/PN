@@ -14,6 +14,7 @@ class Permission(StrEnum):
     READ_SCOPE_DRAFT = "read_scope_draft"
     DECIDE_SCOPE = "decide_scope"
     READ_SCOPE_AUTHORIZATION = "read_scope_authorization"
+    DECIDE_APPROVAL = "decide_approval"
 
 
 ROLE_PERMISSIONS = {
@@ -29,10 +30,13 @@ ROLE_PERMISSIONS = {
             Permission.READ_SCOPE_DRAFT,
             Permission.DECIDE_SCOPE,
             Permission.READ_SCOPE_AUTHORIZATION,
+            Permission.DECIDE_APPROVAL,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),
-    MembershipRole.REVIEWER: frozenset({Permission.READ_ORGANIZATION}),
+    MembershipRole.REVIEWER: frozenset(
+        {Permission.READ_ORGANIZATION, Permission.DECIDE_APPROVAL}
+    ),
     MembershipRole.CLIENT: frozenset(),
 }
 

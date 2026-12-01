@@ -3,6 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.engine import Engine
 
+from apps.api.approvals import approvals_router
 from apps.api.auth import PRIVATE_HEADERS, auth_router
 from apps.api.engagements import engagements_router
 from apps.api.organizations import organizations_router
@@ -47,6 +48,9 @@ def create_app(
             app.include_router(organizations_router(auth_store, tenant_engine))
             app.include_router(
                 scopes_router(auth_store, tenant_engine, oidc.settings.public_origin)
+            )
+            app.include_router(
+                approvals_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(
                 engagements_router(

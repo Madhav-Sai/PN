@@ -92,6 +92,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-12 — Create approval schema and exact-input binding**
   - Dependency: M1-11
   - Acceptance: Stale, changed or replayed approval rejected.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-13 — Implement audit event service**
   - Dependency: M1-12

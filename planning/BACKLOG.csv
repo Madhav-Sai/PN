@@ -19,7 +19,7 @@ M1-08,M1,P0,M1-07,Implement target canonicalization,Valid identifiers normalized
 M1-09,M1,P0,M1-08,Implement rules-of-engagement revisions,"Immutable approved revision, exclusions and expiry recorded.",Done,"0006_scope_revisions migration; canonical revision, concurrency and immutable-approval tests; independent review by Claude Code 2026-12-01"
 M1-10,M1,P0,M1-09,Implement lead authorization and revocation,Unauthorized/expired/revoked scope denied.,"Verified, awaiting review","0007_scope_authorization migration; approval/revocation/authorization API; 4 PostgreSQL-backed lifecycle, denial and forgery tests"
 M1-11,M1,P0,M1-10,Implement deterministic policy evaluator,"Table-driven default deny, role/scope/data checks pass.","Verified, awaiting review","packages/domain/policy.py; 59 table-driven policy, target-matching and determinism tests"
-M1-12,M1,P0,M1-11,Create approval schema and exact-input binding,"Stale, changed or replayed approval rejected.",Not started,
+M1-12,M1,P0,M1-11,Create approval schema and exact-input binding,"Stale, changed or replayed approval rejected.","Verified, awaiting review","0008_approvals migration; packages/database/approvals.py; decision API; 4 PostgreSQL-backed binding, replay, stale, expiry, race and forgery tests"
 M1-13,M1,P0,M1-12,Implement audit event service,Append-only access-controlled events with correlation and integrity fields.,Not started,
 M1-14,M1,P0,M1-13,Implement global and engagement stop flags,Stop persists across restart; new tasks rejected.,Not started,
 M1-15,M1,P0,M1-14,Run security gate G1,Two-tenant test suite and scope negative tests recorded.,Not started,

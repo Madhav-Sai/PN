@@ -27,11 +27,13 @@ OrganizationUUID = NewType("OrganizationUUID", UUID)
 UserUUID = NewType("UserUUID", UUID)
 EngagementUUID = NewType("EngagementUUID", UUID)
 ScopeRevisionUUID = NewType("ScopeRevisionUUID", UUID)
+ApprovalUUID = NewType("ApprovalUUID", UUID)
 
 type OrganizationId = Annotated[OrganizationUUID, BeforeValidator(parse_domain_id)]
 type UserId = Annotated[UserUUID, BeforeValidator(parse_domain_id)]
 type EngagementId = Annotated[EngagementUUID, BeforeValidator(parse_domain_id)]
 type ScopeRevisionId = Annotated[ScopeRevisionUUID, BeforeValidator(parse_domain_id)]
+type ApprovalId = Annotated[ApprovalUUID, BeforeValidator(parse_domain_id)]
 
 
 class OrganizationStatus(StrEnum):
@@ -63,6 +65,13 @@ class ScopeRevisionStatus(StrEnum):
     DRAFT = "draft"
     APPROVED = "approved"
     REVOKED = "revoked"
+
+
+class ApprovalStatus(StrEnum):
+    PENDING = "pending"
+    GRANTED = "granted"
+    REJECTED = "rejected"
+    CONSUMED = "consumed"
 
 
 class AssessmentType(StrEnum):
