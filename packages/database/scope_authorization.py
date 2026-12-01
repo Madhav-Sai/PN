@@ -7,6 +7,7 @@ from enum import StrEnum
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
+from packages.database.controls import global_stop_active
 from packages.database.models import Engagement, ScopeRevision
 from packages.domain.identity import (
     EngagementId,
@@ -19,6 +20,7 @@ from packages.domain.identity import (
 class ScopeDenial(StrEnum):
     ENGAGEMENT_UNAVAILABLE = "engagement_unavailable"
     ENGAGEMENT_STOPPED = "engagement_stopped"
+    GLOBAL_STOP = "global_stop"
     UNAPPROVED = "scope_unapproved"
     REVOKED = "scope_revoked"
     NOT_YET_VALID = "scope_not_yet_valid"
@@ -58,6 +60,8 @@ def authorized_scope(
     ).one_or_none()
     if engagement is None:
         raise ScopeDenied(ScopeDenial.ENGAGEMENT_UNAVAILABLE)
+    if global_stop_active(connection):
+        raise ScopeDenied(ScopeDenial.GLOBAL_STOP)
     if engagement.stop_flag or engagement.status in {
         EngagementStatus.STOPPED,
         EngagementStatus.CLOSED,

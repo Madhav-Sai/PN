@@ -12,9 +12,11 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     MetaData,
+    SmallInteger,
     String,
     UniqueConstraint,
     Uuid,
@@ -169,6 +171,11 @@ class Engagement(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    stopped_by: Mapped[UserUUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stop_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class ScopeRevision(Base):
@@ -320,3 +327,28 @@ class AuditEvent(Base):
     )
     previous_hash: Mapped[str] = mapped_column(String(64))
     event_hash: Mapped[str] = mapped_column(String(64))
+
+
+class GlobalControl(Base):
+    __tablename__ = "global_controls"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_global_control_singleton"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger(), primary_key=True)
+    stopped: Mapped[bool] = mapped_column(Boolean())
+    reason: Mapped[str | None] = mapped_column(String(500))
+    changed_by: Mapped[str] = mapped_column(String(128))
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class GlobalControlEvent(Base):
+    __tablename__ = "global_control_events"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger(), Identity(always=True), primary_key=True
+    )
+    stopped: Mapped[bool] = mapped_column(Boolean())
+    reason: Mapped[str | None] = mapped_column(String(500))
+    changed_by: Mapped[str] = mapped_column(String(128))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

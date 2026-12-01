@@ -12,6 +12,7 @@ from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import IdempotencyHeader, OrgHeader
 from packages.auth.store import AuthStore
 from packages.database.audit import record_event
+from packages.database.controls import global_stop_active
 from packages.database.models import Engagement, ScopeRevision
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.domain.identity import (
@@ -236,6 +237,8 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 EngagementStatus.CLOSED,
             }:
                 raise conflict("engagement is stopped or closed")
+            if global_stop_active(connection):
+                raise conflict("global stop is active")
             latest = connection.scalar(
                 select(func.max(ScopeRevision.revision)).where(
                     ScopeRevision.engagement_id == engagement_id

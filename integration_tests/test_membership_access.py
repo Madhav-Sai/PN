@@ -1,6 +1,7 @@
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -27,17 +28,21 @@ from packages.database.approvals import (
 )
 from packages.database.audit import record_event, verify_chain
 from packages.database.connection import database_url
+from packages.database.controls import global_stop_active, set_global_stop
+from packages.database.controls import main as controls_main
 from packages.database.models import (
     Approval,
     AuditEvent,
     Engagement,
+    GlobalControl,
+    GlobalControlEvent,
     Membership,
     Organization,
     ScopeRevision,
     User,
 )
 from packages.database.roles import restricted_engine
-from packages.database.scope_authorization import authorized_scope
+from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.domain.identity import ApprovalStatus, MembershipRole, OrganizationStatus
 from packages.domain.policy import Action
@@ -305,9 +310,17 @@ def test_draft_is_inert_and_create_is_idempotent(client, organizations):
             )
             == 1
         )
-        with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
+        # Status changes only through the guarded stop/resume transitions.
+        with pytest.raises(IntegrityError) as denied, connection.begin_nested():
             connection.execute(update(Engagement).values(status="active"))
-        assert denied.value.orig.sqlstate == "42501"
+        assert denied.value.orig.sqlstate == "23514"
+        with pytest.raises(IntegrityError) as skipped, connection.begin_nested():
+            connection.execute(
+                update(Engagement).values(
+                    status="active", version=Engagement.version + 1
+                )
+            )
+        assert skipped.value.orig.sqlstate == "23514"
 
 
 def test_draft_rejects_role_csrf_tenant_and_status_input(client, organizations):
@@ -556,12 +569,10 @@ def test_stale_future_expired_and_stopped_scopes_are_denied(client, organization
     active = revise(1).json()
     assert decide(client, headers, active, "approval").status_code == 200
     pending = revise(2).json()
-    with organizations.admin.begin() as connection:
-        connection.execute(
-            update(Engagement)
-            .where(Engagement.id == UUID(route.rsplit("/", 1)[1]))
-            .values(stop_flag=True)
-        )
+    stopped = client.post(
+        route + "/stop", json={"reason": "Synthetic stop"}, headers=headers
+    )
+    assert stopped.status_code == 200, stopped.text
     assert denial(client, headers, route) == "engagement_stopped"
     assert decide(client, headers, pending, "approval").status_code == 409
 
@@ -946,11 +957,19 @@ def audit_page(client, organizations, after=0):
     previous = client.cookies.get(SESSION_COOKIE)
     headers = draft_session(client, organizations, "owner")
     try:
-        response = client.get(
-            "/v1/audit-events", params={"after": after, "limit": 100}, headers=headers
-        )
-        assert response.status_code == 200, response.text
-        return response.json()["events"]
+        events = []
+        while True:
+            response = client.get(
+                "/v1/audit-events",
+                params={"after": after, "limit": 100},
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            page = response.json()
+            events.extend(page["events"])
+            if page["next_after"] is None:
+                return events
+            after = page["next_after"]
     finally:
         if previous is not None:
             client.cookies.set(
@@ -1154,3 +1173,231 @@ def test_concurrent_audit_writes_form_one_gap_free_chain(organizations):
         ).all()
         assert sequences == list(range(1, len(sequences) + 1))
         assert verify_chain(connection, organizations.org).intact
+
+
+@contextmanager
+def other_session(client, organizations, role):
+    previous = client.cookies.get(SESSION_COOKIE)
+    try:
+        yield draft_session(client, organizations, role)
+    finally:
+        client.cookies.set(
+            SESSION_COOKIE, previous, domain="sentinel.example.test", path="/"
+        )
+
+
+def restarted_client(organizations, admin_url_user):
+    """A fresh application and database pool, as after a process restart."""
+    settings = OIDCSettings(
+        issuer=ISSUER,
+        authorization_endpoint=ISSUER + "/authorize",
+        token_endpoint=ISSUER + "/token",
+        jwks_uri=ISSUER + "/keys",
+        client_id="synthetic-client",
+        client_secret="synthetic-test-only",
+        public_origin=ORIGIN,
+    )
+    runtime = role_engine(organizations.admin, "sentinel_runtime", admin_url_user)
+    app = create_app(OIDCClient(settings), organizations.store, runtime)
+    return TestClient(app, base_url=ORIGIN), runtime
+
+
+def test_engagement_stop_persists_blocks_work_and_resume_requires_reauthorization(
+    client, organizations
+):
+    engagement, revise, headers = approved_scope(client, organizations, "stoppable")
+    route = f"/v1/engagements/{engagement}"
+    pending = request_export(organizations, engagement, "before-stop")
+    decide_approval_route(client, organizations, "reviewer", pending.id)
+    with as_member(organizations, "lead") as (connection, _):
+        before = authorized_scope(connection, engagement)
+
+    with other_session(client, organizations, "analyst") as analyst:
+        assert (
+            client.post(
+                route + "/stop", json={"reason": "x"}, headers=analyst
+            ).status_code
+            == 403
+        )
+    no_csrf = {k: v for k, v in headers.items() if k != "X-CSRF-Token"}
+    assert (
+        client.post(route + "/stop", json={"reason": "x"}, headers=no_csrf).status_code
+        == 403
+    )
+    assert (
+        client.post(route + "/stop", json={"reason": " "}, headers=headers).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            route + "/resume", json={"reason": "x"}, headers=headers
+        ).status_code
+        == 409
+    )
+
+    stopped = client.post(
+        route + "/stop", json={"reason": "Client request"}, headers=headers
+    )
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["status"] == "stopped"
+    assert stopped.json()["stop_reason"] == "Client request"
+    again = client.post(route + "/stop", json={"reason": "Other"}, headers=headers)
+    assert again.json() == stopped.json()
+
+    restarted, runtime = restarted_client(organizations, "pn_test_api_restart_one")
+    try:
+        with restarted:
+            token, csrf = organizations.store.create_session(ISSUER, "lead")
+            restarted.cookies.set(
+                SESSION_COOKIE, token, domain="sentinel.example.test", path="/"
+            )
+            fresh = {**headers, "X-CSRF-Token": csrf}
+            assert denial(restarted, fresh, route) == "engagement_stopped"
+            assert restarted.get(route, headers=fresh).json()["status"] == "stopped"
+    finally:
+        runtime.dispose()
+
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ApprovalRejected) as used:
+            consume_approval(
+                connection,
+                approval_id=pending.id,
+                actor=organizations.people["lead"],
+                action=Action.EXPORT_REPORT,
+                inputs=EXPORT,
+                scope=before,
+            )
+        assert used.value.reason is ApprovalRejection.STOPPED
+    with pytest.raises(ScopeDenied):
+        with as_member(organizations, "lead") as (connection, _):
+            request_approval(
+                connection,
+                org_id=organizations.org,
+                requester=organizations.people["lead"],
+                scope=before,
+                action=Action.EXPORT_REPORT,
+                inputs=EXPORT,
+                summary="During stop",
+                lifetime=timedelta(hours=1),
+                idempotency_key="during-stop",
+            )
+    draft = revise(2).json()
+    assert decide(client, headers, draft, "approval").status_code == 409
+
+    resumed = client.post(
+        route + "/resume", json={"reason": "Cleared"}, headers=headers
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["status"] == "draft"
+    assert resumed.json()["stop_reason"] is None
+    assert resumed.json()["version"] == stopped.json()["version"] + 1
+    assert denial(client, headers, route) == "scope_revoked"
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ApprovalRejected) as stale:
+            consume_approval(
+                connection,
+                approval_id=pending.id,
+                actor=organizations.people["lead"],
+                action=Action.EXPORT_REPORT,
+                inputs=EXPORT,
+                scope=before,
+            )
+        assert stale.value.reason is ApprovalRejection.STALE_SCOPE
+
+    fresh_revision = revise(3).json()
+    assert decide(client, headers, fresh_revision, "approval").status_code == 200
+    assert client.get(route + "/authorization", headers=headers).status_code == 200
+
+    actions = [event["action"] for event in audit_page(client, organizations)]
+    assert "engagement.stopped" in actions and "engagement.resumed" in actions
+
+
+def test_global_stop_is_operator_only_durable_and_fails_closed(client, organizations):
+    engagement, revise, headers = approved_scope(client, organizations, "global")
+    route = f"/v1/engagements/{engagement}"
+    with as_member(organizations, "lead") as (connection, _):
+        assert not global_stop_active(connection)
+        with pytest.raises(ProgrammingError) as denied, connection.begin_nested():
+            connection.execute(update(GlobalControl).values(stopped=True))
+        assert denied.value.orig.sqlstate == "42501"
+        assert connection.execute(select(GlobalControl.stopped)).scalar_one() is False
+
+    try:
+        with organizations.admin.begin() as connection:
+            set_global_stop(
+                connection, stopped=True, operator="synthetic-operator", reason="Drill"
+            )
+        assert denial(client, headers, route) == "global_stop"
+        draft = revise(2).json()
+        assert decide(client, headers, draft, "approval").status_code == 409
+        stopped = client.post(
+            route + "/stop", json={"reason": "local"}, headers=headers
+        )
+        assert stopped.status_code == 200
+        blocked = client.post(route + "/resume", json={"reason": "x"}, headers=headers)
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "global stop is active"
+
+        restarted, runtime = restarted_client(organizations, "pn_test_api_restart_two")
+        try:
+            with restarted:
+                token, csrf = organizations.store.create_session(ISSUER, "lead")
+                restarted.cookies.set(
+                    SESSION_COOKIE, token, domain="sentinel.example.test", path="/"
+                )
+                assert (
+                    denial(restarted, {**headers, "X-CSRF-Token": csrf}, route)
+                    == "global_stop"
+                )
+        finally:
+            runtime.dispose()
+    finally:
+        with organizations.admin.begin() as connection:
+            set_global_stop(
+                connection, stopped=False, operator="synthetic-operator", reason="Done"
+            )
+
+    with organizations.admin.connect() as connection:
+        history = connection.execute(
+            select(GlobalControlEvent.stopped, GlobalControlEvent.changed_by).order_by(
+                GlobalControlEvent.id
+            )
+        ).all()
+        assert [tuple(row) for row in history[-2:]] == [
+            (True, "synthetic-operator"),
+            (False, "synthetic-operator"),
+        ]
+        connection.rollback()
+        for statement in (
+            update(GlobalControlEvent).values(changed_by="erased"),
+            delete(GlobalControlEvent),
+            delete(GlobalControl),
+        ):
+            with pytest.raises(IntegrityError), connection.begin():
+                connection.execute(statement)
+        with pytest.raises(ValueError):
+            set_global_stop(connection, stopped=True, operator="op", reason=" ")
+        with pytest.raises(IntegrityError), connection.begin():
+            connection.execute(update(GlobalControl).values(stopped=True, reason=" "))
+        with pytest.raises(ValueError):
+            set_global_stop(connection, stopped=True, operator=" ", reason="x")
+
+        with connection.begin() as transaction:
+            connection.execute(
+                text("ALTER TABLE sentinel.global_controls DISABLE TRIGGER USER")
+            )
+            connection.execute(delete(GlobalControl))
+            assert global_stop_active(connection) is True
+            transaction.rollback()
+
+
+def test_operator_command_reports_and_changes_global_stop(organizations, capsys):
+    # Uses the administrative DATABASE_URL_FILE that scripts/check-db.sh provides.
+    assert controls_main(["status"]) == 0
+    assert capsys.readouterr().out.strip() == "global stop: inactive"
+    try:
+        assert controls_main(["stop", "--operator", "op", "--reason", "drill"]) == 0
+        assert capsys.readouterr().out.strip() == "global stop: ACTIVE"
+    finally:
+        assert controls_main(["resume", "--operator", "op", "--reason", "done"]) == 0
+    assert capsys.readouterr().out.strip() == "global stop: inactive"

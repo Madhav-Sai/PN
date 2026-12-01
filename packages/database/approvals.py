@@ -13,7 +13,12 @@ from sqlalchemy.engine import Connection, RowMapping
 
 from packages.database.audit import record_event
 from packages.database.models import Approval
-from packages.database.scope_authorization import AuthorizedScope
+from packages.database.scope_authorization import (
+    AuthorizedScope,
+    ScopeDenial,
+    ScopeDenied,
+    authorized_scope,
+)
 from packages.domain.identity import (
     ApprovalId,
     ApprovalStatus,
@@ -36,6 +41,7 @@ class ApprovalRejection(StrEnum):
     ACTION_CHANGED = "approval_action_changed"
     INPUT_CHANGED = "approval_input_changed"
     STALE_SCOPE = "approval_stale_scope"
+    STOPPED = "approval_engagement_stopped"
 
 
 class ApprovalRejected(Exception):
@@ -101,6 +107,10 @@ def request_approval(
     """Record a pending request. Expiry never outlives the scope or MAX_LIFETIME."""
     if not timedelta(0) < lifetime <= MAX_LIFETIME:
         raise ValueError("approval lifetime must be positive and at most 7 days")
+    # Recheck at the boundary: a stop or newer scope since the caller loaded it wins.
+    current = authorized_scope(connection, scope.engagement_id)
+    if current.scope_revision_id != scope.scope_revision_id:
+        raise ApprovalRejected(ApprovalRejection.STALE_SCOPE)
     digest = input_hash(action, inputs)
     now = connection.execute(select(func.now())).scalar_one()
     expires_at = min(now + lifetime, scope.expires_at)
@@ -212,25 +222,32 @@ def consume_approval(
     The conditional update is atomic, so concurrent attempts cannot both succeed.
     """
     digest = input_hash(action, inputs)
-    row = (
-        connection.execute(
-            update(Approval)
-            .where(
-                Approval.id == approval_id,
-                Approval.status == ApprovalStatus.GRANTED,
-                Approval.requested_by == actor,
-                Approval.action == action.value,
-                Approval.input_hash == digest,
-                Approval.engagement_id == scope.engagement_id,
-                Approval.scope_revision_id == scope.scope_revision_id,
-                Approval.expires_at > func.now(),
+    denial: ScopeDenial | None = None
+    try:
+        current = authorized_scope(connection, scope.engagement_id)
+    except ScopeDenied as denied:
+        denial = denied.reason
+    row = None
+    if denial is None and current.scope_revision_id == scope.scope_revision_id:
+        row = (
+            connection.execute(
+                update(Approval)
+                .where(
+                    Approval.id == approval_id,
+                    Approval.status == ApprovalStatus.GRANTED,
+                    Approval.requested_by == actor,
+                    Approval.action == action.value,
+                    Approval.input_hash == digest,
+                    Approval.engagement_id == scope.engagement_id,
+                    Approval.scope_revision_id == scope.scope_revision_id,
+                    Approval.expires_at > func.now(),
+                )
+                .values(status=ApprovalStatus.CONSUMED, consumed_at=func.now())
+                .returning(*FIELDS)
             )
-            .values(status=ApprovalStatus.CONSUMED, consumed_at=func.now())
-            .returning(*FIELDS)
+            .mappings()
+            .one_or_none()
         )
-        .mappings()
-        .one_or_none()
-    )
     if row is not None:
         record = _record(row)
         assert record is not None
@@ -244,21 +261,25 @@ def consume_approval(
         )
         return record
 
-    current = get_approval(connection, approval_id)
-    if current is None:
+    existing = get_approval(connection, approval_id)
+    if existing is None:
         raise ApprovalRejected(ApprovalRejection.UNAVAILABLE)
-    if current.status is ApprovalStatus.CONSUMED:
+    if existing.status is ApprovalStatus.CONSUMED:
         raise ApprovalRejected(ApprovalRejection.REPLAYED)
-    if current.status is not ApprovalStatus.GRANTED:
+    if existing.status is not ApprovalStatus.GRANTED:
         raise ApprovalRejected(ApprovalRejection.NOT_GRANTED)
-    if current.requested_by != actor:
+    if existing.requested_by != actor:
         raise ApprovalRejected(ApprovalRejection.WRONG_REQUESTER)
-    if current.action != action.value:
+    if existing.action != action.value:
         raise ApprovalRejected(ApprovalRejection.ACTION_CHANGED)
-    if current.input_hash != digest:
+    if existing.input_hash != digest:
         raise ApprovalRejected(ApprovalRejection.INPUT_CHANGED)
+    if denial in {ScopeDenial.ENGAGEMENT_STOPPED, ScopeDenial.GLOBAL_STOP}:
+        raise ApprovalRejected(ApprovalRejection.STOPPED)
     if (
-        current.engagement_id != scope.engagement_id
+        denial is not None
+        or existing.engagement_id != scope.engagement_id
+        or existing.scope_revision_id != scope.scope_revision_id
         or current.scope_revision_id != scope.scope_revision_id
     ):
         raise ApprovalRejected(ApprovalRejection.STALE_SCOPE)

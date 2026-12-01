@@ -6,20 +6,22 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from packages.auth.store import AuthStore
 from packages.database.audit import record_event
-from packages.database.models import Engagement
+from packages.database.controls import global_stop_active
+from packages.database.models import Engagement, ScopeRevision
 from packages.domain.identity import (
     AssessmentType,
     EngagementId,
     EngagementStatus,
     OrganizationId,
+    ScopeRevisionStatus,
 )
 from packages.domain.permissions import Permission
 
@@ -40,6 +42,8 @@ DRAFT_FIELDS = (
     Engagement.status,
     Engagement.version,
     Engagement.created_at,
+    Engagement.stopped_at,
+    Engagement.stop_reason,
 )
 
 
@@ -59,6 +63,16 @@ class EngagementSummary(BaseModel):
     status: EngagementStatus
     version: int
     created_at: datetime
+    stopped_at: datetime | None = None
+    stop_reason: str | None = None
+
+
+class ControlInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+    ]
 
 
 def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
@@ -152,4 +166,151 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 )
             return EngagementSummary.model_validate(row)
 
+    @router.post("/{engagement_id}/stop")
+    def stop(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        body: ControlInput,
+        org_id: OrgHeader,
+    ) -> EngagementSummary:
+        """Durably stop new work. Takes effect for every later authorization check."""
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.CONTROL_ENGAGEMENT,
+            csrf_origin=origin,
+        ) as (connection, access, principal):
+            current = locked_engagement(connection, engagement_id)
+            if current["status"] == EngagementStatus.STOPPED:
+                return EngagementSummary.model_validate(current)
+            if current["status"] == EngagementStatus.CLOSED:
+                raise HTTPException(
+                    409, "engagement is closed", headers=PRIVATE_HEADERS
+                )
+            row = (
+                connection.execute(
+                    update(Engagement)
+                    .where(Engagement.id == engagement_id)
+                    .values(
+                        status=EngagementStatus.STOPPED,
+                        stop_flag=True,
+                        stopped_by=principal.id,
+                        stopped_at=func.now(),
+                        stop_reason=body.reason,
+                        version=Engagement.version + 1,
+                    )
+                    .returning(*DRAFT_FIELDS)
+                )
+                .mappings()
+                .one()
+            )
+            record_event(
+                connection,
+                org_id=access.org_id,
+                actor=principal.id,
+                action="engagement.stopped",
+                object_type="engagement",
+                object_id=engagement_id,
+                object_revision=row["version"],
+                reason=body.reason,
+            )
+            return EngagementSummary.model_validate(row)
+
+    @router.post("/{engagement_id}/resume")
+    def resume(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        body: ControlInput,
+        org_id: OrgHeader,
+    ) -> EngagementSummary:
+        """Clear a stop. Every approved scope is revoked, forcing a fresh authorization."""
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.CONTROL_ENGAGEMENT,
+            csrf_origin=origin,
+        ) as (connection, access, principal):
+            current = locked_engagement(connection, engagement_id)
+            if current["status"] != EngagementStatus.STOPPED:
+                raise HTTPException(
+                    409, "engagement is not stopped", headers=PRIVATE_HEADERS
+                )
+            if global_stop_active(connection):
+                raise HTTPException(
+                    409, "global stop is active", headers=PRIVATE_HEADERS
+                )
+            revoked = connection.execute(
+                update(ScopeRevision)
+                .where(
+                    ScopeRevision.engagement_id == engagement_id,
+                    ScopeRevision.status == ScopeRevisionStatus.APPROVED,
+                )
+                .values(status=ScopeRevisionStatus.REVOKED, revoked_by=principal.id)
+                .returning(ScopeRevision.id, ScopeRevision.revision)
+            ).all()
+            for scope in revoked:
+                record_event(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    action="scope.revoked",
+                    object_type="scope_revision",
+                    object_id=scope.id,
+                    object_revision=scope.revision,
+                    reason="engagement resumed; fresh authorization required",
+                )
+            row = (
+                connection.execute(
+                    update(Engagement)
+                    .where(Engagement.id == engagement_id)
+                    .values(
+                        status=EngagementStatus.DRAFT,
+                        stop_flag=False,
+                        stopped_by=None,
+                        stopped_at=None,
+                        stop_reason=None,
+                        version=Engagement.version + 1,
+                    )
+                    .returning(*DRAFT_FIELDS)
+                )
+                .mappings()
+                .one()
+            )
+            record_event(
+                connection,
+                org_id=access.org_id,
+                actor=principal.id,
+                action="engagement.resumed",
+                object_type="engagement",
+                object_id=engagement_id,
+                object_revision=row["version"],
+                reason=body.reason,
+            )
+            return EngagementSummary.model_validate(row)
+
     return router
+
+
+def locked_engagement(
+    connection: Connection, engagement_id: EngagementId
+) -> RowMapping:
+    row = (
+        connection.execute(
+            select(*DRAFT_FIELDS)
+            .where(Engagement.id == engagement_id)
+            .with_for_update()
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(404, "engagement unavailable", headers=PRIVATE_HEADERS)
+    return row

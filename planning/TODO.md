@@ -102,6 +102,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-14 — Implement global and engagement stop flags**
   - Dependency: M1-13
   - Acceptance: Stop persists across restart; new tasks rejected.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-15 — Run security gate G1**
   - Dependency: M1-14
