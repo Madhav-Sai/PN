@@ -54,6 +54,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-01 — Define domain IDs and typed status enums**
   - Dependency: M0-09
   - Acceptance: Schema tests reject invalid states and IDs.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-02 — Initialize Postgres and migrations**
   - Dependency: M1-01

@@ -122,3 +122,10 @@ Open inventory inputs include OS version, available RAM, disk capacity and free 
 | Development service boot and published ports | The three Compose services were healthy in Codex Cloud. PostgreSQL and FastAPI ran on an internal network. The only published port was the web shell on `127.0.0.1:3000`. |
 
 G0 remains open for independent Claude Code review and the owner milestone decision. Physical hardware qualification and hosted GitHub branch protection remain tracked separately. The M1 tasks remain unstarted.
+
+## 2026-12-01 — M1-01 ownership
+
+- Codex, `main`, base `242da7e`. The owner directed continued implementation from the verified foundation. G0 sign-off and independent review remain open.
+- Add validated domain IDs and string enums for the M1 security objects. Verify valid IDs and states round-trip and malformed IDs and unknown states are rejected.
+- Added canonical UUID validation and typed IDs for organizations, users, engagements and scope revisions. Added typed status and human membership values for M1.
+- `uv run --locked pytest tests/test_domain_identity.py` passed all 16 cases. `scripts/check.sh` exited 0 with 25 passing tests and clean lint and type checks. M1-02 is next.

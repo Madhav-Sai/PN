@@ -9,3 +9,4 @@
 - M0-07 adds the versioned network fixture, expected review and rejection outcomes, and integrity tests.
 - M0-08 adds GitHub Actions for clean-checkout builds, tests and secret scanning with a verified negative test.
 - M0-09 documents the clean developer setup and records the G0 foundation evidence for review.
+- M1-01 adds validated UUID identifiers and typed identity, membership and engagement states.
