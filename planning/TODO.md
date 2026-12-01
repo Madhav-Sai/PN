@@ -173,6 +173,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-13 — Implement redaction with restricted preview**
   - Dependency: M2-12
   - Acceptance: Known token/secret fixtures masked; ambiguity flagged.
+  - Status: Verified, awaiting review
 
 - [ ] **M2-14 — Create artifact access/download endpoint**
   - Dependency: M2-13

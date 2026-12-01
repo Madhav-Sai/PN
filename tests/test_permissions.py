@@ -19,6 +19,7 @@ EXPECTED = {
         "upload_artifact",
         "read_artifact",
         "import_artifact",
+        "redact_artifact",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {"read_organization", "decide_approval"},

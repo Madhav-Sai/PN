@@ -4,6 +4,7 @@ import hashlib
 import io
 from datetime import datetime
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -28,6 +29,7 @@ from packages.database.imports import (
     prepare_import,
     record_import,
 )
+from packages.database.redactions import create_redaction, restricted_preview
 from packages.domain.identity import (
     ArtifactId,
     ArtifactSource,
@@ -69,6 +71,20 @@ class ImportResult(BaseModel):
     observations: int
     aliases: int
     reason: str | None
+
+
+class RedactionResult(BaseModel):
+    original_id: ArtifactId
+    derived_id: UUID | None
+    report: dict[str, Any]
+
+
+class PreviewResult(BaseModel):
+    derived_id: UUID
+    content: str
+    truncated: bool
+    ambiguous: bool
+    report: dict[str, Any]
 
 
 STATUS = {
@@ -365,6 +381,68 @@ def artifacts_router(
                 headers=PRIVATE_HEADERS,
             ) from None
         return ImportResult.model_validate(summary, from_attributes=True)
+
+    @router.post("/v1/artifacts/{artifact_id}/redactions")
+    def redaction(
+        request: Request,
+        response: Response,
+        artifact_id: ArtifactId,
+        org_id: OrgHeader,
+    ) -> RedactionResult:
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.REDACT_ARTIFACT,
+                csrf_origin=origin,
+            ) as (connection, _, principal):
+                outcome = create_redaction(
+                    connection, objects, artifact_id, principal.id
+                )
+        except ArtifactUnavailable:
+            raise HTTPException(
+                404, "artifact unavailable", headers=PRIVATE_HEADERS
+            ) from None
+        except StorageError:
+            raise HTTPException(
+                409,
+                {"detail": "redaction refused", "code": "artifact_integrity_failure"},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return RedactionResult.model_validate(outcome, from_attributes=True)
+
+    @router.get("/v1/artifacts/{artifact_id}/preview")
+    def preview(
+        request: Request,
+        response: Response,
+        artifact_id: ArtifactId,
+        org_id: OrgHeader,
+    ) -> PreviewResult:
+        """Only redacted text is ever previewed. The original is not returned here."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request, store, engine, org_id, Permission.READ_ARTIFACT
+            ) as (connection, _, _):
+                result = restricted_preview(connection, objects, artifact_id)
+        except ArtifactUnavailable:
+            raise HTTPException(
+                404, "artifact unavailable", headers=PRIVATE_HEADERS
+            ) from None
+        except StorageError:
+            raise HTTPException(
+                409, "redacted copy failed verification", headers=PRIVATE_HEADERS
+            ) from None
+        if result is None:
+            raise HTTPException(
+                409,
+                {"detail": "no redacted copy", "code": "redaction_required"},
+                headers=PRIVATE_HEADERS,
+            )
+        return PreviewResult.model_validate(result, from_attributes=True)
 
     @router.get("/v1/artifacts/{artifact_id}")
     def metadata(

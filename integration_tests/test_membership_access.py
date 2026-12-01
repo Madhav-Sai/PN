@@ -2951,3 +2951,152 @@ def test_original_changed_during_parsing_aborts_the_whole_import(
             ).all()
             == []
         )
+
+
+# --- M2-13 redaction and restricted preview ---------------------------------
+
+
+def test_redaction_masks_known_secrets_flags_ambiguity_and_keeps_original(
+    upload_client, organizations, artifact_store
+):
+    from tests.test_redaction import AWS, BEARER, GITHUB, KEY_BODY, PEM, RANDOM
+
+    engagement, _, headers = approved_scope(upload_client, organizations, "redaction")
+    note = "\n".join(
+        [
+            "Observed on 192.0.2.10:443",
+            f"AWS_ACCESS_KEY_ID={AWS}",
+            f"token: {GITHUB}",
+            PEM,
+            f"Authorization: Bearer {BEARER}",
+            f"unknown blob {RANDOM}",
+        ]
+    )
+    created = upload_client.post(
+        f"/v1/engagements/{engagement}/notes", json={"text": note}, headers=headers
+    )
+    artifact_id = created.json()["id"]
+    route = f"/v1/artifacts/{artifact_id}"
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+
+    early = upload_client.get(route + "/preview", headers=plain)
+    assert early.status_code == 409
+    assert early.json()["detail"]["code"] == "redaction_required"
+
+    response = upload_client.post(route + "/redactions", headers=plain)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    report = body["report"]
+    assert (
+        report["masked"] == 4 and report["flagged"] == 1 and report["ambiguous"] is True
+    )
+    assert {hit["kind"] for hit in report["hits"]} == {
+        "aws_access_key_id",
+        "github_token",
+        "private_key",
+        "authorization_header",
+        "high_entropy_string",
+    }
+    for secret in (AWS, GITHUB, KEY_BODY, BEARER, RANDOM):
+        assert secret not in response.text
+    assert upload_client.post(route + "/redactions", headers=plain).json() == body
+
+    preview = upload_client.get(route + "/preview", headers=plain)
+    assert preview.status_code == 200
+    content = preview.json()["content"]
+    for secret in (AWS, GITHUB, KEY_BODY, BEARER, RANDOM):
+        assert secret not in preview.text
+    assert "Observed on 192.0.2.10:443" in content
+    assert "[REDACTED:private_key]" in content and "[FLAGGED:review]" in content
+    assert preview.json()["ambiguous"] is True and preview.json()["truncated"] is False
+
+    with as_member(organizations, "lead") as (connection, _):
+        original, original_bytes = read_artifact(
+            connection, artifact_store, UUID(artifact_id)
+        )
+        derived, derived_bytes = read_artifact(
+            connection, artifact_store, UUID(body["derived_id"])
+        )
+        link = connection.execute(
+            select(ArtifactDerivative).where(
+                ArtifactDerivative.derived_artifact_id == UUID(body["derived_id"])
+            )
+        ).one()
+    assert original_bytes == note.encode()
+    assert (
+        original.sha256
+        == hashlib.sha256(note.encode()).hexdigest()
+        == link.original_sha256
+    )
+    assert (link.reason, link.tool, link.details["ambiguous"]) == (
+        "redaction",
+        "pn-redactor",
+        True,
+    )
+    # The derived copy keeps the flagged string for the reviewer; only the preview hides it.
+    assert RANDOM.encode() in derived_bytes and AWS.encode() not in derived_bytes
+    assert derived.source is ArtifactSource.DERIVED
+
+    events = audit_page(upload_client, organizations)
+    redacted = [e for e in events if e["action"] == "artifact.redacted"]
+    assert len(redacted) == 1
+    assert all(
+        secret not in json.dumps(events) for secret in (AWS, GITHUB, BEARER, RANDOM)
+    )
+
+
+def test_redaction_refuses_unsupported_derived_and_unauthorized_requests(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "redaction-guard"
+    )
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    image = uploaded(upload_client, headers, engagement, PNG_WITH_TEXT, "image/png")
+    result = upload_client.post(f"/v1/artifacts/{image}/redactions", headers=plain)
+    assert result.status_code == 200
+    assert result.json()["derived_id"] is None
+    assert result.json()["report"]["unsupported"] == "binary_media_type"
+    assert (
+        upload_client.get(f"/v1/artifacts/{image}/preview", headers=plain).status_code
+        == 409
+    )
+
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    with as_member(organizations, "lead") as (connection, _):
+        derived = connection.scalar(
+            select(ArtifactDerivative.derived_artifact_id).where(
+                ArtifactDerivative.original_artifact_id == UUID(xml)
+            )
+        )
+    assert (
+        upload_client.post(
+            f"/v1/artifacts/{derived}/redactions", headers=plain
+        ).status_code
+        == 404
+    )
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        plain_analyst = {k: v for k, v in analyst.items() if k != "Idempotency-Key"}
+        assert (
+            upload_client.post(
+                f"/v1/artifacts/{xml}/redactions", headers=plain_analyst
+            ).status_code
+            == 403
+        )
+    foreign_lead(organizations)
+    with other_session(upload_client, organizations, "foreign-lead") as foreign:
+        own = {
+            **{k: v for k, v in foreign.items() if k != "Idempotency-Key"},
+            "X-Organization-ID": str(organizations.unrelated),
+        }
+        assert (
+            upload_client.post(
+                f"/v1/artifacts/{xml}/redactions", headers=own
+            ).status_code
+            == 404
+        )
+        assert (
+            upload_client.get(f"/v1/artifacts/{xml}/preview", headers=own).status_code
+            == 404
+        )

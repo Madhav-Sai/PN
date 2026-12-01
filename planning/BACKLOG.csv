@@ -35,7 +35,7 @@ M2-09,M2,P0,M2-08,Normalize scoped assets and aliases,Duplicate observations pre
 M2-10,M2,P0,M2-09,Normalize services and relationships,Ports/protocols correct; conflicting labels retained.,"Verified, awaiting review",0013_services migration; services and relationships in packages/database/imports.py; service_labels; 3 PostgreSQL-backed tests
 M2-11,M2,P0,M2-10,Quarantine out-of-scope observations,No automatic scope expansion; review status visible.,"Verified, awaiting review",0014_asset_scope migration (database-computed scope status and review); reclassification on scope changes; 3 PostgreSQL-backed tests incl. 18-address policy cross-check
 M2-12,M2,P0,M2-11,Add immutable originals and derived records,Original hash unchanged after parsing/redaction.,"Verified, awaiting review",0015_artifact_derivatives migration; store_derivative; normalized output stored per import; 3 PostgreSQL-backed tests
-M2-13,M2,P0,M2-12,Implement redaction with restricted preview,Known token/secret fixtures masked; ambiguity flagged.,Not started,
+M2-13,M2,P0,M2-12,Implement redaction with restricted preview,Known token/secret fixtures masked; ambiguity flagged.,"Verified, awaiting review",packages/domain/redaction.py; packages/database/redactions.py; 0016 migration; redaction/preview API; 19 unit and 2 PostgreSQL-backed tests
 M2-14,M2,P0,M2-13,Create artifact access/download endpoint,Cross-tenant and expired access denied.,Not started,
 M2-15,M2,P0,M2-14,Implement parser error and retry behavior,Truncated input never reported as complete.,Not started,
 M2-16,M2,P0,M2-15,Build inventory list/detail API,"Pagination, filters and source timestamps tested.",Not started,

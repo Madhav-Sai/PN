@@ -195,6 +195,7 @@ def store_derivative(
     tool_version: str,
     reason: str,
     actor: UserId,
+    details: dict[str, object] | None = None,
 ) -> ArtifactRecord:
     """Store a derived artifact and link it. The original is re-verified first, unchanged."""
     _, current = read_artifact(connection, store, original.id)
@@ -229,6 +230,7 @@ def store_derivative(
             reason=reason,
             original_sha256=original.sha256,
             created_by=actor,
+            details=details,
         )
     )
     return get_artifact(connection, derived.id)
