@@ -64,6 +64,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-03 — Create org/user/membership schema**
   - Dependency: M1-02
   - Acceptance: Unique membership and role constraints enforced.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-04 — Integrate OIDC and session handling**
   - Dependency: M1-03

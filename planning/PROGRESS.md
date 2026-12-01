@@ -137,3 +137,11 @@ G0 remains open for independent Claude Code review and the owner milestone decis
 - Added the PostgreSQL URL configuration, pinned SQLAlchemy/Alembic/psycopg dependencies and initial schema migration. SQLAlchemy and Alembic report MIT licenses. Psycopg reports LGPL-3.0-only.
 - `scripts/check-db.sh` exited 0. A fresh PostgreSQL 17 database upgraded from empty, downgraded to base and upgraded again, with each revision and schema verified. The disposable container used a random password and a dynamically assigned loopback port. The development database stayed separate.
 - `scripts/check.sh` exited 0 with 27 passing unit tests. The new CI step runs the PostgreSQL regression on clean checkouts. Next task is M1-03.
+
+## 2026-12-01 — M1-03 ownership
+
+- Codex, `main`, base `f2c3e8a`. M1-02 is locally verified.
+- Add organization, user and membership models and migrations. Test the unique membership key, permitted roles and identity constraints against PostgreSQL.
+- Migration `0002_identity` adds organizations, users and memberships with UUID keys. Memberships enforce one role per organization/user pair. OIDC identity is unique by issuer and subject.
+- `scripts/check-db.sh` exited 0 with all 5 integration tests passing. PostgreSQL rejected a duplicate membership, invalid role, dangling user reference, duplicate OIDC identity and non-ASCII subject. SQLAlchemy metadata matched the Alembic schema.
+- `scripts/check.sh` exited 0 with 27 passing unit tests and clean lint and type checks. M1-04 is next.

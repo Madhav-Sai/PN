@@ -2,6 +2,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from packages.database.connection import database_url
+from packages.database.models import Base
 
 
 def run_migrations() -> None:
@@ -15,7 +16,14 @@ def run_migrations() -> None:
     engine = create_engine(url, poolclass=pool.NullPool)
     try:
         with engine.connect() as connection:
-            context.configure(connection=connection)
+            context.configure(
+                connection=connection,
+                target_metadata=Base.metadata,
+                include_schemas=True,
+                include_name=lambda name, type_, _: (
+                    type_ != "schema" or name == "sentinel"
+                ),
+            )
             with context.begin_transaction():
                 context.run_migrations()
     finally:

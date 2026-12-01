@@ -11,3 +11,4 @@
 - M0-09 documents the clean developer setup and records the G0 foundation evidence for review.
 - M1-01 adds validated UUID identifiers and typed identity, membership and engagement states.
 - M1-02 adds pinned PostgreSQL migrations and a real upgrade and rollback check against a disposable PostgreSQL 17 database.
+- M1-03 creates the PostgreSQL organization, user and membership schema and verifies its constraints.

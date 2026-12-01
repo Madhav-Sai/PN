@@ -1,0 +1,103 @@
+"""Persistence models for organizations and human identities."""
+
+from datetime import datetime
+from enum import StrEnum
+from uuid import uuid4
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    MetaData,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from packages.domain.identity import (
+    MembershipRole,
+    OrganizationStatus,
+    OrganizationUUID,
+    UserStatus,
+    UserUUID,
+)
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(schema="sentinel")
+
+
+def constrained_enum(enum_type: type[StrEnum], name: str) -> Enum:
+    return Enum(
+        enum_type,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        validate_strings=True,
+        values_callable=lambda members: [member.value for member in members],
+    )
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> ''", name="ck_organization_name_present"),
+    )
+
+    id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), primary_key=True, default=uuid4
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[OrganizationStatus] = mapped_column(
+        constrained_enum(OrganizationStatus, "ck_organization_status"),
+        server_default="active",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_user_oidc_identity"),
+        CheckConstraint("btrim(oidc_issuer) <> ''", name="ck_user_oidc_issuer_present"),
+        CheckConstraint(
+            "char_length(oidc_subject) > 0 AND octet_length(oidc_subject) = char_length(oidc_subject)",
+            name="ck_user_oidc_subject_ascii",
+        ),
+        CheckConstraint(
+            "btrim(display_name) <> ''", name="ck_user_display_name_present"
+        ),
+    )
+
+    id: Mapped[UserUUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    oidc_issuer: Mapped[str] = mapped_column(String(512))
+    oidc_subject: Mapped[str] = mapped_column(String(255))
+    display_name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[UserStatus] = mapped_column(
+        constrained_enum(UserStatus, "ck_user_status"), server_default="active"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id"), primary_key=True
+    )
+    user_id: Mapped[UserUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id"), primary_key=True, index=True
+    )
+    role: Mapped[MembershipRole] = mapped_column(
+        constrained_enum(MembershipRole, "ck_membership_role")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

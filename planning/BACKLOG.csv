@@ -10,7 +10,7 @@ M0-08,M0,P0,M0-07,Configure CI and secret scanning,CI succeeds on clean checkout
 M0-09,M0,P0,M0-08,Write developer setup and ADR template,Second clean setup documented; G0 evidence recorded.,"Verified, awaiting review",docs/DEVELOPMENT.md and docs/adr/TEMPLATE.md; clean setup and G0 evidence in planning/PROGRESS.md
 M1-01,M1,P0,M0-09,Define domain IDs and typed status enums,Schema tests reject invalid states and IDs.,"Verified, awaiting review",packages/domain/identity.py; sixteen domain schema tests passed
 M1-02,M1,P0,M1-01,Initialize Postgres and migrations,Empty DB migrates and migration rollback tested.,"Verified, awaiting review","alembic.ini, migrations/versions/0001_schema.py and scripts/check-db.sh; PostgreSQL upgrade, rollback and upgrade passed"
-M1-03,M1,P0,M1-02,Create org/user/membership schema,Unique membership and role constraints enforced.,Not started,
+M1-03,M1,P0,M1-02,Create org/user/membership schema,Unique membership and role constraints enforced.,"Verified, awaiting review","0002_identity migration; PostgreSQL verified unique membership, role and foreign key constraints"
 M1-04,M1,P0,M1-03,Integrate OIDC and session handling,"Login/logout, expired session and CSRF tests pass.",Not started,
 M1-05,M1,P0,M1-04,Implement role matrix,Each role can only use intended endpoints.,Not started,
 M1-06,M1,P0,M1-05,Implement tenant transaction context and RLS,Cross-tenant reads/writes blocked with runtime DB role.,Not started,
