@@ -467,3 +467,24 @@ Next task after the G1 decision: M2-01.
   - Reads need `read_inventory` (lead) and are tenant- and engagement-scoped by RLS.
 - Tests: `scripts/check-db.sh` passed 100, including 2 new. Four pages of one walk all assets without duplicates. Scope, review, port and protocol filters give the expected sets, and bad filters give 422. The detail shows services in order, the Example Gateway label, the source time `2026-01-15T10:00:01Z` from the Nmap host start, the locator, the parser version, the current observation and aliases. The review acknowledges once, leaves the asset out of scope and is audited. Re-review and in-scope review give 409, extra fields 422 and no CSRF 403. Analyst 403, foreign tenant 404 and an unknown asset 404. `scripts/check.sh` exited 0.
 - Next task: M2-17 G2 gate with golden fixtures.
+
+## G2 evidence gate — 2026-12-01 (M2-17, Claude Code)
+
+`test_g2_golden_fixtures_end_to_end` drives the whole M2 path through the HTTP API against PostgreSQL: approve scope, upload, import in the sandbox, list and detail, rejection and download hashing.
+
+| G2 criterion | Observed result |
+|---|---|
+| Fixture import yields expected assets/services | The synthetic network fixture under its own `engagement.json` scope gave 3 assets and 4 observations, and each expected service in `expected.json` carried exactly the expected observation IDs (192.0.2.10 tcp/443 kept both observations). The Nmap golden fixture gave exactly the 5 observations in `fixtures/nmap/v1/expected.json`, complete. |
+| Out-of-scope data quarantined | 198.51.100.20 is `out_of_scope`/`pending`, and its observation is kept with provenance, not added to scope. Scope revisions are unchanged by imports (M2-11 tests). |
+| Invalid XML and oversized uploads blocked | An entity-declaring XML upload was refused at upload (422 `xml_entity_declaration`). Structurally broken Nmap XML was rejected at import (`invalid_input: invalid_xml`). An oversized upload returned 413. M2-02, M2-05 and M2-15 tests add XXE/DTD, truncation and streamed-oversize coverage. |
+| Original hash unchanged | For the summary, invalid-port and Nmap artifacts, the recorded hash, the bytes read back and the on-disk file all equal the pinned `SHA256SUMS` after parsing (and redaction, M2-12/M2-13). |
+| Parser failures visible | The invalid-port artifact is `rejected` with `port_out_of_range` in its `state_reason`, an `invalid_input` attempt and an `artifact.import_failed` audit event. Retryable failures and the retry limit are visible (M2-15). |
+
+Verification: `scripts/check.sh` exited 0 (302 unit tests), `scripts/check-db.sh` passed 101 and `scripts/check-parser-isolation.sh` passed.
+
+Gate status: G2 evidence is recorded. Open items:
+1. M2-07 and M2-08 are blocked on ScanRunner output.
+2. A second independent review (R1–R7 fixes and M2-13 to M2-16) is running.
+3. Hosted CI has not run on this branch, because the workflow triggers only for `main` and pull requests.
+
+With the owner's standing direction, work continues to M3.

@@ -181,6 +181,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-17 — Run G2 with golden fixtures**
   - Dependency: M2-16
   - Acceptance: Counts, hash integrity, malformed input and quarantine verified.
+  - Status: Verified, awaiting review
 
 ## M3
 

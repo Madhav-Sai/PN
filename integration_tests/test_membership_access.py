@@ -3769,3 +3769,153 @@ def test_scope_review_acknowledges_without_bringing_assets_into_scope(
             == 404
         )
     assert upload_client.get(f"/v1/assets/{uuid4()}", headers=plain).status_code == 404
+
+
+# --- M2-17 G2 evidence gate with golden fixtures ------------------------------
+
+NETWORK_DIR = ROOT_DIR / "fixtures/network/v1"
+NMAP_DIR = ROOT_DIR / "fixtures/nmap/v1"
+
+
+def manifest(directory):
+    return {
+        path: digest
+        for digest, path in (
+            line.split("  ", 1)
+            for line in (directory / "SHA256SUMS").read_text().splitlines()
+        )
+    }
+
+
+def test_g2_golden_fixtures_end_to_end(upload_client, organizations, artifact_store):
+    headers = draft_session(upload_client, organizations, "lead")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    fixture_scope = json.loads((NETWORK_DIR / "engagement.json").read_text())
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "g2-golden", tuple(fixture_scope["scoped_targets"])
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+
+    # 1. Synthetic network fixture: counts, duplicate observations, quarantine.
+    summary_id = uploaded(
+        upload_client, headers, engagement, SYNTHETIC_FIXTURE, "application/json"
+    )
+    imported = run_import(
+        upload_client, headers, summary_id, "synthetic_network_v1"
+    ).json()
+    assert (imported["state"], imported["complete"]) == ("accepted", True)
+    assert (imported["assets"], imported["observations"]) == (3, 4)
+
+    expected = json.loads((NETWORK_DIR / "expected.json").read_text())
+    listing = upload_client.get(
+        f"/v1/engagements/{engagement}/assets", headers=plain
+    ).json()["items"]
+    by_ip = {item["canonical_identifier"]: item for item in listing}
+    for asset in expected["inventory"]:
+        item = by_ip[asset["asset"]]
+        assert item["scope_status"] == "in_scope"
+        detail = upload_client.get(f"/v1/assets/{item['id']}", headers=plain).json()
+        for service in asset["services"]:
+            (match,) = [
+                s
+                for s in detail["services"]
+                if (s["protocol"], s["port"]) == (service["protocol"], service["port"])
+            ]
+            assert sorted(
+                o["source_observation_id"] for o in match["observations"]
+            ) == sorted(service["observations"])
+    (quarantined,) = expected["quarantined"]
+    outside = by_ip["198.51.100.20"]
+    assert (outside["scope_status"], outside["scope_review"]) == (
+        "out_of_scope",
+        "pending",
+    )
+    outside_detail = upload_client.get(
+        f"/v1/assets/{outside['id']}", headers=plain
+    ).json()
+    assert (
+        outside_detail["services"][0]["observations"][0]["source_observation_id"]
+        == (quarantined["observation_id"])
+    )
+
+    # 2. The fixture's rejected artifact is rejected, visibly, with its reason.
+    (rejected,) = expected["rejected"]
+    bad_id = uploaded(
+        upload_client,
+        headers,
+        engagement,
+        (NETWORK_DIR / rejected["artifact"]).read_bytes(),
+        "application/json",
+    )
+    failed = run_import(upload_client, headers, bad_id, "synthetic_network_v1").json()
+    assert failed["state"] == "rejected" and rejected["reason"] in failed["reason"]
+    metadata = upload_client.get(f"/v1/artifacts/{bad_id}", headers=plain).json()
+    assert (
+        metadata["state"] == "rejected"
+        and rejected["reason"] in metadata["state_reason"]
+    )
+    assert attempts(organizations, bad_id) == ["invalid_input"]
+
+    # 3. Nmap golden fixture: hosts and services match expected.json.
+    nmap_expected = json.loads((NMAP_DIR / "expected.json").read_text())
+    nmap_id = uploaded(
+        upload_client, headers, engagement, NMAP_FIXTURE, "application/xml"
+    )
+    nmap = run_import(upload_client, headers, nmap_id, "nmap_xml").json()
+    assert (nmap["state"], nmap["complete"], nmap["observations"]) == (
+        "accepted",
+        True,
+        len(nmap_expected["observations"]),
+    )
+    services = set()
+    for item in upload_client.get(
+        f"/v1/engagements/{engagement}/assets", params={"limit": 200}, headers=plain
+    ).json()["items"]:
+        detail = upload_client.get(f"/v1/assets/{item['id']}", headers=plain).json()
+        for service in detail["services"]:
+            for observation in service["observations"]:
+                if observation["artifact_id"] == nmap_id:
+                    services.add(observation["source_observation_id"])
+    assert services == {o["observation_id"] for o in nmap_expected["observations"]}
+
+    # 4. Malformed input and oversized uploads are blocked; failures are visible.
+    xxe = upload(
+        upload_client,
+        headers,
+        engagement,
+        b'<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>',
+        "application/xml",
+    )
+    assert (
+        xxe.status_code == 422
+        and xxe.json()["detail"]["code"] == "xml_entity_declaration"
+    )
+    broken = uploaded(
+        upload_client, headers, engagement, b"<nmaprun><host>", "application/xml"
+    )
+    broken_result = run_import(upload_client, headers, broken, "nmap_xml").json()
+    assert broken_result["state"] == "rejected"
+    assert broken_result["reason"] == "invalid_input: invalid_xml"
+    oversized = upload(upload_client, headers, engagement, b"x" * 4097, "text/plain")
+    assert oversized.status_code == 413
+    actions = [e["action"] for e in audit_page(upload_client, organizations)]
+    assert {"artifact.rejected", "artifact.import_failed", "artifact.imported"} <= set(
+        actions
+    )
+
+    # 5. Original bytes are unchanged and match the pinned fixture manifests.
+    pins = {
+        summary_id: manifest(NETWORK_DIR)["imports/network-summary.json"],
+        bad_id: manifest(NETWORK_DIR)["imports/invalid-port.json"],
+        nmap_id: manifest(NMAP_DIR)["imports/nmap-scan.xml"],
+    }
+    with as_member(organizations, "lead") as (connection, _):
+        for artifact_id, digest in pins.items():
+            record, data = read_artifact(connection, artifact_store, UUID(artifact_id))
+            assert record.sha256 == digest == hashlib.sha256(data).hexdigest()
+            assert (
+                hashlib.sha256(
+                    (artifact_store.root / record.object_key).read_bytes()
+                ).hexdigest()
+                == digest
+            )
