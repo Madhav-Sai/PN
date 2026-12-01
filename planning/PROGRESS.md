@@ -589,3 +589,13 @@ With the owner's standing direction, work continues to M3.
 - `review_finding` and `POST /v1/findings/{id}/review {decision: confirm|reject|needs_evidence, reason, revision}` need the reviewer role (`review_findings`) and CSRF. They give 422 for a short reason or unmet confirmation requirements, 409 for a stale revision or an already decided finding, and 403 for the author, a lead, an analyst, an owner or a foreign tenant. Decisions are audited as `finding.confirmed`, `finding.rejected` or `finding.needs_evidence`.
 - Tests: `scripts/check-db.sh` passed 116, including 3 new. Confirmation with supporting evidence and a reason works, with reviewer, reason, time and revision recorded. Re-deciding gives 409. A finding with only context evidence cannot be confirmed, but can be returned for evidence and then rejected. A version-only advisory finding cannot be confirmed through review. A reviewer cannot sign as someone else, and an administrator cannot record a non-reviewer as decider. `scripts/check.sh` exited 0.
 - Next task: M3-12 immutable finding revisions.
+
+## 2026-12-01 — M3-12 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `cb54692`.
+- Acceptance: an edit preserves the prior status and evidence snapshot.
+- Migration `0027_finding_revisions`: an owner-run (`SECURITY DEFINER`) trigger writes an append-only snapshot after every insert or update of a finding: the full finding row, its instances and its evidence links at that moment, with the status, revision and acting user. RLS is enabled without FORCE, so only the trigger writes. The API role and reviewers can only read, and administrators cannot edit snapshots. A second trigger sends a confirmed finding back to `candidate`, clearing the review fields, when its title, category, summary, CWE or CVSS vector changes. The confirmed state survives in its snapshot. Existing findings were backfilled with an initial snapshot.
+- API: `POST /v1/findings/{id}/edit {title?, category?, summary?, cwe?, reason, revision}` (lead, CSRF, audited as `finding.edited`) and `GET /v1/findings/{id}/revisions` (lead or reviewer).
+- Tests: `scripts/check-db.sh` passed 117. Draft, confirm and edit produced revisions candidate → confirmed → candidate. The confirmed snapshot keeps the reviewer, the original summary and the evidence, the edit cleared review, and empty or stale edits are refused. A reviewer can read the history and an analyst cannot. Forged insert, update and delete of revisions are refused, also for an administrator.
+- Also fixed: a 1-in-64 flaw in the M2-14 download test, whose "forged" token could equal the real one when the token already ended in `A`.
+- Next task: M3-13 findings/coverage API and review screens.

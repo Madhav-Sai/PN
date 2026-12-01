@@ -940,3 +940,27 @@ class AdvisoryMatch(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class FindingRevision(Base):
+    __tablename__ = "finding_revisions"
+    __table_args__ = (
+        _bound("finding_id", "findings"),
+        UniqueConstraint("finding_id", "revision", name="uq_finding_revision"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger(), Identity(always=True), primary_key=True
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    finding_id: Mapped[UUID] = mapped_column(Uuid())
+    revision: Mapped[int] = mapped_column(Integer())
+    status: Mapped[str] = mapped_column(String(14))
+    snapshot: Mapped[dict[str, object]] = mapped_column(JSONB())
+    changed_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

@@ -22,7 +22,9 @@ from packages.database.findings import (
     ReviewRejected,
     ScoreRejected,
     draft_finding,
+    edit_finding,
     finding_detail,
+    finding_revisions,
     merge_duplicate,
     review_finding,
     set_cvss,
@@ -145,6 +147,31 @@ REVIEW_STATUS = {
     "author_cannot_review": 403,
     "confirmation_requirements_unmet": 422,
 }
+
+
+class EditBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Short | None = None
+    category: Annotated[str, StringConstraints(pattern=r"^[a-z_]{3,40}$")] | None = None
+    summary: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+        ]
+        | None
+    ) = None
+    cwe: Annotated[str, StringConstraints(pattern=r"^CWE-[0-9]{1,5}$")] | None = None
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)
+    ]
+    revision: Annotated[int, Field(ge=1)]
+
+
+class RevisionOut(BaseModel):
+    revision: int
+    status: str
+    snapshot: dict[str, object]
+    changed_by: UUID | None
+    changed_at: datetime
 
 
 MERGE_STATUS = {
@@ -350,6 +377,61 @@ def findings_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 headers=PRIVATE_HEADERS,
             ) from None
         return FindingOut.model_validate(detail)
+
+    @router.post("/v1/findings/{finding_id}/edit")
+    def edit(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: EditBody,
+        org_id: OrgHeader,
+    ) -> FindingOut:
+        """Edits keep history; a confirmed finding whose content changes needs re-review."""
+        response.headers.update(PRIVATE_HEADERS)
+        changes = body.model_dump(
+            exclude_none=True, include={"title", "category", "summary", "cwe"}
+        )
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.DRAFT_FINDING,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                edit_finding(
+                    connection,
+                    org_id=access.org_id,
+                    finding_id=finding_id,
+                    changes=changes,
+                    expected_revision=body.revision,
+                    reason=body.reason,
+                    actor=principal.id,
+                )
+                detail = finding_detail(connection, finding_id)
+        except ReviewRejected as rejected:
+            raise HTTPException(
+                {"invalid_changes": 422}.get(
+                    rejected.reason, REVIEW_STATUS.get(rejected.reason, 409)
+                ),
+                {"detail": "edit refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return FindingOut.model_validate(detail)
+
+    @router.get("/v1/findings/{finding_id}/revisions")
+    def revisions(
+        request: Request, response: Response, finding_id: UUID, org_id: OrgHeader
+    ) -> list[RevisionOut]:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_FINDINGS
+        ) as (connection, _, _):
+            rows = finding_revisions(connection, finding_id)
+        if not rows:
+            raise HTTPException(404, "finding unavailable", headers=PRIVATE_HEADERS)
+        return [RevisionOut.model_validate(row) for row in rows]
 
     @router.post("/v1/findings/{finding_id}/merge")
     def merge(

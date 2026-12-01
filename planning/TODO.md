@@ -236,6 +236,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M3-12 — Implement immutable finding revisions**
   - Dependency: M3-11
   - Acceptance: Edit preserves prior status and evidence snapshot.
+  - Status: Verified, awaiting review
 
 - [ ] **M3-13 — Build findings/coverage API and review screens**
   - Dependency: M3-12

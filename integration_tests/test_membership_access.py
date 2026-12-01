@@ -65,6 +65,7 @@ from packages.database.models import (
     EvidenceLink,
     Finding,
     FindingInstance,
+    FindingRevision,
     GlobalControl,
     GlobalControlEvent,
     ImportAttempt,
@@ -3216,7 +3217,11 @@ def test_download_denies_expired_other_user_other_tenant_and_forged_tokens(
         assert upload_client.get(url).status_code == 404
         swapped = url.replace(str(organizations.org), str(organizations.unrelated))
         assert upload_client.get(swapped).status_code == 404
-    for forged in ("not-a-token", url.rsplit("/", 1)[1][:-1] + "A", "../../etc/passwd"):
+    for forged in (
+        "not-a-token",
+        url.rsplit("/", 1)[1][:-1] + ("B" if url.endswith("A") else "A"),
+        "../../etc/passwd",
+    ):
         assert upload_client.get(f"/v1/artifact-downloads/{forged}").status_code == 404
 
     # A failed integrity check consumes nothing; the same grant works once fixed.
@@ -5032,3 +5037,109 @@ def test_database_requires_a_real_reviewer_for_decisions(
                 )
             )
         assert "only an organization reviewer" in str(not_reviewer.value.orig)
+
+
+# --- M3-12 immutable finding revisions -----------------------------------------
+
+
+def test_edits_keep_prior_status_and_evidence_snapshots(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "revisions"
+    )
+    finding = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    assert (
+        review(
+            upload_client,
+            organizations,
+            finding,
+            "confirm",
+            "Configuration export reviewed",
+            1,
+        ).status_code
+        == 200
+    )
+
+    route = f"/v1/findings/{finding['id']}"
+    edited = upload_client.post(
+        route + "/edit",
+        json={
+            "summary": "Updated after client retest window",
+            "reason": "Client clarification",
+            "revision": 2,
+        },
+        headers=plain,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["status"] == "candidate"  # Changed content needs re-review.
+    assert edited.json()["reviewed_by"] is None
+    assert (
+        upload_client.post(
+            route + "/edit",
+            json={"reason": "Nothing to change", "revision": 3},
+            headers=plain,
+        ).status_code
+        == 422
+    )
+    assert (
+        upload_client.post(
+            route + "/edit",
+            json={"title": "x", "reason": "Stale attempt here", "revision": 2},
+            headers=plain,
+        ).status_code
+        == 409
+    )
+
+    history = upload_client.get(route + "/revisions", headers=plain).json()
+    assert [(r["revision"], r["status"]) for r in history] == [
+        (1, "candidate"),
+        (2, "confirmed"),
+        (3, "candidate"),
+    ]
+    confirmed = history[1]["snapshot"]
+    assert confirmed["finding"]["reviewed_by"] == str(organizations.people["reviewer"])
+    assert confirmed["finding"]["summary"] == finding["summary"]
+    assert [e["observation_id"] for e in confirmed["evidence"]] == [observation["id"]]
+    assert history[1]["changed_by"] == str(organizations.people["reviewer"])
+    assert (
+        history[2]["snapshot"]["finding"]["summary"]
+        == "Updated after client retest window"
+    )
+
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        assert (
+            len(upload_client.get(route + "/revisions", headers=reviewer).json()) == 3
+        )
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert (
+            upload_client.get(route + "/revisions", headers=analyst).status_code == 403
+        )
+
+    finding_id = UUID(finding["id"])
+    with as_member(organizations, "lead") as (connection, _):
+        for statement in (
+            insert(FindingRevision).values(
+                org_id=organizations.org,
+                engagement_id=engagement,
+                finding_id=finding_id,
+                revision=99,
+                status="confirmed",
+                snapshot={},
+            ),
+            update(FindingRevision).values(status="confirmed"),
+            delete(FindingRevision),
+        ):
+            with pytest.raises(ProgrammingError), connection.begin_nested():
+                connection.execute(statement)
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(FindingRevision)
+                .where(FindingRevision.finding_id == finding_id)
+                .values(status="rejected")
+            )

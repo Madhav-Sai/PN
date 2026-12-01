@@ -17,6 +17,7 @@ from packages.database.models import (
     EvidenceLink,
     Finding,
     FindingInstance,
+    FindingRevision,
     Observation,
 )
 from packages.domain.advisories import Advisory, Basis, assess
@@ -555,3 +556,60 @@ def review_finding(
         object_revision=expected_revision + 1,
         reason=reason.strip()[:500],
     )
+
+
+def edit_finding(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    finding_id: UUID,
+    changes: dict[str, object],
+    expected_revision: int,
+    reason: str,
+    actor: UserId,
+) -> None:
+    """Change finding content. The prior revision stays in finding_revisions unchanged."""
+    allowed = {"title", "category", "summary", "cwe"}
+    if not changes or set(changes) - allowed:
+        raise ReviewRejected("invalid_changes")
+    current = connection.execute(
+        select(Finding.revision, Finding.status).where(Finding.id == finding_id)
+    ).one_or_none()
+    if current is None:
+        raise ReviewRejected("finding_unavailable")
+    if current.revision != expected_revision:
+        raise ReviewRejected("stale_revision")
+    if current.status in ("rejected", "duplicate"):
+        raise ReviewRejected("already_decided")
+    connection.execute(
+        update(Finding)
+        .where(Finding.id == finding_id)
+        .values(**changes, revision=expected_revision + 1)
+    )
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="finding.edited",
+        object_type="finding",
+        object_id=finding_id,
+        object_revision=expected_revision + 1,
+        reason=f"{', '.join(sorted(changes))}: {reason.strip()}"[:500],
+    )
+
+
+def finding_revisions(
+    connection: Connection, finding_id: UUID
+) -> list[dict[str, object]]:
+    rows = connection.execute(
+        select(
+            FindingRevision.revision,
+            FindingRevision.status,
+            FindingRevision.snapshot,
+            FindingRevision.changed_by,
+            FindingRevision.changed_at,
+        )
+        .where(FindingRevision.finding_id == finding_id)
+        .order_by(FindingRevision.revision)
+    ).mappings()
+    return [dict(row) for row in rows]
