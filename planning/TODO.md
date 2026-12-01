@@ -82,6 +82,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M1-10 — Implement lead authorization and revocation**
   - Dependency: M1-09
   - Acceptance: Unauthorized/expired/revoked scope denied.
+  - Status: Verified, awaiting review
 
 - [ ] **M1-11 — Implement deterministic policy evaluator**
   - Dependency: M1-10

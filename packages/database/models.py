@@ -186,8 +186,12 @@ class ScopeRevision(Base):
         CheckConstraint("revision >= 1", name="ck_scope_revision_positive"),
         CheckConstraint("expires_at > starts_at", name="ck_scope_revision_time_window"),
         CheckConstraint(
-            "(status = 'draft' AND approved_by IS NULL AND approved_at IS NULL) OR "
-            "(status IN ('approved', 'revoked') AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",
+            "(status = 'draft' AND approved_by IS NULL AND approved_at IS NULL "
+            "AND revoked_by IS NULL AND revoked_at IS NULL) OR "
+            "(status = 'approved' AND approved_by IS NOT NULL AND approved_at IS NOT NULL "
+            "AND revoked_by IS NULL AND revoked_at IS NULL) OR "
+            "(status = 'revoked' AND approved_by IS NOT NULL AND approved_at IS NOT NULL "
+            "AND revoked_by IS NOT NULL AND revoked_at IS NOT NULL)",
             name="ck_scope_revision_approval_metadata",
         ),
     )
@@ -217,3 +221,7 @@ class ScopeRevision(Base):
         Uuid(), ForeignKey("sentinel.users.id")
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[UserUUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

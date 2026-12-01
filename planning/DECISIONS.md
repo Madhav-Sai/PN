@@ -26,7 +26,7 @@ The [product definition](../design/docs/01-product.md), [policy](../design/docs/
 | ADR-010 | Accepted | Use synthetic data in development and CI. | Client data requires explicit authorization, retention and confidentiality controls, and readiness gates. |
 | ADR-011 | Accepted | Keep deployment private. | Confirm the deployment host, private ingress, backup destination and recovery procedures. |
 | ADR-012 | Accepted as architecture direction | Use OIDC for authentication. | Select and verify an identity provider before M1 authentication work. |
-| ADR-013 | Accepted | An active lead of the engagement's organization approves an immutable scope revision, including the lead who drafted it. Approval records the approver and time. Revocation and expiry deny new work. | Follows `design/docs/03-policy-threat-model.md` ("Require lead approval of immutable revision"). A separate reviewer remains required for sensitive exports. Revisit when the organization has more than one lead. |
+| ADR-013 | Accepted | The engagement's assigned lead approves an immutable scope revision, including a revision they drafted. Approving a revision revokes any earlier approval for that engagement. Approval records the approver and time. Revocation and expiry deny new work. | Follows `design/docs/03-policy-threat-model.md` ("Require lead approval of immutable revision"). A separate reviewer remains required for sensitive exports. Revisit when the organization has more than one lead. |
 
 ## Unresolved decisions
 

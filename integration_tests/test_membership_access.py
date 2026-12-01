@@ -1,6 +1,7 @@
 import secrets
+import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -345,8 +346,8 @@ def test_scope_revisions_pin_rules_exclusions_expiry_and_approval_immutability(
     rules = {
         "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
         "emergency_contact": "Synthetic lead",
-        "starts_at": "2027-01-01T01:00:00+01:00",
-        "expires_at": "2027-01-02T00:00:00Z",
+        "starts_at": "2099-01-01T01:00:00+01:00",
+        "expires_at": "2099-01-02T00:00:00Z",
         "targets": ["192.0.2.0/24", "Review.Example.Test."],
         "exclusions": ["192.0.2.10"],
         "allowed_activities": ["fixture_import", "local_analysis"],
@@ -359,7 +360,7 @@ def test_scope_revisions_pin_rules_exclusions_expiry_and_approval_immutability(
     assert first["revision"] == 1
     assert first["rules"]["targets"] == ["192.0.2.0/24", "review.example.test"]
     assert first["rules"]["exclusions"] == ["192.0.2.10"]
-    assert first["rules"]["starts_at"] == "2027-01-01T00:00:00Z"
+    assert first["rules"]["starts_at"] == "2099-01-01T00:00:00Z"
     assert first["rules"]["expires_at"] == rules["expires_at"]
     assert client.get(initial.headers["location"], headers=headers).json() == first
 
@@ -417,3 +418,249 @@ def test_scope_revisions_pin_rules_exclusions_expiry_and_approval_immutability(
                 delete(ScopeRevision).where(ScopeRevision.id == scope_id)
             )
         assert removal.value.orig.sqlstate == "23514"
+
+
+def iso(moment):
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def scoped_engagement(client, headers, key, *, starts=None, expires=None):
+    now = datetime.now(UTC)
+    engagement = client.post(
+        "/v1/engagements",
+        json={"name": f"Synthetic {key}"},
+        headers={**headers, "Idempotency-Key": f"engagement-{key}"},
+    )
+    assert engagement.status_code == 201, engagement.text
+    route = engagement.headers["location"]
+    return route, lambda index, **window: client.post(
+        route + "/scope-revisions",
+        json={
+            "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+            "emergency_contact": "Synthetic lead",
+            "starts_at": iso(window.get("starts", starts or now - timedelta(hours=1))),
+            "expires_at": iso(
+                window.get("expires", expires or now + timedelta(days=1))
+            ),
+            "targets": [f"192.0.2.{index}"],
+            "allowed_activities": ["fixture_import"],
+            "retention_days": 14,
+        },
+        headers={**headers, "Idempotency-Key": f"{key}-revision-{index}"},
+    )
+
+
+def decide(client, headers, revision, action):
+    return client.post(
+        f"/v1/scope-revisions/{revision['id']}/{action}", headers=headers
+    )
+
+
+def denial(client, headers, route):
+    response = client.get(route + "/authorization", headers=headers)
+    assert response.status_code == 403, response.text
+    return response.json()["detail"]["code"]
+
+
+def test_lead_approval_supersession_and_revocation_deny_without_fallback(
+    client, organizations
+):
+    headers = draft_session(client, organizations, "lead")
+    route, revise = scoped_engagement(client, headers, "lifecycle")
+    first = revise(1).json()
+    assert denial(client, headers, route) == "scope_unapproved"
+
+    approved = decide(client, headers, first, "approval")
+    assert approved.status_code == 200, approved.text
+    approved = approved.json()
+    assert approved["status"] == "approved"
+    assert approved["approved_by"] == str(organizations.people["lead"])
+    assert decide(client, headers, first, "approval").json() == approved
+    authorized = client.get(route + "/authorization", headers=headers)
+    assert authorized.status_code == 200
+    assert authorized.json()["scope_revision_id"] == first["id"]
+    assert authorized.json()["rules_hash"] == first["rules_hash"]
+
+    # A new draft does not displace the approved scope until it is approved itself.
+    second = revise(2).json()
+    assert (
+        client.get(route + "/authorization", headers=headers).json()[
+            "scope_revision_id"
+        ]
+        == first["id"]
+    )
+    assert decide(client, headers, second, "approval").json()["status"] == "approved"
+    superseded = client.get(f"/v1/scope-revisions/{first['id']}", headers=headers)
+    assert superseded.json()["status"] == "revoked"
+    assert superseded.json()["revoked_by"] == str(organizations.people["lead"])
+    assert decide(client, headers, first, "approval").status_code == 409
+    assert (
+        client.get(route + "/authorization", headers=headers).json()[
+            "scope_revision_id"
+        ]
+        == second["id"]
+    )
+
+    revoked = decide(client, headers, second, "revocation")
+    assert revoked.status_code == 200
+    assert revoked.json()["status"] == "revoked"
+    assert decide(client, headers, second, "revocation").json() == revoked.json()
+    assert denial(client, headers, route) == "scope_revoked"
+
+    third = revise(3).json()
+    assert decide(client, headers, third, "revocation").status_code == 409
+    assert denial(client, headers, route) == "scope_revoked"
+
+
+def test_stale_future_expired_and_stopped_scopes_are_denied(client, organizations):
+    headers = draft_session(client, organizations, "lead")
+    now = datetime.now(UTC)
+
+    route, revise = scoped_engagement(client, headers, "stale")
+    older, newer = revise(1).json(), revise(2).json()
+    assert decide(client, headers, older, "approval").status_code == 409
+    assert denial(client, headers, route) == "scope_unapproved"
+    assert decide(client, headers, newer, "approval").status_code == 200
+
+    route, revise = scoped_engagement(client, headers, "future")
+    future = revise(1, starts=now + timedelta(days=1), expires=now + timedelta(days=2))
+    assert decide(client, headers, future.json(), "approval").status_code == 200
+    assert denial(client, headers, route) == "scope_not_yet_valid"
+
+    route, revise = scoped_engagement(client, headers, "past")
+    past = revise(1, starts=now - timedelta(days=2), expires=now - timedelta(days=1))
+    assert decide(client, headers, past.json(), "approval").status_code == 409
+    assert denial(client, headers, route) == "scope_unapproved"
+
+    route, revise = scoped_engagement(client, headers, "expiring")
+    expiring = revise(1, expires=datetime.now(UTC) + timedelta(seconds=2))
+    assert decide(client, headers, expiring.json(), "approval").status_code == 200
+    assert client.get(route + "/authorization", headers=headers).status_code == 200
+    time.sleep(2.5)
+    assert denial(client, headers, route) == "scope_expired"
+
+    route, revise = scoped_engagement(client, headers, "stopped")
+    active = revise(1).json()
+    assert decide(client, headers, active, "approval").status_code == 200
+    pending = revise(2).json()
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(Engagement)
+            .where(Engagement.id == UUID(route.rsplit("/", 1)[1]))
+            .values(stop_flag=True)
+        )
+    assert denial(client, headers, route) == "engagement_stopped"
+    assert decide(client, headers, pending, "approval").status_code == 409
+
+
+def test_scope_decisions_reject_role_csrf_tenant_and_other_leads(client, organizations):
+    headers = draft_session(client, organizations, "lead")
+    route, revise = scoped_engagement(client, headers, "guarded")
+    revision = revise(1).json()
+
+    analyst = draft_session(client, organizations, "analyst")
+    assert decide(client, analyst, revision, "approval").status_code == 403
+    assert client.get(route + "/authorization", headers=analyst).status_code == 403
+
+    headers = draft_session(client, organizations, "lead")
+    no_csrf = {k: v for k, v in headers.items() if k != "X-CSRF-Token"}
+    assert decide(client, no_csrf, revision, "approval").status_code == 403
+    wrong_origin = {**headers, "Origin": "https://attacker.example.test"}
+    assert decide(client, wrong_origin, revision, "approval").status_code == 403
+    other_org = {**headers, "X-Organization-ID": str(organizations.unrelated)}
+    assert decide(client, other_org, revision, "approval").status_code == 404
+
+    with organizations.admin.begin() as connection:
+        second_lead = connection.scalar(
+            insert(User)
+            .values(
+                oidc_issuer=ISSUER,
+                oidc_subject="second-lead",
+                display_name="Second lead",
+            )
+            .returning(User.id)
+        )
+        connection.execute(
+            insert(Membership).values(
+                org_id=organizations.org, user_id=second_lead, role=MembershipRole.LEAD
+            )
+        )
+    stranger = draft_session(client, organizations, "second-lead")
+    assert decide(client, stranger, revision, "approval").status_code == 404
+    assert client.get(route + "/authorization", headers=stranger).status_code == 403
+    assert (
+        client.get(route + "/authorization", headers=stranger).json()["detail"]["code"]
+        == "engagement_unavailable"
+    )
+
+    headers = draft_session(client, organizations, "lead")
+    assert denial(client, headers, route) == "scope_unapproved"
+
+
+def test_runtime_role_cannot_forge_backdate_or_revive_scope_decisions(
+    client, organizations
+):
+    headers = draft_session(client, organizations, "lead")
+    _, revise = scoped_engagement(client, headers, "forgery")
+    revision = revise(1).json()
+    scope_id = UUID(revision["id"])
+    lead = organizations.people["lead"]
+
+    with tenant_transaction(organizations.runtime, lead, organizations.org) as (
+        connection,
+        _,
+    ):
+        with pytest.raises(ProgrammingError) as forged, connection.begin_nested():
+            connection.execute(
+                update(ScopeRevision)
+                .where(ScopeRevision.id == scope_id)
+                .values(
+                    status="approved",
+                    approved_by=organizations.people["owner"],
+                    approved_at=datetime.now(UTC),
+                )
+            )
+        assert forged.value.orig.sqlstate == "42501"
+        with pytest.raises(ProgrammingError) as edited, connection.begin_nested():
+            connection.execute(
+                update(ScopeRevision)
+                .where(ScopeRevision.id == scope_id)
+                .values(rules={})
+            )
+        assert edited.value.orig.sqlstate == "42501"
+
+        backdated = datetime(2000, 1, 1, tzinfo=UTC)
+        connection.execute(
+            update(ScopeRevision)
+            .where(ScopeRevision.id == scope_id)
+            .values(status="approved", approved_by=lead, approved_at=backdated)
+        )
+        approved_at = connection.scalar(
+            select(ScopeRevision.approved_at).where(ScopeRevision.id == scope_id)
+        )
+        assert approved_at > backdated
+        with pytest.raises(IntegrityError) as moved, connection.begin_nested():
+            connection.execute(
+                update(ScopeRevision)
+                .where(ScopeRevision.id == scope_id)
+                .values(approved_at=backdated)
+            )
+        assert moved.value.orig.sqlstate == "23514"
+
+        connection.execute(
+            update(ScopeRevision)
+            .where(ScopeRevision.id == scope_id)
+            .values(status="revoked", revoked_by=lead, revoked_at=backdated)
+        )
+        with pytest.raises(IntegrityError) as revived, connection.begin_nested():
+            connection.execute(
+                update(ScopeRevision)
+                .where(ScopeRevision.id == scope_id)
+                .values(status="approved", revoked_by=None, revoked_at=None)
+            )
+        assert revived.value.orig.sqlstate == "23514"
+        with pytest.raises(ProgrammingError) as removed, connection.begin_nested():
+            connection.execute(
+                delete(ScopeRevision).where(ScopeRevision.id == scope_id)
+            )
+        assert removed.value.orig.sqlstate == "42501"

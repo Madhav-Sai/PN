@@ -4,15 +4,22 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import func, insert, select, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import func, insert, select, text, update
+from sqlalchemy.engine import Connection, Engine
 
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import IdempotencyHeader, OrgHeader
 from packages.auth.store import AuthStore
 from packages.database.models import Engagement, ScopeRevision
-from packages.domain.identity import EngagementId, ScopeRevisionId, ScopeRevisionStatus
+from packages.database.scope_authorization import ScopeDenied, authorized_scope
+from packages.domain.identity import (
+    EngagementId,
+    EngagementStatus,
+    ScopeRevisionId,
+    ScopeRevisionStatus,
+    UserId,
+)
 from packages.domain.permissions import Permission
 from packages.domain.scope import RulesOfEngagement
 
@@ -24,6 +31,10 @@ REVISION_FIELDS = (
     ScopeRevision.rules_hash,
     ScopeRevision.status,
     ScopeRevision.created_at,
+    ScopeRevision.approved_by,
+    ScopeRevision.approved_at,
+    ScopeRevision.revoked_by,
+    ScopeRevision.revoked_at,
 )
 
 
@@ -35,6 +46,43 @@ class ScopeSummary(BaseModel):
     rules_hash: str
     status: ScopeRevisionStatus
     created_at: datetime
+    approved_by: UserId | None
+    approved_at: datetime | None
+    revoked_by: UserId | None
+    revoked_at: datetime | None
+
+
+class ScopeAuthorization(BaseModel):
+    engagement_id: EngagementId
+    scope_revision_id: ScopeRevisionId
+    revision: int
+    rules_hash: str
+    starts_at: datetime
+    expires_at: datetime
+    checked_at: datetime
+
+
+def conflict(detail: str) -> HTTPException:
+    return HTTPException(409, detail, headers=PRIVATE_HEADERS)
+
+
+def lock_engagement(connection: Connection, engagement_id: EngagementId) -> None:
+    # Serialize revision numbering and decisions for one engagement.
+    connection.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"sentinel.scope:{engagement_id}"},
+    )
+
+
+def visible_revision(connection: Connection, scope_id: ScopeRevisionId) -> ScopeSummary:
+    row = (
+        connection.execute(select(*REVISION_FIELDS).where(ScopeRevision.id == scope_id))
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(404, "scope revision unavailable", headers=PRIVATE_HEADERS)
+    return ScopeSummary.model_validate(row)
 
 
 def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
@@ -66,11 +114,7 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                     404, "engagement unavailable", headers=PRIVATE_HEADERS
                 )
 
-            # Allocate revision numbers serially, including concurrent requests for the same draft.
-            connection.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                {"key": f"sentinel.scope:{engagement}"},
-            )
+            lock_engagement(connection, engagement)
             scope_match = (
                 ScopeRevision.org_id == access.org_id,
                 ScopeRevision.engagement_id == engagement,
@@ -146,5 +190,152 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                     404, "scope revision unavailable", headers=PRIVATE_HEADERS
                 )
             return ScopeSummary.model_validate(row)
+
+    @router.post("/v1/scope-revisions/{scope_id}/approval")
+    def approve(
+        request: Request,
+        response: Response,
+        scope_id: ScopeRevisionId,
+        org_id: OrgHeader,
+    ) -> ScopeSummary:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.DECIDE_SCOPE,
+            csrf_origin=origin,
+        ) as (connection, _, principal):
+            target = visible_revision(connection, scope_id)
+            engagement_id = target.engagement_id
+            lock_engagement(connection, engagement_id)
+            target = visible_revision(connection, scope_id)
+            if target.status == ScopeRevisionStatus.APPROVED:
+                return target
+            if target.status == ScopeRevisionStatus.REVOKED:
+                raise conflict("scope revision was revoked")
+
+            engagement = connection.execute(
+                select(Engagement.status, Engagement.stop_flag).where(
+                    Engagement.id == engagement_id
+                )
+            ).one()
+            if engagement.stop_flag or engagement.status in {
+                EngagementStatus.STOPPED,
+                EngagementStatus.CLOSED,
+            }:
+                raise conflict("engagement is stopped or closed")
+            latest = connection.scalar(
+                select(func.max(ScopeRevision.revision)).where(
+                    ScopeRevision.engagement_id == engagement_id
+                )
+            )
+            if target.revision != latest:
+                raise conflict("a newer scope revision exists")
+            expired = connection.execute(
+                select(func.now() >= ScopeRevision.expires_at).where(
+                    ScopeRevision.id == scope_id
+                )
+            ).scalar_one()
+            if expired:
+                raise conflict("scope revision has expired")
+
+            # The approved revision replaces any earlier approval for this engagement.
+            connection.execute(
+                update(ScopeRevision)
+                .where(
+                    ScopeRevision.engagement_id == engagement_id,
+                    ScopeRevision.status == ScopeRevisionStatus.APPROVED,
+                )
+                .values(status=ScopeRevisionStatus.REVOKED, revoked_by=principal.id)
+            )
+            row = (
+                connection.execute(
+                    update(ScopeRevision)
+                    .where(ScopeRevision.id == scope_id)
+                    .values(
+                        status=ScopeRevisionStatus.APPROVED,
+                        approved_by=principal.id,
+                        approved_at=func.now(),
+                    )
+                    .returning(*REVISION_FIELDS)
+                )
+                .mappings()
+                .one()
+            )
+            return ScopeSummary.model_validate(row)
+
+    @router.post("/v1/scope-revisions/{scope_id}/revocation")
+    def revoke(
+        request: Request,
+        response: Response,
+        scope_id: ScopeRevisionId,
+        org_id: OrgHeader,
+    ) -> ScopeSummary:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.DECIDE_SCOPE,
+            csrf_origin=origin,
+        ) as (connection, _, principal):
+            target = visible_revision(connection, scope_id)
+            lock_engagement(connection, target.engagement_id)
+            target = visible_revision(connection, scope_id)
+            if target.status == ScopeRevisionStatus.REVOKED:
+                return target
+            if target.status == ScopeRevisionStatus.DRAFT:
+                raise conflict("only an approved scope revision can be revoked")
+            row = (
+                connection.execute(
+                    update(ScopeRevision)
+                    .where(ScopeRevision.id == scope_id)
+                    .values(
+                        status=ScopeRevisionStatus.REVOKED,
+                        revoked_by=principal.id,
+                        revoked_at=func.now(),
+                    )
+                    .returning(*REVISION_FIELDS)
+                )
+                .mappings()
+                .one()
+            )
+            return ScopeSummary.model_validate(row)
+
+    @router.get("/v1/engagements/{engagement_id}/authorization")
+    def authorization(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        org_id: OrgHeader,
+    ) -> ScopeAuthorization:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.READ_SCOPE_AUTHORIZATION,
+        ) as (connection, _, _):
+            try:
+                scope = authorized_scope(connection, engagement_id)
+            except ScopeDenied as denied:
+                raise HTTPException(
+                    403,
+                    {"detail": "scope authorization denied", "code": denied.reason},
+                    headers=PRIVATE_HEADERS,
+                ) from None
+            return ScopeAuthorization(
+                engagement_id=scope.engagement_id,
+                scope_revision_id=scope.scope_revision_id,
+                revision=scope.revision,
+                rules_hash=scope.rules_hash,
+                starts_at=scope.starts_at,
+                expires_at=scope.expires_at,
+                checked_at=scope.checked_at,
+            )
 
     return router

@@ -206,3 +206,14 @@ G0 remains open for independent Claude Code review and the owner milestone decis
   - Low: the ID token `iat` is not bounded against the future. Expiry is enforced.
 - Decision ADR-013 records lead approval of scope revisions from the design text, unblocking M1-10.
 - Next task: M1-10 with Claude Code as writer.
+
+## 2026-12-01 — M1-10 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Branch `claude/magical-tesla-wk928m`, base: the review commit after `bcedcdb`. Dependency M1-09 is Done.
+- Acceptance: an unauthorized, expired or revoked scope is denied.
+- Migration `0007_scope_authorization` adds `revoked_by` and `revoked_at`, tightens the decision constraint and replaces the immutability trigger. The database clock sets the approval and revocation times, so callers cannot backdate them. An expired revision cannot be approved. A revoked revision is final. The runtime role may update only the five decision columns. Each decision must name the acting lead, through the new `decide_own_scope` RLS policy.
+- API: `POST /v1/scope-revisions/{id}/approval`, `POST /v1/scope-revisions/{id}/revocation` and `GET /v1/engagements/{id}/authorization`. They need the lead role, and the two POSTs also need the trusted origin and a CSRF token. Approval is refused for a stale (non-latest), revoked or expired revision, or for a stopped or closed engagement. Approving a revision revokes the earlier approved one. `packages/database/scope_authorization.py` denies by default. It returns the scope in force or one of `engagement_unavailable`, `engagement_stopped`, `scope_unapproved`, `scope_revoked`, `scope_not_yet_valid` and `scope_expired`. Revoking the newest approval never revives an older one.
+- Tests: `scripts/check-db.sh` — 29 passed (4 new). `scripts/check.sh` — exit 0, 75 unit tests, lint, format, mypy, ESLint and the TypeScript check. Mutation check: removing the server-side approval timestamp, or the revoked-scope denial, each made a new test fail.
+- Fixed a time bomb in the M1-09 scope test. It approved a revision expiring 2027-01-02, which the new expiry rule would reject after that date. It now uses 2099.
+- Limitation: locally, `scripts/check-secrets.sh` could not pull its scanner image because the container's DNS did not resolve the GitHub package host. Hosted CI runs it.
+- Review: M1-10 needs an independent reviewer (Codex or the owner) before it is marked Done. Next task: M1-11 deterministic policy evaluator.
