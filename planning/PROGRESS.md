@@ -650,3 +650,11 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - M4-04 (benchmark local models: exact versions, RAM, latency, schema and grounding quality) is **blocked**. It needs the owner's hardware and a runtime, and the evaluation protocol forbids claiming numbers that were not measured.
 - To unblock: on the owner's machine, install Ollama, pull candidate models, set `MODEL_BASE_URL=http://127.0.0.1:11434` and `MODEL_NAME`, and run the structured-request smoke test. A runbook will be added with M4-16.
 - Next task: M4-05 model routing and rule-only fallback.
+
+## 2026-12-01 — M4-05 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `3198ee8`.
+- Acceptance: no automatic cloud request on local failure.
+- `packages/ai/router.py` `ModelRouter`: the local slot accepts only local providers and the cloud slot only remote ones. With a local provider, only that provider is tried. A `ProviderError` or any response that did not finish with `stop` returns rule-only mode (`degraded`, with a reason such as `ollama_unavailable` or `mock_length`). Cloud is considered only when no local provider is configured, cloud is enabled, this request is approved and the data is not restricted. Otherwise the result is rule-only with `no_provider`, `cloud_not_approved` or `restricted_data`.
+- Tests: `tests/test_model_router.py` (8). A spy cloud provider received zero calls on a local outage or truncation, even with cloud enabled and approved. Each missing condition blocks cloud, cloud runs only when all hold, and slot typing is enforced. `scripts/check.sh` exited 0.
+- Next task: M4-06 data classification and outbound policy.

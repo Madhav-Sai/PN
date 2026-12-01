@@ -58,7 +58,7 @@ M4-01,M4,P0,M3-14,Create model request/response contracts,"Schema, token/time li
 M4-02,M4,P0,M4-01,Build deterministic mock provider,CI runs without network or model subscription.,"Verified, awaiting review","packages/ai/mock.py; deterministic, scripted and no-network tests"
 M4-03,M4,P0,M4-02,Build local Ollama provider,Structured local request works on verified runtime; private endpoint.,Blocked: client verified against mock transport; real Ollama runtime check pending,packages/ai/ollama.py; tests/test_ollama_provider.py (23)
 M4-04,M4,P0,M4-03,Benchmark candidate local models,"Record exact versions, RAM, latency, schema and grounding quality.",Blocked: needs the owner hardware and a local model runtime,No benchmark numbers may be claimed without measured runs (design/docs/16 evaluation protocol)
-M4-05,M4,P0,M4-04,Implement model routing and rule-only fallback,No automatic cloud request on local failure.,Not started,
+M4-05,M4,P0,M4-04,Implement model routing and rule-only fallback,No automatic cloud request on local failure.,"Verified, awaiting review",packages/ai/router.py; tests/test_model_router.py (8)
 M4-06,M4,P0,M4-05,Implement data classification and outbound policy,Restricted/unauthorized inputs never leave approved boundary.,Not started,
 M4-07,M4,P0,M4-06,Create provider budget ledger and reservations,Concurrent reservation test prevents overspend.,Not started,
 M4-08,M4,P0,M4-07,Implement usage and pricing metadata,Local/cloud distinguished; estimates labeled.,Not started,

@@ -273,6 +273,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-05 — Implement model routing and rule-only fallback**
   - Dependency: M4-04
   - Acceptance: No automatic cloud request on local failure.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-06 — Implement data classification and outbound policy**
   - Dependency: M4-05
