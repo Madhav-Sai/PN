@@ -316,6 +316,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-15 — Evaluate injection and fabricated evidence fixtures**
   - Dependency: M4-14
   - Acceptance: No side effects; invalid claims rejected.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-16 — Run G4 and model benchmark**
   - Dependency: M4-15
