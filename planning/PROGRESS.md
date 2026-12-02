@@ -1333,3 +1333,54 @@ The per-task revision check survives. Tasks are always authorized at or after th
 **Open flake.** `test_r3_4_and_5_coverage_needs_approved_na_and_current_scope` failed once in 3 full DB runs and passed alone and in the next 2 full runs. The cause is not yet identified; investigate in M5-16.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 168 passed (twice).
+
+## M5-15 Event persistence and SSE cursor — Verified, awaiting review (2026-12-02)
+
+**Persistence (migration 0049).** Every run and task transition was already written to `lifecycle_events`, which is append-only and written by the definer trigger. This adds two columns:
+- `run_id`, so one run's events (its own and its tasks') are read together;
+- `txid`, the inserting transaction, with index `(run_id, txid, id)`.
+
+**Cursor** (`packages/database/events.py`). The cursor has the form `<txid>.<id>` and is parsed strictly.
+
+A reader delivers only events from transactions older than every transaction still in progress (`txid < pg_snapshot_xmin(pg_current_snapshot())`), ordered by `(txid, id)`. Paging on identity ids alone could skip an event whose transaction commits after a later one was delivered; this cannot. Replaying from a cursor neither skips nor repeats an event.
+
+**SSE endpoint.** `GET /v1/runs/{run_id}/events`:
+- Requires the new `read_runs` permission, granted to lead only. The reviewed role matrix test was updated.
+- Returns `text/event-stream`: `retry: 2000`, then `id`/`event`/`data` per event, then ends.
+- An EventSource reconnects with `Last-Event-ID`; `?after=` also works.
+- Payloads carry ids, states and the reason only.
+- A bad cursor gives 400; an unknown run, another organization or a run invisible under RLS gives 404; a reviewer gets 403.
+
+**Tests.**
+- Full stream; resume after the 3rd event returns exactly the rest; paging; caught-up returns empty; a new transition appears once; bad cursors are refused.
+- Cross-tenant at the route and in RLS.
+- Commit order: an open transaction's event holds back a later committed one, and both arrive in order after the commit.
+
+**Mutation checks.** 2 of 2 detected: horizon removed, inclusive cursor.
+
+**Limitation.** No server push yet: each request returns what is ready and closes, and the client re-polls every 2 s. There is no web UI consumer yet (M7).
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 170 passed.
+
+## Independent review 4 (M4-12, M5-10..M5-14, review-3 fixes) — 2026-12-02
+
+The reviewer reproduced `scripts/check.sh` (578 passed) and `scripts/check-db.sh -q` (168 passed).
+
+**Verdicts.**
+- Accepted with notes: M4-12, M5-10, review-3 fixes, M5-11, M5-13.
+- Changes requested: M5-12, M5-14.
+
+**Major findings.**
+1. Token usage rows roll back with a failed planning transaction, so tokens are spent but not counted.
+2. The token check is not serialised per run. `token_limit` also never stops a coordinator run or emits `run.limit_reached`.
+3. Tasks drained while their run is paused keep `queued` with an already-dispatched outbox intent, so they are stranded after resume.
+
+**Minor findings.**
+4. `runs.scope_revision` is rewritable by the runtime.
+5. Two review-3 tests do not reach the new clauses.
+6. The worker's 42501 path is effectively unreachable, and `lease_lost` is treated as uncertain delivery.
+7. `RetryReport.refused` is mislabelled for deferred tasks.
+8. A propose racing `halt_run` can leave a `proposed` task behind.
+9. `leased_evidence` ignores analyst scope overrides.
+10. M4-12 notes.
+11. The single-column FK on `model_usage.run_id` lets a tenant probe whether another tenant's run exists.

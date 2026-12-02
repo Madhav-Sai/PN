@@ -9652,3 +9652,150 @@ def test_paused_runs_resume_only_under_the_same_scope_and_valid_approvals(
             .all()
         )
     assert denied == ["scope_denied:engagement_stopped"]
+
+
+# --- M5-15 event persistence and SSE cursor ----------------------------------------
+
+
+def sse_events(body):
+    """Parse an SSE body into (id, event, data) triples."""
+    events = []
+    for block in body.split("\n\n"):
+        fields = dict(
+            line.split(": ", 1) for line in block.splitlines() if ": " in line
+        )
+        if "id" in fields:
+            events.append((fields["id"], fields["event"], json.loads(fields["data"])))
+    return events
+
+
+def test_run_event_stream_resumes_without_duplicates_and_filters_tenants(
+    upload_client, organizations, artifact_store
+):
+    from packages.database.events import Cursor, run_events
+
+    engagement, plain = checks_engagement(upload_client, organizations, "events")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    route = f"/v1/runs/{run}/events"
+
+    first = upload_client.get(route, headers=plain)
+    assert first.status_code == 200, first.text
+    assert first.headers["content-type"].startswith("text/event-stream")
+    assert first.headers["cache-control"] == "no-store"
+    assert first.text.startswith("retry: ")
+    everything = sse_events(first.text)
+    with as_member(organizations, "lead") as (connection, _):
+        tasks = connection.scalar(select(func.count()).where(Task.run_id == run))
+        transitions = connection.scalar(
+            select(func.count()).where(LifecycleEvent.run_id == run)
+        )
+    assert len(everything) == transitions and tasks >= 3
+    kinds = {kind for _, kind, _ in everything}
+    assert kinds == {"run", "task"}
+    assert everything[0][2]["to_state"] == "created"
+    cursors = [Cursor.parse(event_id) for event_id, _, _ in everything]
+    assert cursors == sorted(cursors, key=lambda c: (c.txid, c.id))
+    assert len(set(cursors)) == len(cursors)
+    assert "192.0.2" not in first.text  # identifiers and states only
+
+    # A reconnect resumes exactly after the last event the client saw.
+    middle = everything[2][0]
+    resumed = upload_client.get(route, headers={**plain, "Last-Event-ID": middle})
+    assert sse_events(resumed.text) == everything[3:]
+    paged = upload_client.get(
+        route, params={"after": middle, "limit": 2}, headers=plain
+    )
+    assert sse_events(paged.text) == everything[3:5]
+    last = everything[-1][0]
+    caught_up = upload_client.get(route, headers={**plain, "Last-Event-ID": last})
+    assert sse_events(caught_up.text) == []
+    # New transitions appear after the cursor, once.
+    with as_member(organizations, "lead") as (connection, _):
+        version = connection.scalar(select(Run.version).where(Run.id == run))
+        move_run(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            run_id=run,
+            to=RunState.PAUSED,
+            reason="analyst paused",
+            expected_version=version,
+        )
+    (paused,) = sse_events(
+        upload_client.get(route, headers={**plain, "Last-Event-ID": last}).text
+    )
+    assert paused[1] == "run" and paused[2]["to_state"] == "paused"
+
+    for bad in ("1", "x.1", "1.-1", "01.2", "1.2.3", "99999999999999999999999.1"):
+        response = upload_client.get(route, headers={**plain, "Last-Event-ID": bad})
+        assert response.status_code == 400, bad
+    assert upload_client.get(
+        f"/v1/runs/{uuid4()}/events", headers=plain
+    ).status_code == (404)
+    other_org = {**plain, "X-Organization-ID": str(organizations.unrelated)}
+    assert upload_client.get(route, headers=other_org).status_code == 404
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        assert upload_client.get(route, headers=reviewer).status_code == 403
+    # Row security filters the stream itself, not only the route.
+    with tenant_transaction(
+        organizations.runtime, organizations.foreign, organizations.unrelated
+    ) as (connection, _):
+        with pytest.raises(TransitionRejected, match="run_unavailable"):
+            run_events(connection, run)
+        assert (
+            connection.scalar(select(func.count()).where(LifecycleEvent.run_id == run))
+            == 0
+        )
+
+
+def test_run_events_are_delivered_in_commit_order_without_gaps(
+    upload_client, organizations, artifact_store
+):
+    from packages.database.events import run_events
+
+    engagement, _ = checks_engagement(upload_client, organizations, "events-order")
+    run = new_run(organizations, engagement)
+    with as_member(organizations, "lead") as (connection, _):
+        seen = run_events(connection, run)
+    cursor = seen[-1].cursor
+    # The first writer takes its event id, then a second writer commits first.
+    slow = organizations.runtime.connect()
+    try:
+        with slow.begin():
+            slow.execute(
+                text("SELECT set_config('sentinel.org_id', :o, true)"),
+                {"o": str(organizations.org)},
+            )
+            slow.execute(
+                text("SELECT set_config('sentinel.user_id', :u, true)"),
+                {"u": str(organizations.people["lead"])},
+            )
+            early = propose(slow, organizations, engagement, run, {"note": "slow"})
+            # A run transition that takes neither the run's task lock nor the
+            # organization's audit-chain lock, so it commits while `slow` is open.
+            with organizations.admin.begin() as connection:
+                connection.execute(
+                    update(Run)
+                    .where(Run.id == run)
+                    .values(
+                        state="cancelled",
+                        state_reason="operator cancelled",
+                        version=Run.version + 1,
+                    )
+                )
+            late = run
+            with as_member(organizations, "lead") as (connection, _):
+                # The committed later event is held back while the earlier
+                # transaction is still open, so the cursor cannot pass it.
+                assert run_events(connection, run, cursor) == []
+    finally:
+        slow.close()
+    with as_member(organizations, "lead") as (connection, _):
+        after = run_events(connection, run, cursor)
+    assert [(event.object_id, event.to_state) for event in after] == [
+        (early, "proposed"),
+        (late, "cancelled"),
+    ]
+    assert after[0].cursor.id < after[1].cursor.id

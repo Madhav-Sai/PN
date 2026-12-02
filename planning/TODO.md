@@ -392,6 +392,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-15 — Implement event persistence and SSE cursor**
   - Dependency: M5-14
   - Acceptance: Reconnect handles dedup and tenant filtering.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-16 — Run fault injection and G5**
   - Dependency: M5-15

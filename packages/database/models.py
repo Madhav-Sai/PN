@@ -1150,6 +1150,16 @@ class KnowledgeChunk(Base):
     )
 
 
+class Xid8(UserDefinedType[int]):
+    """A 64-bit transaction id (`pg_current_xact_id()`), read as text and compared in
+    SQL."""
+
+    cache_ok = True
+
+    def get_col_spec(self, **_: object) -> str:
+        return "xid8"
+
+
 class Vector(UserDefinedType[list[float]]):
     """pgvector column type; values are bound as text literals and cast in SQL."""
 
@@ -1292,6 +1302,7 @@ class LifecycleEvent(Base):
             name="fk_lifecycle_engagement",
         ),
         Index("ix_sentinel_lifecycle_object", "object_id", "id"),
+        Index("ix_sentinel_lifecycle_run", "run_id", "txid", "id"),
     )
 
     id: Mapped[int] = mapped_column(
@@ -1299,6 +1310,8 @@ class LifecycleEvent(Base):
     )
     org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
     engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    run_id: Mapped[UUID] = mapped_column(Uuid())
+    txid: Mapped[int] = mapped_column(Xid8(), server_default=func.pg_current_xact_id())
     object_type: Mapped[str] = mapped_column(String(4))
     object_id: Mapped[UUID] = mapped_column(Uuid())
     from_state: Mapped[str | None] = mapped_column(String(20))
