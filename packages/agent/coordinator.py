@@ -172,6 +172,7 @@ def build(
                     to=RunState.RUNNING,
                     reason="coordinator started",
                     expected_version=current.version,
+                    scope_revision=scope.revision,
                 )
         return {"scope_revision": scope.revision, "phase": "generate"}
 

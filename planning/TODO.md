@@ -387,6 +387,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-14 — Implement pause/resume after scope validation**
   - Dependency: M5-13
   - Acceptance: Stale scope and approvals cannot resume.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-15 — Implement event persistence and SSE cursor**
   - Dependency: M5-14

@@ -1234,6 +1234,7 @@ class Run(Base):
     state_reason: Mapped[str | None] = mapped_column(String(500))
     version: Mapped[int] = mapped_column(Integer(), server_default="1")
     purpose: Mapped[str] = mapped_column(String(200))
+    scope_revision: Mapped[int | None] = mapped_column(Integer())
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

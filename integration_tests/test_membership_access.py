@@ -9530,3 +9530,125 @@ def test_a_paused_run_gets_no_new_leases(
                     version=Task.version + 1,
                 )
             )
+
+
+# --- M5-14 pause/resume after scope validation -------------------------------------
+
+
+def test_paused_runs_resume_only_under_the_same_scope_and_valid_approvals(
+    upload_client, organizations, artifact_store, inventory_needs_approval
+):
+    from packages.database.run_control import pause_run, resume_run
+
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "pause-resume", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+
+    def control(action, run, role="lead"):
+        with as_member(organizations, role) as (connection, member):
+            options = {"role": member.role} if action is resume_run else {}
+            return action(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people[role],
+                run_id=run,
+                reason="analyst control",
+                **options,
+            )
+
+    def run_state(run):
+        with organizations.admin.begin() as connection:
+            return connection.execute(
+                select(Run.state, Run.scope_revision).where(Run.id == run)
+            ).one()
+
+    first = new_run(organizations, engagement)
+    paused = coordinate_run(organizations, engagement, first)
+    assert paused["phase"] == "awaiting_approval"
+    assert tuple(run_state(first)) == ("running", 1)  # bound when it started
+    waiting = [UUID(t) for t in paused["awaiting"]]
+    assert len(waiting) >= 3
+    control(pause_run, first)
+    with pytest.raises(TransitionRejected, match="run_not_open"):
+        coordinate_run(organizations, engagement, first, resume_approvals=True)
+    with pytest.raises(TransitionRejected, match="run_not_paused"):
+        control(resume_run, new_run(organizations, engagement))
+    with as_member(organizations, "lead") as (connection, _):
+        approvals = {task: approval_of(connection, task) for task in waiting}
+    granted, rejected, pending, *others = waiting
+    assert decide_as(organizations, "reviewer", approvals[granted], True)
+    assert decide_as(organizations, "reviewer", approvals[rejected], False)
+    resumed = control(resume_run, first)
+    assert resumed.queued == [granted]
+    assert resumed.not_queued[rejected] == "rejected"
+    assert resumed.not_queued[pending] == "awaiting_approval"
+    assert run_state(first).state == "running"
+    with as_member(organizations, "lead") as (connection, _):
+        states = dict(
+            connection.execute(
+                select(Task.id, Task.state).where(Task.id.in_(waiting))
+            ).all()
+        )
+    assert states[granted] == "queued" and states[rejected] == "rejected"
+    assert states[pending] == "awaiting_approval"
+
+    # A new scope revision while paused: the run cannot resume under it.
+    second = new_run(organizations, engagement)
+    assert coordinate_run(organizations, engagement, second)["phase"] == (
+        "awaiting_approval"
+    )
+    control(pause_run, second)
+    assert decide(upload_client, headers, revise(2), "approval").status_code == 200
+    with pytest.raises(TransitionRejected, match="scope_changed"):
+        control(resume_run, second)
+    assert run_state(second).state == "paused"
+    # The first run, bound to revision 1, cannot resume either once paused.
+    control(pause_run, first)
+    with pytest.raises(TransitionRejected, match="scope_changed"):
+        control(resume_run, first)
+
+    # A stopped engagement refuses any resume before scope is even compared.
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(Engagement)
+            .where(Engagement.id == UUID(str(engagement)))
+            .values(
+                status="stopped",
+                stop_flag=True,
+                stopped_by=organizations.people["lead"],
+                stop_reason="client request",
+                version=Engagement.version + 1,
+            )
+        )
+    with pytest.raises(TransitionRejected, match="scope_denied"):
+        control(resume_run, second)
+    # A caller that keeps its transaction after a refusal keeps the audit row.
+    with as_member(organizations, "lead") as (connection, member):
+        with pytest.raises(TransitionRejected):
+            resume_run(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                role=member.role,
+                run_id=second,
+                reason="try again",
+            )
+    with organizations.admin.begin() as connection:
+        denied = (
+            connection.execute(
+                text(
+                    "SELECT reason FROM sentinel.audit_events "
+                    "WHERE action = 'run.resume_denied' AND object_id = :run"
+                ),
+                {"run": str(second)},
+            )
+            .scalars()
+            .all()
+        )
+    assert denied == ["scope_denied:engagement_stopped"]

@@ -177,6 +177,7 @@ def move_run(
     to: RunState,
     reason: str,
     expected_version: int,
+    scope_revision: int | None = None,
 ) -> int:
     return _move(
         connection,
@@ -188,6 +189,7 @@ def move_run(
         to=to.value,
         reason=reason,
         expected_version=expected_version,
+        extra=None if scope_revision is None else {"scope_revision": scope_revision},
     )
 
 

@@ -1292,3 +1292,44 @@ Both halt every live lease at its next call and refuse new ones.
 - Evidence already collected stays for analyst review by design.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 167 passed.
+
+## M5-14 Pause/resume after scope validation — Verified, awaiting review (2026-12-02)
+
+**Scope binding (migration 0048).** `runs.scope_revision` records the scope revision in force when the coordinator moves the run from created to running.
+
+**Pause and resume** (`packages/database/run_control.py`).
+
+`pause_run` moves running → paused. From then on the database refuses new tasks, queueing and leases (`run_not_open`, 0047). A lease already held finishes.
+
+`resume_run` moves paused → running only if both of these hold:
+1. `authorized_scope` passes: engagement not stopped or closed, global stop off, an approved revision in force.
+2. That revision equals both the run's bound revision and the revision of every live task.
+
+Otherwise it refuses with `scope_denied:<reason>`, `scope_unbound` or `scope_changed`, audited as `run.resume_denied`, and the run stays paused.
+
+After a successful resume, every task awaiting approval goes back through `resume_after_approval`. Only a granted, unexpired approval for the same input and scope queues its task. Rejected → rejected; still pending → keeps waiting.
+
+**Test.** One integration test, using approval-gated inventory, covers:
+- the bound revision is recorded;
+- a paused run refuses coordinator steps;
+- resuming a run that is not paused is refused;
+- on resume, a granted approval queues its task, a rejected one rejects its task, and a pending one keeps waiting;
+- a scope revision approved while paused blocks resume, for this run and for an earlier one;
+- a stopped engagement gives `scope_denied:engagement_stopped`, and the audit row is kept when the caller commits.
+
+**Mutation checks.** 5 of 6 detected:
+- scope comparison removed;
+- `authorized_scope` bypassed;
+- approval re-check bypassed;
+- scope binding removed;
+- wrong state accepted.
+
+The per-task revision check survives. Tasks are always authorized at or after the run's start revision, so it is equivalent to the run-level check today; it is kept as defence in depth.
+
+**Limitations.**
+- No HTTP endpoints yet (M7).
+- A refusal is audited only if the caller commits, the same as every other refused transition.
+
+**Open flake.** `test_r3_4_and_5_coverage_needs_approved_na_and_current_scope` failed once in 3 full DB runs and passed alone and in the next 2 full runs. The cause is not yet identified; investigate in M5-16.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 168 passed (twice).
