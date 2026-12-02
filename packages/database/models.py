@@ -1134,11 +1134,31 @@ class Vector(UserDefinedType[list[float]]):
 
     cache_ok = True
 
-    def __init__(self, dimensions: int) -> None:
+    def __init__(self, dimensions: int | None = None) -> None:
         self.dimensions = dimensions
 
     def get_col_spec(self, **_: object) -> str:
-        return f"vector({self.dimensions})"
+        return "vector" if self.dimensions is None else f"vector({self.dimensions})"
+
+
+class EmbeddingVersion(Base):
+    __tablename__ = "embedding_versions"
+    __table_args__ = (
+        Index(
+            "uq_embedding_version_active",
+            "state",
+            unique=True,
+            postgresql_where="state = 'active'",
+        ),
+    )
+
+    model_version: Mapped[str] = mapped_column(String(80), primary_key=True)
+    dimensions: Mapped[int] = mapped_column(Integer())
+    state: Mapped[str] = mapped_column(String(8), server_default="building")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class KnowledgeEmbedding(Base):
@@ -1147,8 +1167,15 @@ class KnowledgeEmbedding(Base):
     chunk_id: Mapped[UUID] = mapped_column(
         Uuid(), ForeignKey("sentinel.knowledge_chunks.id"), primary_key=True
     )
-    model_version: Mapped[str] = mapped_column(String(80), primary_key=True)
-    embedding: Mapped[list[float]] = mapped_column(Vector(384))
+    model_version: Mapped[str] = mapped_column(
+        String(80),
+        ForeignKey(
+            "sentinel.embedding_versions.model_version",
+            name="fk_knowledge_embedding_version",
+        ),
+        primary_key=True,
+    )
+    embedding: Mapped[list[float]] = mapped_column(Vector())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

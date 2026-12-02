@@ -60,6 +60,13 @@ from packages.database.connection import database_url
 from packages.database.controls import global_stop_active, set_global_stop
 from packages.database.controls import main as controls_main
 from packages.database.downloads import create_grant
+from packages.database.embeddings import (
+    MigrationRefused,
+    activate,
+    active_version,
+    backfill,
+    register,
+)
 from packages.database.findings import link_advisory
 from packages.database.inventory import (
     acknowledge_quarantine,
@@ -77,6 +84,7 @@ from packages.database.models import (
     AuditEvent,
     BudgetReservation,
     DownloadGrant,
+    EmbeddingVersion,
     Engagement,
     EvidenceLink,
     Finding,
@@ -87,6 +95,7 @@ from packages.database.models import (
     ImportAttempt,
     KnowledgeChunk,
     KnowledgeDocument,
+    KnowledgeEmbedding,
     Membership,
     MethodologyCheck,
     ModelUsage,
@@ -6127,6 +6136,8 @@ def test_retrieval_filters_tenant_status_and_classification_before_ranking(
     organizations,
 ):
     owner = organizations.people["owner"]
+    with organizations.admin.begin() as connection:
+        register(connection, MOCK_MODEL_VERSION, 384)
     attacker = foreign_lead(organizations)
     term = "quokkafrobnication"
     with as_member(organizations, "owner") as (connection, _):
@@ -6278,7 +6289,119 @@ def test_embeddings_are_append_only_and_tenant_bound(organizations):
     with as_member(organizations, "owner") as (connection, _):
         # Runtime may embed only its own tenant drafts, never curated chunks.
         with pytest.raises(ProgrammingError), connection.begin_nested():
-            store_embedding(connection, chunk, "forged:1", mock_embedding("x"))
+            store_embedding(connection, chunk, MOCK_MODEL_VERSION, mock_embedding("y"))
     with pytest.raises(ValueError):
-        mock_vector = mock_embedding("x")[:-1]
+        mock_vector = [float("nan")] * 4
         store_embedding(None, chunk, "bad:1", mock_vector)
+
+
+# --- M4-12 embedding version migration ---------------------------------------------
+
+
+def small_embedder(tag):
+    def embed(texts):
+        return [[float(len(body) % 7 + 1), float(tag), 1.0, 0.5] for body in texts]
+
+    return embed
+
+
+def test_embedding_versions_are_isolated_staged_and_roll_back(organizations):
+    owner = organizations.people["owner"]
+    old, new = "migration-old:1", "migration-new:2"
+    with organizations.admin.begin() as connection:
+        register(connection, old, 4)
+        register(connection, old, 4)  # idempotent
+        with pytest.raises(MigrationRefused):
+            register(connection, old, 8)
+        backfill(connection, old, small_embedder(1))
+        activate(connection, old)
+        _, chunk = add_knowledge(
+            connection,
+            org=None,
+            owner=owner,
+            name="migration-ref",
+            classification="public",
+            body="lanternfishmigration reference text",
+        )
+        backfill(connection, old, small_embedder(1))
+        assert active_version(connection) == old
+
+        register(connection, new, 4)
+        with pytest.raises(MigrationRefused, match="missing"):
+            activate(connection, new)
+        assert active_version(connection) == old
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            store_embedding(connection, chunk, new, [1.0, 2.0, 3.0])
+        backfill(connection, new, small_embedder(2))
+        assert activate(connection, new) == old
+        states = dict(
+            connection.execute(
+                select(EmbeddingVersion.model_version, EmbeddingVersion.state).where(
+                    EmbeddingVersion.model_version.in_((old, new))
+                )
+            ).all()
+        )
+        assert states == {old: "retired", new: "active"}
+
+    with as_member(organizations, "lead") as (connection, _):
+        for version, tag in ((old, 1.0), (new, 2.0)):
+            hits = retrieve(
+                connection,
+                "zzznolexicalmatch",
+                ceiling=Classification.PUBLIC,
+                embedding=[1.0, tag, 1.0, 0.5],
+                model_version=version,
+                limit=20,
+            )
+            assert chunk in {p.chunk_id for p in hits}
+        with pytest.raises(ValueError, match="width"):
+            retrieve(
+                connection,
+                "x",
+                ceiling=Classification.PUBLIC,
+                embedding=mock_embedding("x"),
+                model_version=new,
+            )
+        stored = connection.execute(
+            select(KnowledgeEmbedding.model_version).where(
+                KnowledgeEmbedding.chunk_id == chunk
+            )
+        ).scalars()
+        assert {old, new} <= set(stored)
+
+    with organizations.admin.begin() as connection:
+        # A chunk added after the switch has only the new vector, so rollback waits.
+        _, late = add_knowledge(
+            connection,
+            org=None,
+            owner=owner,
+            name="migration-late",
+            classification="public",
+            body="added after the switch",
+        )
+        backfill(connection, new, small_embedder(2))
+        with pytest.raises(MigrationRefused, match="missing 1 "):
+            activate(connection, old)
+        assert backfill(connection, old, small_embedder(1)) == 1
+        assert activate(connection, old) == new
+        assert active_version(connection) == old
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(EmbeddingVersion)
+                .where(EmbeddingVersion.model_version == new)
+                .values(state="building")
+            )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                delete(EmbeddingVersion).where(EmbeddingVersion.model_version == new)
+            )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(EmbeddingVersion)
+                .where(EmbeddingVersion.model_version == new)
+                .values(state="active")
+            )
+    del late
+    with as_member(organizations, "owner") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            activate(connection, new)

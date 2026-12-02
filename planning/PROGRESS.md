@@ -738,3 +738,11 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - Tests: other tenant, drafts, retired documents, classification ceiling and mismatched embedding model are never returned; embeddings append-only; runtime cannot embed curated chunks. Removing each of the four filters makes a test fail.
 - Commands: `scripts/check.sh` pass; `scripts/check-db.sh -q` 130 passed.
 - Limitation: exact (unindexed) vector scan, chosen so filtering always happens before ranking; an approximate index is deferred until corpus size needs it. Next: M4-12.
+
+## M4-12 Embedding version migration plan — Verified, awaiting review (2026-12-02)
+
+- Migration `0034_embedding_versions`: `embedding_versions` registry (building → active → retired, one active at a time, identity immutable, rows never deleted), `knowledge_embeddings.embedding` widened to untyped `vector` with an insert trigger that checks width against the row's version, and a foreign key to the registry.
+- `packages/database/embeddings.py` (operator CLI `status|register|activate`): register a building version, backfill every non-retired chunk, activate only when coverage is complete (serialised by an advisory lock); the previous version is retired, not deleted. Rollback = activate the previous version, which is refused until chunks added after the switch are backfilled for it.
+- Retrieval compares only vectors of the requested version; a query vector of the wrong width is refused and an unknown version contributes nothing.
+- Tests: staged switch, isolation of old/new vectors, wrong-width insert refused, rollback refused then allowed after backfill, no return to building, no deletion, runtime cannot switch versions. Removing the coverage gate or the width check fails the test. Module teardown exercises the migration downgrade with 4-dimension rows present.
+- Commands: `scripts/check.sh` pass; `scripts/check-db.sh -q` 131 passed. Next: M4-13.

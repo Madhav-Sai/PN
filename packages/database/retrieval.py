@@ -37,9 +37,15 @@ def mock_embedding(content: str) -> list[float]:
     return [value / norm for value in vector] if norm else vector
 
 
+MAX_DIMENSIONS = 4096
+
+
 def vector_literal(values: list[float]) -> str:
-    if len(values) != DIMENSIONS or not all(math.isfinite(v) for v in values):
-        raise ValueError(f"embeddings must be {DIMENSIONS} finite numbers")
+    """Text form pgvector accepts; the database checks width against the model version."""
+    if not 1 <= len(values) <= MAX_DIMENSIONS or not all(
+        math.isfinite(v) for v in values
+    ):
+        raise ValueError(f"embeddings must be 1-{MAX_DIMENSIONS} finite numbers")
     return "[" + ",".join(repr(float(value)) for value in values) + "]"
 
 
@@ -124,6 +130,18 @@ def retrieve(
         "include_tenant": include_tenant,
         "candidates": limit * 4,
     }
+    if embedding is not None:
+        width = connection.execute(
+            text(
+                "SELECT dimensions FROM sentinel.embedding_versions "
+                "WHERE model_version = :model_version"
+            ),
+            {"model_version": model_version},
+        ).scalar_one_or_none()
+        if width is None:
+            embedding = None  # unknown version: there is nothing to compare against
+        elif width != len(embedding):
+            raise ValueError("query embedding width does not match its model version")
     rankings = [
         connection.execute(_LEXICAL, {**parameters, "query": query}).mappings().all()
     ]
