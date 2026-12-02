@@ -10003,3 +10003,260 @@ def test_run_scope_binding_is_write_once(upload_client, organizations, artifact_
                         version=Run.version + 1,
                     )
                 )
+
+
+# --- M5-16 fault injection (G5) ----------------------------------------------------
+
+
+def test_g5_coordinator_crash_at_every_checkpoint_yields_one_logical_job_each(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    """Kill the coordinator after each step's database commit but before its
+    checkpoint is written (the widest replay window), at every step in turn."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    engagement, plain = checks_engagement(upload_client, organizations, "g5-crash")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    monkeypatch.setattr("packages.agent.coordinator.BATCH", 5)
+    real_put = PostgresSaver.put
+
+    class Crash(Exception):
+        pass
+
+    def summary(run):
+        with as_member(organizations, "lead") as (connection, _):
+            tasks = connection.execute(
+                select(Task.task_type, Task.input_hash, Task.state).where(
+                    Task.run_id == run
+                )
+            ).all()
+            intents = connection.execute(
+                select(JobOutbox.task_id, func.count())
+                .where(JobOutbox.run_id == run)
+                .group_by(JobOutbox.task_id)
+            ).all()
+            started = connection.scalar(
+                select(func.count()).where(
+                    LifecycleEvent.object_id == run,
+                    LifecycleEvent.reason == "coordinator started",
+                )
+            )
+        return tasks, intents, started
+
+    from packages.database.cancellation import halt_run
+
+    def retire(run):
+        # Live tasks in an engagement are never planned twice; cancel this run's
+        # so the next run plans the same checks again.
+        with as_member(organizations, "lead") as (connection, _):
+            halt_run(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                run_id=run,
+                reason="next fault injection",
+            )
+
+    reference = new_run(organizations, engagement)
+    clean = coordinate_run(organizations, engagement, reference)
+    assert clean["stop_reason"] == "admitted"
+    ref_tasks, _, _ = summary(reference)
+    expected = sorted((t.task_type, t.input_hash, t.state) for t in ref_tasks)
+    assert len(expected) >= 10
+    retire(reference)
+
+    crashed_at = 0
+    for point in range(1, 30):
+        calls = []
+
+        def put(self, *args, **kwargs):
+            calls.append(1)
+            if len(calls) == point:
+                raise Crash(point)
+            return real_put(self, *args, **kwargs)
+
+        run = new_run(organizations, engagement)
+        monkeypatch.setattr(PostgresSaver, "put", put)
+        try:
+            coordinate_run(organizations, engagement, run)
+        except Crash:
+            crashed_at += 1
+        else:
+            monkeypatch.setattr(PostgresSaver, "put", real_put)
+            retire(run)
+            break  # past the last checkpoint: nothing left to crash
+        monkeypatch.setattr(PostgresSaver, "put", real_put)
+        final = coordinate_run(organizations, engagement, run)
+        assert final["stop_reason"] == "admitted", (
+            point,
+            {
+                k: v
+                for k, v in final.items()
+                if k
+                not in (
+                    "org_id",
+                    "engagement_id",
+                    "run_id",
+                    "actor_id",
+                    "catalog_sha256",
+                    "task_ids",
+                )
+            },
+        )
+        tasks, intents, started = summary(run)
+        # The same logical jobs as an uninterrupted run, once each.
+        assert sorted((t.task_type, t.input_hash, t.state) for t in tasks) == (
+            expected
+        ), point
+        assert all(count == 1 for _, count in intents), point
+        assert started == 1, point
+        retire(run)
+    assert crashed_at >= 6  # every step boundary was exercised
+
+
+def test_g5_worker_crash_mid_task_is_recovered_with_exactly_one_result(
+    upload_client, organizations, artifact_store, workers
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "g5-worker")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    task = queued_tasks(organizations, run)[0]
+    alpha, beta = workers["alpha"], workers["beta"]
+    # Worker alpha leases the task, reads it and dies without reporting.
+    with alpha.begin() as connection:
+        crashed = leases.acquire(connection, task, ttl=60)
+    with alpha.begin() as connection:
+        leases.leased_task(connection, crashed)
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(TaskLease)
+            .where(TaskLease.id == crashed)
+            .values(expires_at=func.now() - timedelta(seconds=1))
+        )
+    with beta.begin() as connection:
+        assert leases.recover_expired(connection) >= 1
+    end_backoff(organizations, task)
+    assert task in retry(organizations, run).requeued
+    assert worker_runner.process(beta, task) is worker_runner.Processed.STORED
+    # The crashed worker comes back and tries to report: refused, nothing changes.
+    assert "lease_lost" in lease_error(
+        alpha, lambda c: leases.submit_result(c, crashed, {"late": True}, "late")
+    )
+    with organizations.admin.begin() as connection:
+        results = connection.scalar(
+            select(func.count()).where(TaskResult.task_id == task)
+        )
+        outcomes = sorted(
+            connection.execute(
+                select(TaskLease.outcome).where(TaskLease.task_id == task)
+            ).scalars()
+        )
+        state = connection.scalar(select(Task.state).where(Task.id == task))
+    assert results == 1 and state == "evidence_collected"
+    assert outcomes == ["evidence_collected", "expired"]
+
+
+# --- Re-review of the review 4 fixes -----------------------------------------------
+
+
+def test_any_planner_may_redispatch_and_engagement_resume_redispatches(
+    upload_client, organizations, artifact_store, workers
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "redispatch-e")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    waiting = queued_tasks(organizations, run)
+    assert waiting
+    with as_member(organizations, "analyst") as (connection, _):
+        assert (
+            connection.scalar(
+                text("SELECT sentinel.redispatch_queued(:e, :r)"),
+                {"e": str(engagement), "r": str(run)},
+            )
+            == 0  # nothing dispatched yet, and no permission error
+        )
+    route = f"/v1/engagements/{engagement}"
+    stopped = upload_client.post(
+        route + "/stop", json={"reason": "drill"}, headers=plain
+    )
+    assert stopped.status_code == 200, stopped.text
+    alpha = workers["alpha"]
+    for _ in range(10):
+        if not worker_runner.drain(alpha, 100):
+            break
+    assert set(queued_tasks(organizations, run)) == set(waiting)
+    resumed = upload_client.post(
+        route + "/resume", json={"reason": "cleared"}, headers=plain
+    )
+    assert resumed.status_code == 200, resumed.text
+    # Resume revoked the scope, so each re-dispatched task is moved to blocked by the
+    # lease boundary instead of sitting queued for ever.
+    for _ in range(10):
+        if not worker_runner.drain(alpha, 100):
+            break
+    assert queued_tasks(organizations, run) == []
+    with as_member(organizations, "lead") as (connection, _):
+        states = set(
+            connection.execute(select(Task.state).where(Task.id.in_(waiting))).scalars()
+        )
+    assert states == {"blocked"}
+
+
+def test_a_task_insert_racing_a_halt_is_refused(
+    upload_client, organizations, artifact_store
+):
+    import threading
+
+    from packages.database.cancellation import halt_run
+
+    engagement, _ = checks_engagement(upload_client, organizations, "halt-race")
+    run = new_run(organizations, engagement)
+    outcome = {}
+    halting = organizations.runtime.connect()
+    try:
+        with halting.begin():
+            halting.execute(
+                text("SELECT set_config('sentinel.org_id', :o, true)"),
+                {"o": str(organizations.org)},
+            )
+            halting.execute(
+                text("SELECT set_config('sentinel.user_id', :u, true)"),
+                {"u": str(organizations.people["lead"])},
+            )
+            halt_run(
+                halting,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                run_id=run,
+                reason="analyst cancelled",
+            )
+
+            def insert():
+                try:
+                    with organizations.runtime.connect() as other, other.begin():
+                        other.execute(
+                            text("SELECT set_config('sentinel.org_id', :o, true)"),
+                            {"o": str(organizations.org)},
+                        )
+                        other.execute(
+                            text("SELECT set_config('sentinel.user_id', :u, true)"),
+                            {"u": str(organizations.people["lead"])},
+                        )
+                        other.execute(text("SET LOCAL lock_timeout = '20s'"))
+                        propose(other, organizations, engagement, run, {"race": 1})
+                    outcome["result"] = "inserted"
+                except DBAPIError as error:
+                    outcome["result"] = str(error.orig)
+
+            racer = threading.Thread(target=insert)
+            racer.start()
+            racer.join(1.0)
+            assert racer.is_alive()  # waiting on the halt's run lock
+        racer.join(30)
+    finally:
+        halting.close()
+    assert "run_not_open" in outcome["result"]
+    with organizations.admin.begin() as connection:
+        assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 0

@@ -1427,3 +1427,47 @@ The commit-order event test now uses a task transition as its late writer, becau
 - 10: M4-12 notes.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 174 passed.
+
+## M5-16 Fault injection and G5 orchestration gate evidence — Verified, awaiting review (2026-12-02)
+
+### Fault injection
+**Coordinator crash at every checkpoint.** `test_g5_coordinator_crash_at_every_checkpoint_yields_one_logical_job_each` injects a crash into `PostgresSaver.put` at each checkpoint write in turn. That is the point just after a step's database commit and before its checkpoint, which is the widest replay window. After each crash the run is resumed, and the result must match an uninterrupted run:
+- same task types and inputs in the same states;
+- one outbox intent per task;
+- `load` applied once.
+
+**Two real recovery bugs found and fixed** in `packages/agent/coordinator.py`:
+1. A crash right after LangGraph's input checkpoint left values that existed only as pending input writes. The resume ran the nodes with an empty state. Such a thread (`metadata.source == "input"`) is now started again from the same references.
+2. The earlier B1 recovery for "no next node, no stop reason" called `update_state(None, as_node="load")`. That discarded the last step's saved writes, so a crash after `load` resumed with `scope_revision=None` and stopped with a false `scope_changed`. It now re-applies the visible state, which includes those writes, and routes from it.
+
+**Worker crash.** `test_g5_worker_crash_mid_task_is_recovered_with_exactly_one_result`: a worker leases and reads a task, then dies. Lease expiry is recovered, the back-off ends, the task is requeued through policy, and another worker stores the result. The dead worker's late submit is refused with `lease_lost`. The task ends with exactly one result and lease outcomes `[evidence_collected, expired]`.
+
+**Insert racing a halt.** `test_a_task_insert_racing_a_halt_is_refused` uses two connections. An insert waits on the halt's run lock, then gets `run_not_open`, and no task is left behind.
+
+### G5 criteria → evidence
+| Criterion | Tests |
+|---|---|
+| Crash/restart resumes without duplicate logical job | `test_g5_coordinator_crash_at_every_checkpoint…`, `test_coordinator_resumes_after_a_crash_without_duplicates` (hard process kill), `test_coordinator_replayed_step_still_reports_every_task`, `test_g5_worker_crash_mid_task…`, `test_retries_back_off_requeue_and_dead_letter…` / uncertain-delivery test (one logical result on redelivery) |
+| Expired/revoked approval rejected | M5-08 approval-boundary tests (expired, rejected, scope changed, input changed), `test_one_tasks_approval_can_never_queue_another`, `test_paused_runs_resume_only_under_the_same_scope_and_valid_approvals` |
+| Stop cancels/prevents new jobs | `test_cancelling_a_run_revokes_active_work_and_refuses_new_leases`, `test_a_paused_run_gets_no_new_leases`, `test_a_task_insert_racing_a_halt_is_refused`, M5-04/M5-08 global and engagement stop lease tests, `test_tasks_dispatched_while_halted_are_dispatched_again_on_resume`, `test_global_resume_dispatches_refused_intents_again`, `test_any_planner_may_redispatch_and_engagement_resume_redispatches` |
+| Bounded planning | `test_coordinator_stops_on_scope_change_and_step_limit`, `test_coordinator_stops_with_explicit_job_and_time_limits`, `test_run_task_cap_is_enforced_by_the_database`, `test_model_planning_stops_at_the_runs_token_budget`, `test_model_task_proposals_are_gated_deduplicated_and_capped`, `test_concurrent_planning_is_serialized_per_engagement` |
+| SSE reconnect replays only authorized events | `test_run_event_stream_resumes_without_duplicates_and_filters_tenants`, `test_run_events_are_delivered_in_commit_order_without_gaps` |
+
+### Re-review of the review-4 fixes
+The reviewer accepted M5-15 with notes and requested changes on 3d6b357. Now fixed:
+- **A.** Analysts could pause but not resume a run, because re-dispatch required a lead. Migration 0051 lets the planner roles (lead, analyst) of an active organization re-dispatch; reviewers are still refused.
+- **D(a).** The FOR SHARE insert lock now has a two-connection test.
+- **E.** Engagement-resume re-dispatch is now tested: queued tasks become `blocked` because resume revokes the scope, instead of staying queued.
+
+**Mutation checks.** 5 of 5 detected: FOR SHARE removed, lead-only re-dispatch, engagement re-dispatch removed, recovery with `None`, unstarted-thread check removed.
+
+### Open items (minor, not blocking G5 in my assessment; the reviewer decides)
+- **B.** `pg_snapshot_xmin` is cluster-wide, so one long transaction anywhere stalls every event stream (correct but frozen). Needs `idle_in_transaction_session_timeout` on runtime and worker roles; deployment work in H.
+- **C.** Usage rows still roll back on errors other than `run_job_limit`/`run_not_open`.
+- **D(b).** No concurrency test for the per-run token lock.
+- **F.** `await_task_approval` does not check that the organization is active. A global resume re-dispatches tasks in still-paused runs, which are refused again (benign).
+- Earlier review findings 5 (review-3 tests do not reach the new clauses), 6a (worker 42501 path), 9 (`leased_evidence` ignores analyst scope overrides), 10 (M4-12 notes).
+- A `policy_check` task cannot be cancelled. It is transient within a transaction, so none should persist.
+- The intermittent `test_r3_4_and_5_coverage…` failure (1 in 3 full runs earlier) was not seen again in this session's 5 later full runs. Cause not identified.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 178 passed.

@@ -371,7 +371,11 @@ def coordinate(
             or snapshot.values.get("org_id") != str(org_id)
         ):
             raise CallerRefused("run_mismatch")
-        if not snapshot.values:
+        # A crash right after the input checkpoint leaves values that exist only as
+        # pending input writes (the channels are still empty): that thread has not
+        # started, so it is started again from the same references.
+        unstarted = (snapshot.metadata or {}).get("source") == "input"
+        if not snapshot.values or unstarted:
             start = checked(
                 {
                     "org_id": str(org_id),
@@ -386,12 +390,15 @@ def coordinate(
             if not resume_approvals:
                 return checked(snapshot.values)
             result = app.invoke(Command(resume=True), config, durability="sync")
-        elif snapshot.next or not snapshot.values.get("stop_reason"):
-            if not snapshot.next:
-                # A crash between a step's commit and its checkpoint can leave a thread
-                # with no next node and no stop reason. Route from the saved state
-                # again (every step is idempotent) instead of reporting it as final.
-                app.update_state(config, None, as_node="load")
+        elif snapshot.next:
+            result = app.invoke(None, config, durability="sync")
+        elif not snapshot.values.get("stop_reason"):
+            # A crash between a step's commit and its checkpoint can leave a thread
+            # whose last step's writes are saved but whose routing is not: no next
+            # node and no stop reason. Re-apply the visible state (which includes those
+            # writes) as a step output and route from it again; `route` depends only on
+            # the state, and every step is idempotent.
+            app.update_state(config, dict(snapshot.values), as_node="load")
             result = app.invoke(None, config, durability="sync")
         else:
             result = snapshot.values

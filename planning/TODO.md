@@ -397,6 +397,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-16 — Run fault injection and G5**
   - Dependency: M5-15
   - Acceptance: Crash, replay, revocation, cancel and loop tests recorded.
+  - Status: Verified, awaiting review
 
 ## M6
 

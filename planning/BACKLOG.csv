@@ -85,7 +85,7 @@ M5-12,M5,P0,M5-11,Implement step/time/token/job limits,Budget/loop exhaustion yi
 M5-13,M5,P0,M5-12,Implement cancellation and emergency stop,No new leases after stop; active cancellation verified.,"Verified, awaiting review",
 M5-14,M5,P0,M5-13,Implement pause/resume after scope validation,Stale scope and approvals cannot resume.,"Verified, awaiting review",
 M5-15,M5,P0,M5-14,Implement event persistence and SSE cursor,Reconnect handles dedup and tenant filtering.,"Verified, awaiting review",
-M5-16,M5,P0,M5-15,Run fault injection and G5,"Crash, replay, revocation, cancel and loop tests recorded.",Not started,
+M5-16,M5,P0,M5-15,Run fault injection and G5,"Crash, replay, revocation, cancel and loop tests recorded.","Verified, awaiting review",
 M6-01,M6,P0,M5-16,Build application shell and organization selector,Responsive accessible navigation and permission-aware routes.,Not started,
 M6-02,M6,P0,M6-01,Build dashboard and engagement wizard,Scope draft vs activation visually distinct.,Not started,
 M6-03,M6,P0,M6-02,Build live run activity and stop controls,Server-authoritative state; blocked reasons shown.,Not started,
