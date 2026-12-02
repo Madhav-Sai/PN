@@ -298,3 +298,10 @@ div.scope {
 .activation {
   margin: 0.75rem 0;
 }
+
+.activity {
+  padding-left: 1.25rem;
+  max-height: 24rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}

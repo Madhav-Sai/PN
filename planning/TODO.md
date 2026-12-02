@@ -391,6 +391,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-03 — Build live run activity and stop controls**
   - Dependency: M6-02
   - Acceptance: Server-authoritative state; blocked reasons shown.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-04 — Build approval inbox**
   - Dependency: M6-03

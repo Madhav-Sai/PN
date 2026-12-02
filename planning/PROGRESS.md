@@ -1724,3 +1724,67 @@ Review 8 requested changes. Fixes:
 **Not changed:**
 - Note 8: XML elements without a recognised name stay ambiguous.
 - Note 9: line rules may still swallow a following line.
+
+## M6-03 live run activity and stop controls — verified, awaiting review (2026-12-02)
+
+**API (`apps/api/runs.py`).**
+- `GET /v1/engagements/{id}/runs` lists runs with task counts by state.
+- `GET /v1/runs/{id}` adds `blocked`: every reason new work is refused now, in the database's own codes:
+  - `run_paused` / `run_<ended>`;
+  - `global_stop`, `engagement_stopped`;
+  - `scope_unapproved` / `scope_revoked` / `scope_not_yet_valid` / `scope_expired`;
+  - `scope_changed`, when the scope in force is not the run's.
+- `GET /v1/runs/{id}/tasks` returns states and reasons, never task inputs.
+- `POST /v1/runs/{id}/pause|resume|cancel` takes a reason and the run version the user saw. These need `control_engagement`, the stored lead role and CSRF.
+- They call the existing `pause_run`/`resume_run`/`halt_run` inside a savepoint. A refusal answers 409 with its code and the current run, and is audited as `run.<action>_denied`.
+- Reads need `read_runs`; another tenant gets 404.
+- There is still no endpoint that starts a run. `test_draft_is_inert_and_create_is_idempotent` now expects 405 for POST on the read-only runs route.
+
+**Web.**
+- `/engagements/{id}/runs` lists runs.
+- `/runs/{id}` shows:
+  - state, version and scope revision;
+  - "Can it do new work?" with each blocked reason in words;
+  - the task table;
+  - an activity feed (newest first, `aria-live`, no progress estimates).
+- The page polls the event stream with fetch, because EventSource cannot send the organization header. It resumes from `Last-Event-ID`, and any new event reloads state from the server.
+- It says when the connection is lost (and keeps the last server state) or the session has ended.
+- **Controls** need a reason:
+  - pause and resume;
+  - cancel, behind an irreversible confirmation;
+  - emergency stop of the engagement, behind a confirmation.
+- A 409 shows the server's refusal and its current state. Controls are hidden without `control_engagement`, and deep links need `read_runs` (shell routes and navigation).
+
+**Tests.**
+- `test_run_state_and_controls_are_server_authoritative` covers:
+  - list, detail and tasks, with no inputs returned;
+  - a stale version refused;
+  - no CSRF (403), reviewer (403) and other tenant (404);
+  - pause and resume;
+  - an engagement stop shown as the reason, with resume refused (`scope_denied`) and the run staying paused;
+  - cancel, then a second cancel refused;
+  - the three denial audit rows.
+- `apps/web/e2e/run-ui.mjs`, added to `scripts/check-web-ui.sh`, covers:
+  - initial events;
+  - reason-gated pause with version and CSRF;
+  - a change made elsewhere arriving live;
+  - no duplicates, with every poll after the first resuming from the cursor;
+  - the stale refusal message;
+  - cancel needing confirmation;
+  - engagement stop;
+  - lost connection and recovery;
+  - read-only role, forbidden role and phone width.
+- Mutations detected:
+  - blocked scope reasons dropped;
+  - the denial audit dropped;
+  - no reload on new events;
+  - no cursor resume.
+
+**Commands.**
+- `scripts/check.sh`: 725 passed.
+- `scripts/check-db.sh -q -rf`: 186 passed plus 1 updated, now 187 passing.
+- `scripts/check-web-ui.sh`: 4 PASS.
+
+**Limitations.**
+- The run list is capped at 100 and the task list at 500, with no paging yet.
+- Filters by job, agent or status are not built yet; the activity feed shows the newest 200 events.

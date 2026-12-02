@@ -14,6 +14,8 @@ const ROUTES: { pattern: RegExp; permission: string }[] = [
   { pattern: /^\/engagements\/new$/, permission: "create_engagement_draft" },
   { pattern: /^\/engagements\/[^/]+\/findings$/, permission: "read_findings" },
   { pattern: /^\/engagements\/[^/]+\/coverage$/, permission: "read_checks" },
+  { pattern: /^\/engagements\/[^/]+\/runs$/, permission: "read_runs" },
+  { pattern: /^\/runs\/[^/]+$/, permission: "read_runs" },
   { pattern: /^\/findings\/[^/]+$/, permission: "read_findings" },
   { pattern: /^\/artifacts\/[^/]+$/, permission: "read_artifact" },
   { pattern: /^\/engagements\/[^/]+$/, permission: "read_engagement_draft" },
@@ -31,6 +33,7 @@ function navigation(pathname: string, org: Organization): NavItem[] {
       { label: "Engagement", href: `/engagements/${engagement}`, permission: "read_engagement_draft" },
       { label: "Findings", href: `/engagements/${engagement}/findings`, permission: "read_findings" },
       { label: "Coverage", href: `/engagements/${engagement}/coverage`, permission: "read_checks" },
+      { label: "Runs", href: `/engagements/${engagement}/runs`, permission: "read_runs" },
     );
   }
   return items.filter((item) => item.permission === null || can(org, item.permission));

@@ -7,6 +7,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string | undefined,
     message: string,
+    /** The parsed error body, for endpoints that return state with a refusal. */
+    readonly data: unknown = null,
   ) {
     super(message);
   }
@@ -44,7 +46,7 @@ export async function api<T>(
       typeof detail === "object" && detail !== null ? (detail as { code?: string }).code : undefined;
     const message =
       typeof detail === "string" ? detail : code ?? `request failed (${response.status})`;
-    throw new ApiError(response.status, code, message);
+    throw new ApiError(response.status, code, message, data);
   }
   return data as T;
 }

@@ -96,3 +96,40 @@ export type ScopeRevision = {
   revoked_by: string | null;
   revoked_at: string | null;
 };
+
+export type Run = {
+  id: string;
+  engagement_id: string;
+  state: "created" | "running" | "paused" | "completed" | "stopped" | "failed" | "cancelled";
+  state_reason: string | null;
+  purpose: string;
+  version: number;
+  scope_revision: number | null;
+  created_at: string;
+  updated_at: string;
+  tasks: Record<string, number>;
+};
+
+export type RunDetail = Run & { blocked: string[] };
+
+export type RunTask = {
+  id: string;
+  task_type: string;
+  state: string;
+  state_reason: string | null;
+  version: number;
+  scope_revision: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RunEvent = {
+  id: string;
+  object_type: string;
+  object_id: string;
+  from_state: string | null;
+  to_state: string;
+  reason: string | null;
+  version: number;
+  at: string;
+};

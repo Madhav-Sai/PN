@@ -18,7 +18,7 @@ from apps.api.findings import findings_router
 from apps.api.inventory import inventory_router
 from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
-from apps.api.runs import runs_router
+from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
@@ -74,7 +74,10 @@ def create_app(
                 scopes_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(audit_router(auth_store, tenant_engine))
-            app.include_router(runs_router(auth_store, tenant_engine))
+            app.include_router(
+                runs_router(auth_store, tenant_engine, oidc.settings.public_origin)
+            )
+            app.include_router(engagement_runs_router(auth_store, tenant_engine))
             app.include_router(
                 inventory_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )

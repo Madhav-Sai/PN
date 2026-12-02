@@ -90,6 +90,7 @@ export default function EngagementPage() {
       <p className="actions">
         {can(org, "read_findings") && <Link href={withOrg(`/engagements/${id}/findings`, org.id)}>Findings</Link>}
         {can(org, "read_checks") && <Link href={withOrg(`/engagements/${id}/coverage`, org.id)}>Coverage</Link>}
+        {can(org, "read_runs") && <Link href={withOrg(`/engagements/${id}/runs`, org.id)}>Runs</Link>}
       </p>
       {message && <Notice kind="info">{message}</Notice>}
 

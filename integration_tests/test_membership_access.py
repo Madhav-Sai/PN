@@ -566,7 +566,8 @@ def test_draft_is_inert_and_create_is_idempotent(client, organizations):
         "/v1/engagements", json={"name": "Different draft"}, headers=headers
     )
     assert conflict.status_code == 409
-    assert client.post(route + "/runs", headers=headers).status_code == 404
+    # No endpoint starts a run (the runs route is read-only: 405, not created).
+    assert client.post(route + "/runs", headers=headers).status_code == 405
 
     with tenant_transaction(
         organizations.runtime, organizations.people["lead"], organizations.org
@@ -10695,3 +10696,103 @@ def test_budget_reservations_go_through_the_database_and_never_settle_late(
                 amount_inr=Decimal("0.01"),
                 purpose="model:triage",
             )
+
+
+# --- M6-03 run state, tasks and controls -------------------------------------------
+
+
+def test_run_state_and_controls_are_server_authoritative(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "m6-03")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+
+    listed = upload_client.get(f"/v1/engagements/{engagement}/runs", headers=plain)
+    assert listed.status_code == 200, listed.text
+    (item,) = [r for r in listed.json() if r["id"] == str(run)]
+    assert item["state"] == "running" and sum(item["tasks"].values()) >= 3
+
+    route = f"/v1/runs/{run}"
+    detail = upload_client.get(route, headers=plain).json()
+    assert detail["blocked"] == [] and detail["tasks"] == item["tasks"]
+    tasks = upload_client.get(route + "/tasks", headers=plain)
+    assert tasks.status_code == 200
+    assert len(tasks.json()) == sum(item["tasks"].values())
+    assert all("input" not in task for task in tasks.json())
+    assert "192.0.2" not in tasks.text  # Task inputs are never returned.
+
+    def act(action, version, headers=plain, reason="analyst decision"):
+        return upload_client.post(
+            f"{route}/{action}",
+            json={"reason": reason, "expected_version": version},
+            headers=headers,
+        )
+
+    # A stale view is refused, audited, and changes nothing.
+    stale = act("pause", detail["version"] - 1)
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == "stale_run_version"
+    assert stale.json()["run"]["state"] == "running"
+    no_csrf = {k: v for k, v in plain.items() if k != "X-CSRF-Token"}
+    assert act("pause", detail["version"], headers=no_csrf).status_code == 403
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        assert upload_client.get(route, headers=reviewer).status_code == 403
+        assert act("pause", detail["version"], headers=reviewer).status_code == 403
+    other_org = {**plain, "X-Organization-ID": str(organizations.unrelated)}
+    assert upload_client.get(route, headers=other_org).status_code == 404
+    assert (
+        upload_client.get(
+            f"/v1/engagements/{engagement}/runs", headers=other_org
+        ).status_code
+        == 404
+    )
+    assert upload_client.get(f"/v1/runs/{uuid4()}", headers=plain).status_code == 404
+
+    paused = act("pause", detail["version"])
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["state"] == "paused"
+    assert paused.json()["blocked"] == ["run_paused"]
+    resumed = act("resume", paused.json()["version"])
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["state"] == "running" and resumed.json()["blocked"] == []
+
+    # An engagement stop shows as the reason; resume is refused and the run stays.
+    paused = act("pause", resumed.json()["version"]).json()
+    stop = upload_client.post(
+        f"/v1/engagements/{engagement}/stop",
+        json={"reason": "client asked"},
+        headers=plain,
+    )
+    assert stop.status_code == 200, stop.text
+    shown = upload_client.get(route, headers=plain).json()
+    assert shown["blocked"] == ["run_paused", "engagement_stopped"]
+    refused = act("resume", paused["version"])
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "scope_denied"
+    assert refused.json()["run"]["state"] == "paused"
+
+    cancelled = act("cancel", paused["version"], reason="engagement stopped")
+    assert cancelled.status_code == 200, cancelled.text
+    body = cancelled.json()
+    assert body["state"] == "cancelled" and "run_cancelled" in body["blocked"]
+    live = {"proposed", "awaiting_approval", "blocked", "queued", "running"}
+    assert not live & set(body["tasks"])
+    again = act("cancel", body["version"])
+    assert again.status_code == 409
+    assert again.json()["detail"] == "invalid_run_transition"
+
+    with organizations.admin.begin() as connection:
+        denied = connection.execute(
+            text(
+                "SELECT action, reason FROM sentinel.audit_events "
+                "WHERE object_id = :run AND outcome = 'denied' ORDER BY sequence"
+            ),
+            {"run": str(run)},
+        ).all()
+    assert [tuple(row) for row in denied] == [
+        ("run.pause_denied", "stale_run_version"),
+        ("run.resume_denied", "scope_denied"),
+        ("run.cancel_denied", "invalid_run_transition"),
+    ]
