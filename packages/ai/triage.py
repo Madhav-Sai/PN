@@ -9,7 +9,7 @@ authorization: the caller must still check policy, scope and approvals before ac
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -18,7 +18,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from packages.ai.contracts import Message, ModelRequest, ModelTask, Role
-from packages.ai.router import Mode, ModelRouter
+from packages.ai.router import Mode, ModelRouter, Routed
 
 PROMPT_VERSION = "triage.v1"
 SCHEMA = "task-proposal.v1"
@@ -217,14 +217,21 @@ class TriageResult:
 
 
 def triage(
-    router: ModelRouter, context: TriageContext, *, max_repairs: int = MAX_REPAIRS
+    router: ModelRouter,
+    context: TriageContext,
+    *,
+    max_repairs: int = MAX_REPAIRS,
+    on_call: Callable[[ModelRequest, Routed], None] | None = None,
 ) -> TriageResult:
+    """`on_call` sees every model call (for usage accounting) before it is checked."""
     if not 0 <= max_repairs <= MAX_REPAIRS:
         raise ValueError(f"at most {MAX_REPAIRS} repair attempts are allowed")
     request = build_request(context)
     problems: list[str] = []
     for attempt in range(1, max_repairs + 2):
         routed = router.run(request)
+        if on_call is not None:
+            on_call(request, routed)
         if routed.mode is Mode.RULE_ONLY or routed.response is None:
             return TriageResult(Outcome.RULE_ONLY, None, attempt, routed.reason)
         value = routed.response.json_object()

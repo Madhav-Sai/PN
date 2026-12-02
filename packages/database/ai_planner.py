@@ -4,6 +4,10 @@ The server resolves the context (in-scope evidence of this tenant, the scope rev
 in force), asks the model through the router (bounded repair, rule-only fallback),
 then applies prerequisites, deduplication and a per-run cap before proposing a task.
 A proposed task still has to pass policy (M5-08) before it can be queued.
+
+Every model call is recorded against the run. Once a run has used
+`MAX_RUN_MODEL_TOKENS`, planning refuses with `token_limit` without calling the model;
+when the run already holds the database's task cap, it refuses with `job_limit`.
 """
 
 from dataclasses import dataclass
@@ -12,17 +16,19 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError
 
+from packages.ai.contracts import ModelRequest
 from packages.ai.planning import (
     EngagementState,
     prerequisite_problems,
     safe_reason,
     task_input,
 )
-from packages.ai.router import ModelRouter
+from packages.ai.router import ModelRouter, Routed
 from packages.ai.triage import EvidenceItem, TriageContext, TriageResult, triage
 from packages.database.audit import Outcome, record_event
-from packages.database.models import Finding, MethodologyCheck, Task
+from packages.database.models import Finding, MethodologyCheck, ModelUsage, Task
 from packages.database.planner import (
     covered_hashes,
     lock_planning,
@@ -32,8 +38,12 @@ from packages.database.planner import (
 from packages.database.runs import propose_task, task_input_hash
 from packages.database.scope_authorization import authorized_scope
 from packages.database.suggestions import evidence_context
+from packages.database.usage import record_usage
 from packages.domain.identity import EngagementId, OrganizationId, UserId
 from packages.domain.runs import TERMINAL_TASK_STATES
+
+MAX_RUN_MODEL_TOKENS = 50_000
+JOB_LIMIT = "run_job_limit"
 
 
 class PlanOutcome(StrEnum):
@@ -50,6 +60,23 @@ class PlanResult:
     task_id: UUID | None
     problems: tuple[str, ...]
     triage: TriageResult | None
+
+
+def run_tokens(connection: Connection, run_id: UUID) -> int:
+    return int(
+        connection.scalar(
+            select(
+                func.coalesce(
+                    func.sum(ModelUsage.input_tokens + ModelUsage.output_tokens), 0
+                )
+            ).where(ModelUsage.run_id == run_id)
+        )
+        or 0
+    )
+
+
+def is_job_limit(error: DBAPIError) -> bool:
+    return JOB_LIMIT in str(error.orig)
 
 
 def _state(
@@ -102,9 +129,22 @@ def plan_with_model(
     run_id: UUID,
     actor: UserId,
     observation_ids: list[UUID],
+    max_tokens: int = MAX_RUN_MODEL_TOKENS,
 ) -> PlanResult:
     require_planner(connection, org_id, actor)
     require_open_run(connection, engagement_id, run_id)
+    if run_tokens(connection, run_id) >= max_tokens:
+        record_event(
+            connection,
+            org_id=org_id,
+            actor=actor,
+            action="run.model_proposal",
+            object_type="run",
+            object_id=run_id,
+            outcome=Outcome.DENIED,
+            reason="refused: token_limit",
+        )
+        return PlanResult(PlanOutcome.REFUSED, None, ("token_limit",), None)
     scope = authorized_scope(connection, engagement_id, lock=True)
     offered = evidence_context(connection, engagement_id, observation_ids)
     context = TriageContext(
@@ -115,7 +155,19 @@ def plan_with_model(
             EvidenceItem(item.id, item.label, item.excerpt) for item in offered.evidence
         ),
     )
-    result = triage(router, context)
+
+    def account(request: ModelRequest, routed: Routed) -> None:
+        record_usage(
+            connection,
+            org_id=org_id,
+            actor=actor,
+            request=request,
+            routed=routed,
+            engagement_id=engagement_id,
+            run_id=run_id,
+        )
+
+    result = triage(router, context, on_call=account)
 
     def finish(
         outcome: PlanOutcome, problems: list[str], task: UUID | None = None
@@ -159,14 +211,20 @@ def plan_with_model(
         connection, engagement_id, run_id
     ):
         return finish(PlanOutcome.DUPLICATE, ["already_planned"])
-    task = propose_task(
-        connection,
-        org_id=org_id,
-        engagement_id=engagement_id,
-        run_id=run_id,
-        actor=actor,
-        task_type=task_type,
-        task_input=inputs,
-        reason=safe_reason(proposal),
-    )
+    try:
+        with connection.begin_nested():
+            task = propose_task(
+                connection,
+                org_id=org_id,
+                engagement_id=engagement_id,
+                run_id=run_id,
+                actor=actor,
+                task_type=task_type,
+                task_input=inputs,
+                reason=safe_reason(proposal),
+            )
+    except DBAPIError as error:
+        if not is_job_limit(error):
+            raise
+        return finish(PlanOutcome.REFUSED, ["job_limit"])
     return finish(PlanOutcome.PROPOSED, [], task)

@@ -377,6 +377,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-12 — Implement step/time/token/job limits**
   - Dependency: M5-11
   - Acceptance: Budget/loop exhaustion yields explicit stop reason.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-13 — Implement cancellation and emergency stop**
   - Dependency: M5-12

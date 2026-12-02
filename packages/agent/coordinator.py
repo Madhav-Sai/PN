@@ -10,9 +10,17 @@ loses at most the step in progress; the checkpoint (thread `<org>:<run>`, refere
 only) lets the same call resume after the last completed step. Task generation is
 idempotent, so a replayed step never duplicates tasks. Every resume re-checks that the
 scope revision in force is the one the run started with.
+
+Limits end the run's graph with an explicit, audited stop reason (`run.limit_reached`):
+`step_limit` (counted steps), `time_limit` (wall-clock seconds of the run's own work;
+time spent paused for a person's approval does not count), `task_limit` (task
+references the checkpoint may hold) and `job_limit` (the database's per-run task cap,
+`run_job_limit`). Model token use is capped per run by the model planner
+(`token_limit`).
 """
 
 import os
+import time
 from collections.abc import Callable, Hashable
 from typing import Any
 from uuid import UUID
@@ -23,8 +31,11 @@ from langgraph.graph import END, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import DBAPIError
 
 from packages.agent.state import MAX_TASK_REFS, GraphState, checked
+from packages.database.ai_planner import is_job_limit
+from packages.database.audit import Outcome, record_event
 from packages.database.models import Run, Task
 from packages.database.planner import (
     PLANNERS,
@@ -46,6 +57,8 @@ from packages.domain.methodology import LoadedCatalog, load_catalog
 from packages.domain.runs import RunState, TaskState
 
 MAX_STEPS = 25
+MAX_DURATION = 15 * 60  # seconds of the run's own work
+LIMITS = frozenset({"step_limit", "time_limit", "task_limit", "job_limit"})
 BATCH = 50
 TRACING = (
     "LANGSMITH_TRACING",
@@ -79,6 +92,8 @@ def build(
     max_steps: int = MAX_STEPS,
     *,
     caller: UserId,
+    max_duration: int = MAX_DURATION,
+    clock: Callable[[], float] = time.time,
 ) -> StateGraph[GraphState]:
     """Every step runs as `caller`, the user driving the graph now, with that user's
     current role; never as the user who started the run (`actor_id` in the state)."""
@@ -99,17 +114,43 @@ def build(
 
         def run(state: GraphState) -> GraphState:
             state = checked(state)
+            if not state.get("deadline"):
+                state = checked({**state, "deadline": int(clock()) + max_duration})
             if counted and state.get("steps", 0) >= max_steps:
-                return checked({**state, "stop_reason": "step_limit"})
+                return stop(state, "step_limit")
+            if counted and clock() >= state["deadline"]:
+                return stop(state, "time_limit")
             try:
                 changes = step(state)
             except (TransitionRejected, ScopeDenied) as error:
                 reason = getattr(error, "reason", None) or str(error.args[0])
                 changes = {"stop_reason": str(getattr(reason, "value", reason))}
+            except DBAPIError as error:
+                if not is_job_limit(error):
+                    raise
+                changes = {"stop_reason": "job_limit"}
             steps = state.get("steps", 0) + (1 if counted else 0)
-            return checked({**state, **changes, "steps": steps})
+            result = checked({**state, **changes, "steps": steps})
+            if result.get("stop_reason") in LIMITS:
+                return stop(result, str(result["stop_reason"]))
+            return result
 
         return run
+
+    def stop(state: GraphState, reason: str) -> GraphState:
+        org, actor, _, run = _ids(state)
+        with tenant_transaction(engine, actor, org) as (connection, _member):
+            record_event(
+                connection,
+                org_id=org,
+                actor=actor,
+                action="run.limit_reached",
+                object_type="run",
+                object_id=run,
+                outcome=Outcome.DENIED,
+                reason=reason,
+            )
+        return checked({**state, "stop_reason": reason})
 
     def load(state: GraphState) -> dict[str, Any]:
         org, actor, engagement, run = _ids(state)
@@ -205,6 +246,8 @@ def build(
         # before this line runs again on resume, so it must stay side-effect free.
         interrupt({"awaiting": list(state.get("awaiting", []))})
         org, actor, engagement, run = _ids(state)
+        # Waiting for a person is not the run's own work: the clock restarts here.
+        deadline = int(clock()) + max_duration
         blocked = False
         with tenant_transaction(engine, actor, org) as (connection, member):
             require_open_run(connection, engagement, run)
@@ -227,10 +270,19 @@ def build(
         if blocked:
             # The scope changed while waiting: those tasks need a new policy check
             # (and approval) under the new revision; this run is bound to the old one.
-            return {"awaiting": waiting, "stop_reason": "scope_changed"}
+            return {
+                "awaiting": waiting,
+                "stop_reason": "scope_changed",
+                "deadline": deadline,
+            }
         if waiting:
-            return {"awaiting": waiting}
-        return {"awaiting": [], "phase": "admitted", "stop_reason": "admitted"}
+            return {"awaiting": waiting, "deadline": deadline}
+        return {
+            "awaiting": [],
+            "phase": "admitted",
+            "stop_reason": "admitted",
+            "deadline": deadline,
+        }
 
     def route(state: GraphState) -> str:
         if state.get("stop_reason"):
@@ -267,6 +319,8 @@ def coordinate(
     catalog: Callable[[], LoadedCatalog] = load_catalog,
     max_steps: int = MAX_STEPS,
     resume_approvals: bool = False,
+    max_duration: int = MAX_DURATION,
+    clock: Callable[[], float] = time.time,
 ) -> GraphState:
     """Start the run's graph, or continue it from its last checkpoint.
 
@@ -299,9 +353,14 @@ def coordinate(
         saver = PostgresSaver(
             connection, serde=JsonPlusSerializer(allowed_msgpack_modules=None)
         )
-        app = build(engine, catalog, max_steps, caller=actor).compile(
-            checkpointer=saver
-        )
+        app = build(
+            engine,
+            catalog,
+            max_steps,
+            caller=actor,
+            max_duration=max_duration,
+            clock=clock,
+        ).compile(checkpointer=saver)
         snapshot = app.get_state(config)
         if snapshot.values and (
             snapshot.values.get("engagement_id") != str(engagement_id)

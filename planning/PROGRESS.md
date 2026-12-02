@@ -1219,3 +1219,37 @@ Fixes follow.
 **Mutation checks.** All 5 detected: permanent check, attempt cap, back-off, reconcile, permission classification.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 162 passed.
+
+## M5-12 Step/time/token/job limits — Verified, awaiting review (2026-12-02)
+
+Every limit now ends work with an explicit reason code. When the coordinator stops at a limit, it also records a `run.limit_reached` audit event (outcome denied).
+
+| Limit | Where enforced | Stop reason |
+|---|---|---|
+| Steps per graph (25) | coordinator `guarded` | `step_limit` |
+| Wall-clock time of the run's own work (15 min) | coordinator `guarded`. `deadline` (epoch seconds) is kept in the checkpoint. Approval waits are not counted; the clock restarts when a person resumes the run. | `time_limit` |
+| Task references in the checkpoint (2,000) | coordinator `generate` | `task_limit` |
+| Tasks per run (500) | database trigger `task_run_limit` (migration 0046). It raises `run_job_limit` for any insert path and serialises inserts per run with an advisory lock. | coordinator `job_limit`; model planner REFUSED `job_limit` |
+| Model tokens per run (50,000) | `plan_with_model`. Every model call, including repairs, is written to `model_usage` with a new `run_id`. At or over budget, planning refuses `token_limit` before calling the model. | REFUSED `token_limit` |
+
+**Tests.** Three new integration tests:
+- the database cap at exactly 500 (other runs unaffected);
+- coordinator `job_limit`, `time_limit` (injected clock) and `step_limit`, each with its audit event; a stopped thread stays stopped;
+- token accounting per attempt, and the refusal without a model call.
+
+**Mutation checks.** All 8 detected:
+- trigger removed;
+- cap off by one;
+- token check removed;
+- usage not recorded;
+- usage without `run_id`;
+- job-limit catch removed;
+- time check removed;
+- limit audit removed.
+
+**Limitations.**
+- Usage rows are written in the planner's transaction. If that transaction rolls back for an unrelated error, its tokens are not counted.
+- The time limit is checked between steps; a single long step is not interrupted. Step duration is bounded by BATCH.
+- The limits are constants, not per-engagement settings.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 165 passed.

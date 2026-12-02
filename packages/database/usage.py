@@ -21,6 +21,7 @@ def record_usage(
     routed: Routed,
     engagement_id: UUID | None = None,
     reservation_id: UUID | None = None,
+    run_id: UUID | None = None,
 ) -> UUID:
     usage = routed.response.usage if routed.response else None
     values: dict[str, object] = {
@@ -31,6 +32,7 @@ def record_usage(
         "mode": routed.mode.value,
         "outcome": routed.reason[:32],
         "created_by": actor,
+        "run_id": run_id,
     }
     if usage is None:
         # Rule-only: nothing ran remotely and nothing was spent.

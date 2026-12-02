@@ -1048,7 +1048,14 @@ class BudgetReservation(Base):
 
 class ModelUsage(Base):
     __tablename__ = "model_usage"
-    __table_args__ = (Index("ix_sentinel_model_usage_period", "org_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_sentinel_model_usage_period", "org_id", "created_at"),
+        Index(
+            "ix_sentinel_model_usage_run",
+            "run_id",
+            postgresql_where="run_id IS NOT NULL",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
     org_id: Mapped[OrganizationUUID] = mapped_column(
@@ -1071,6 +1078,7 @@ class ModelUsage(Base):
         Uuid(), ForeignKey("sentinel.budget_reservations.id")
     )
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    run_id: Mapped[UUID | None] = mapped_column(Uuid(), ForeignKey("sentinel.runs.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

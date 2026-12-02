@@ -9257,3 +9257,143 @@ def test_permission_errors_while_reading_end_the_task_without_retry(
     monkeypatch.setattr(worker_runner, "_evidence", refuse)
     assert worker_runner.process(workers["alpha"], task) is Processed.FAILED_FINAL
     assert task_state(organizations, task) == ("failed_final", "permission_denied")
+
+
+# --- M5-12 step/time/token/job limits --------------------------------------------
+
+
+def limit_events(organizations, run):
+    with organizations.admin.begin() as connection:
+        return (
+            connection.execute(
+                text(
+                    "SELECT reason FROM sentinel.audit_events "
+                    "WHERE action = 'run.limit_reached' AND object_id = :run "
+                    "ORDER BY id"
+                ),
+                {"run": str(run)},
+            )
+            .scalars()
+            .all()
+        )
+
+
+def fill_run(organizations, engagement, run, count):
+    """Bulk tasks straight into a run (admin), to bring it near the task cap."""
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO sentinel.tasks (id, org_id, engagement_id, run_id, task_type, "
+                "input, input_hash, state_reason, created_by) "
+                "SELECT gen_random_uuid(), :org, :eng, :run, 'review_inventory', "
+                "jsonb_build_object('n', n), md5(n::text) || md5(n::text), 'filler', "
+                ":actor FROM generate_series(1, :count) AS n"
+            ),
+            {
+                "org": str(organizations.org),
+                "eng": str(engagement),
+                "run": str(run),
+                "actor": str(organizations.people["lead"]),
+                "count": count,
+            },
+        )
+
+
+def test_run_task_cap_is_enforced_by_the_database(upload_client, organizations):
+    engagement, _ = checks_engagement(upload_client, organizations, "limit-db")
+    run = new_run(organizations, engagement)
+    fill_run(organizations, engagement, run, 500)
+    with pytest.raises(DBAPIError, match="run_job_limit"):
+        with as_member(organizations, "lead") as (connection, _):
+            propose(connection, organizations, engagement, run, {"note": "one more"})
+    # Another run of the same engagement is unaffected.
+    other = new_run(organizations, engagement)
+    with as_member(organizations, "lead") as (connection, _):
+        assert propose(connection, organizations, engagement, other, {"note": "ok"})
+
+
+def test_coordinator_stops_with_explicit_job_and_time_limits(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "limit-graph")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+
+    capped = new_run(organizations, engagement)
+    fill_run(organizations, engagement, capped, 499)
+    result = coordinate_run(organizations, engagement, capped)
+    assert result["stop_reason"] == "job_limit"
+    assert limit_events(organizations, capped) == ["job_limit"]
+    with as_member(organizations, "lead") as (connection, _):
+        assert (
+            connection.scalar(select(func.count()).where(Task.run_id == capped)) == 499
+        )
+
+    ticks = iter(range(0, 10_000, 100))
+    slow = new_run(organizations, engagement)
+    timed = coordinate_run(
+        organizations, engagement, slow, max_duration=150, clock=lambda: next(ticks)
+    )
+    assert timed["stop_reason"] == "time_limit"
+    assert timed["deadline"] == 150 and timed["steps"] >= 1
+    assert limit_events(organizations, slow) == ["time_limit"]
+    # The stop is final for that thread: calling again does not run more steps.
+    again = coordinate_run(organizations, engagement, slow)
+    assert again == timed
+
+    stepped = new_run(organizations, engagement)
+    assert (
+        coordinate_run(organizations, engagement, stepped, max_steps=1)["stop_reason"]
+        == "step_limit"
+    )
+    assert limit_events(organizations, stepped) == ["step_limit"]
+
+
+def test_model_planning_stops_at_the_runs_token_budget(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "limit-tokens", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    with organizations.admin.begin() as connection:
+        observations = list(
+            connection.execute(
+                select(ObservationRow.id).where(
+                    ObservationRow.engagement_id == engagement
+                )
+            ).scalars()
+        )
+    run = new_run(organizations, engagement)
+    provider = MockProvider(["not json"] * 10)
+
+    def plan(**options):
+        with as_member(organizations, "lead") as (connection, _):
+            return plan_with_model(
+                connection,
+                ModelRouter(provider),
+                org_id=organizations.org,
+                engagement_id=engagement,
+                run_id=run,
+                actor=organizations.people["lead"],
+                observation_ids=observations,
+                **options,
+            )
+
+    first = plan()
+    assert first.outcome is PlanOutcome.REJECTED
+    with as_member(organizations, "lead") as (connection, _):
+        used = connection.execute(
+            select(
+                func.count(),
+                func.sum(ModelUsage.input_tokens + ModelUsage.output_tokens),
+            ).where(ModelUsage.run_id == run)
+        ).one()
+    assert used[0] >= 2 and used[1] > 0  # every attempt, repairs included
+    calls = len(provider.requests)
+    stopped = plan(max_tokens=int(used[1]))
+    assert stopped.outcome is PlanOutcome.REFUSED
+    assert stopped.problems == ("token_limit",) and stopped.triage is None
+    assert len(provider.requests) == calls  # the model was not called

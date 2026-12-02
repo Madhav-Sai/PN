@@ -31,6 +31,7 @@ class GraphState(TypedDict, total=False):
     task_ids: list[str]
     awaiting: list[str]
     steps: int
+    deadline: int
     phase: str
     stop_reason: str | None
 
@@ -49,6 +50,8 @@ class CheckedState(BaseModel):
     task_ids: Annotated[list[Ref], Field(max_length=MAX_TASK_REFS)] = []
     awaiting: Annotated[list[Ref], Field(max_length=MAX_TASK_REFS)] = []
     steps: Annotated[int, Field(ge=0, le=1_000)] = 0
+    # Wall-clock limit for the run's own work, epoch seconds; 0 means not started.
+    deadline: Annotated[int, Field(ge=0)] = 0
     phase: Code = "load"
     stop_reason: Code | None = None
 
