@@ -381,7 +381,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-01 — Build application shell and organization selector**
   - Dependency: M5-16
   - Acceptance: Responsive accessible navigation and permission-aware routes.
-  - Status: In progress
+  - Status: Verified, awaiting review
 
 - [ ] **M6-02 — Build dashboard and engagement wizard**
   - Dependency: M6-01

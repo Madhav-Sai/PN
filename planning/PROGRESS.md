@@ -1621,3 +1621,36 @@ The reviewer accepted M5-15 with notes and requested changes on 3d6b357. Now fix
 - `scripts/check-web-ui.sh`: PASS.
 
 **Next.** Third independent review of M2-13; finish M6-01 (shell end-to-end test).
+
+## M6-01 application shell and organization selector — verified, awaiting review (2026-12-02)
+
+**API.**
+- `GET /v1/organizations` lists the caller's active organizations with role and permissions. Responses are no-store.
+- Row security limits the rows to the caller's own memberships, with no tenant set.
+- The list confers nothing: each request is still authorized per organization. The test checks a listed organization's members endpoint still returns 403 for an analyst.
+
+**Web shell.**
+- Skip link to `<main id="content">`, and banner and navigation landmarks.
+- Organization selector. Switching goes to that organization's overview.
+- Navigation filtered by role permissions, with `aria-current` on the current page.
+- A route-to-permission map: a deep link the role cannot open shows an explanation and makes no API call.
+- States for an ended session (with a sign-in link) and an unknown organization.
+- A collapsible menu at phone width. Tables scroll horizontally. Light and dark colour schemes, with visible focus outlines.
+
+**Tests.**
+- `apps/web/e2e/shell-ui.mjs`, added to `scripts/check-web-ui.sh`, covers:
+  - choosing and switching organizations;
+  - role-filtered navigation;
+  - a forbidden deep link with no API calls;
+  - unknown organization;
+  - ended session;
+  - skip-link focus;
+  - the phone menu, with no horizontal scroll at 375 px.
+- Mutations detected: deep-link guard removed; phone nav always shown.
+
+**Limitation.** The UI uses permissions only to decide what to offer. The API remains the authority.
+
+**Commands.**
+- `scripts/check-web-ui.sh`: both checks PASS.
+- `scripts/check.sh`: passed.
+- The database test for the organization list passes.
