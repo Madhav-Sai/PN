@@ -362,11 +362,12 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-09 — Integrate durable approval interrupt/resume**
   - Dependency: M5-08
   - Acceptance: Exact scope and input rechecked after resume.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
 - [ ] **M5-10 — Implement analysis job handlers**
   - Dependency: M5-09
   - Acceptance: Registered import/review/report tasks only; no target execution.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-11 — Implement retry, timeout and dead-letter handling**
   - Dependency: M5-10

@@ -1127,3 +1127,51 @@ Migration `0043_review_fixes` plus code changes. Each finding and its fix:
 **Mutation checks.** Dropping the state check or the backfill fails the test.
 
 **Commands.** `scripts/check.sh` 566 passed. `scripts/check-db.sh -q` 157 passed in 4 of 5 full runs. The 5th run had one failure that I could not reproduce or identify; it ran alongside another full suite on the same machine. Recorded as a possible timing flake to watch.
+
+## M5-10 Analysis job handlers — Verified, awaiting review (2026-12-02)
+
+**Worker evidence access** (migration `0044_worker_evidence`). Workers still never read tenant tables. The definer function `sentinel.leased_evidence(lease)` returns:
+- only the stored observations of the assets (and service, if one is named) that the leased task's input references;
+- only from the task's own engagement;
+- at most 200 rows;
+- only after `leased_task`'s checks pass: registered worker, live lease, no stop, scope still valid.
+
+**Handlers** (`packages/worker/handlers.py`). One pure handler for each registered task type; the handler registry must equal `TASK_TYPES`.
+- Results hold references plus bounded, cleaned metadata. Scanner text is untrusted, so control and bidi characters are removed and it is truncated.
+- `requires_analyst_review` is always true.
+- Unregistered types (for example `active_scan`) are refused.
+- An AST test checks that handlers import only pure standard-library modules. A test with sockets and subprocesses patched to fail checks that handlers make no outside calls.
+
+**Runner** (`packages/worker/runner.py`).
+- `process()`: acquire lease → read task and evidence → handle → `submit_result`.
+- A handler refusal ends the task as `failed_final`; any other handler error ends it as `failed_retryable`.
+- `drain()` claims outbox intents and processes each one.
+
+**Tests.** 12 unit tests plus one integration test covering:
+- results cite only the referenced asset's observations, never another engagement's;
+- without a lease, `leased_evidence` gives `lease_lost`, and the API role cannot call it;
+- a handler fault ends the task as `failed_retryable`;
+- the dispatcher path stores results.
+
+**Mutation checks.**
+- Removing the asset filter: detected, after I pointed the test at a task that has no service narrowing.
+- Bypassing the lease check: detected.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 158 passed.
+
+## Independent review 3: M5-09 and the review-2 fixes (2026-12-02)
+
+**Review-2 fixes (07174fb): accepted with notes.** All 10 prior findings were verified fixed. New findings:
+- **B1 (MEDIUM):** a crash exactly at the checkpoint boundary can leave a run stuck: no next node, no stop reason. This makes `test_coordinator_replayed_step_still_reports_every_task` flaky, and it explains the unidentified flake recorded under M4-12.
+- **B2 (MEDIUM):** the floor's role, engagement-stop and activity checks are not covered by tests.
+- **B3 (LOW):** the floor is stricter than Python for falsy `asset_id` values (it raises instead of denying).
+- **B4 (LOW):** the floor understands IP assets only.
+- **B5 (LOW):** the owner policies are untested under a non-superuser owner, and a dead branch remains in `finish_lease`.
+
+**M5-09 (41c4fac): changes requested.**
+- **A1 (MEDIUM):** the database does not tie an approval to its task. The runtime can set `approval_id`, and the consume path ignores the input hash, so one task's approval could queue another. Today this can only be exercised through monkeypatched rules.
+- **A2 (MEDIUM):** a single task that is no longer awaiting approval ends the whole graph.
+- **A3 (LOW):** polling a paused run spends its step budget.
+- **A4 (LOW):** tasks blocked by a scope change are never re-admitted.
+
+Fixes follow.

@@ -180,6 +180,7 @@ from packages.domain.runs import (
 from packages.domain.scope import Classification
 from packages.storage.objects import IntegrityFailure, LocalObjectStore, ObjectTooLarge
 from packages.storage.parse_jobs import ParseJobError
+from packages.worker import runner as worker_runner
 
 ORIGIN = "https://sentinel.example.test"
 ISSUER = "https://identity.example.test"
@@ -8844,3 +8845,105 @@ def test_database_policy_floor_refuses_out_of_scope_allows(organizations):
         organizations.runtime, organizations.foreign, organizations.unrelated
     ) as (connection, _):
         assert "task_unavailable" in record_allow(connection, tried[0], 2, 2)
+
+
+# --- M5-10 analysis job handlers ----------------------------------------------
+
+
+def test_workers_handle_registered_tasks_from_scoped_evidence_only(
+    upload_client, organizations, artifact_store, workers, monkeypatch
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "handlers")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    generated = generate(organizations, engagement, run)
+    with as_member(organizations, "lead") as (connection, _):
+        for task in generated.created:
+            check_task_policy(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                role=MembershipRole.LEAD,
+                task_id=task,
+            )
+        rows = connection.execute(
+            select(Task.id, Task.task_type, Task.input, Task.state).where(
+                Task.run_id == run
+            )
+        ).all()
+        foreign_observations = set(
+            connection.execute(
+                select(ObservationRow.id).where(
+                    ObservationRow.engagement_id != UUID(str(engagement))
+                )
+            ).scalars()
+        )
+    queued = [row for row in rows if row.state == "queued"]
+    assert queued
+    with_asset = next(
+        row
+        for row in queued
+        if row.input.get("asset_id") and not row.input.get("service_id")
+    )
+    alpha = workers["alpha"]
+    # Without a lease there is no evidence; the API role cannot call the function.
+    assert "lease_lost" in lease_error(
+        alpha,
+        lambda c: c.execute(
+            text("SELECT * FROM sentinel.leased_evidence(:l)"), {"l": uuid4()}
+        ).all(),
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                text("SELECT * FROM sentinel.leased_evidence(:l)"), {"l": uuid4()}
+            )
+    assert worker_runner.process(alpha, with_asset.id) is worker_runner.Processed.STORED
+    with as_member(organizations, "lead") as (connection, _):
+        result = connection.scalar(
+            select(TaskResult.result).where(TaskResult.task_id == with_asset.id)
+        )
+        state = connection.scalar(select(Task.state).where(Task.id == with_asset.id))
+        own = {
+            str(o)
+            for o in connection.execute(
+                select(ObservationRow.id).where(
+                    ObservationRow.asset_id == UUID(with_asset.input["asset_id"])
+                )
+            ).scalars()
+        }
+    assert state == "evidence_collected"
+    assert result["requires_analyst_review"] is True
+    assert result["task_id"] == str(with_asset.id)
+    cited = {
+        item["observation_id"]
+        for key in ("open_endpoints", "endpoints")
+        for item in result.get(key, [])
+    } | set(result.get("observations", []))
+    assert cited and cited <= own
+    assert not cited & {str(o) for o in foreign_observations}
+    # A handler fault is reported as retryable, never raised into the worker.
+    broken = next(row for row in queued if row.id != with_asset.id)
+
+    def explode(work):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(worker_runner, "handle", explode)
+    assert (
+        worker_runner.process(alpha, broken.id)
+        is worker_runner.Processed.FAILED_RETRYABLE
+    )
+    monkeypatch.undo()
+    # The dispatcher path: claim the outbox intents and process each task once.
+    drained = worker_runner.drain(workers["beta"], limit=100)
+    # Intents left by other tests' engagements may be blocked; this run's are stored.
+    outcomes = {t: o for t, o in drained.items() if t in {row.id for row in rows}}
+    assert outcomes and set(outcomes.values()) == {worker_runner.Processed.STORED}
+    with as_member(organizations, "lead") as (connection, _):
+        states = dict(
+            connection.execute(
+                select(Task.id, Task.state).where(Task.run_id == run)
+            ).all()
+        )
+    assert states[broken.id] == "failed_retryable"
+    assert {states[t] for t in outcomes} == {"evidence_collected"}
