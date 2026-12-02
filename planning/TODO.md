@@ -321,6 +321,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-16 — Run G4 and model benchmark**
   - Dependency: M4-15
   - Acceptance: Local/rule-only operation and cost/privacy tests recorded.
+  - Status: Blocked: G4 software criteria evidenced; real-model benchmark needs owner hardware (M4-03/M4-04)
 
 ## M5
 

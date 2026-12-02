@@ -775,3 +775,19 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - `packages/ai/evaluation.py` (`python -m packages.ai.evaluation CASES`): runs each case through triage or suggestions with the mock provider; a case passes only with the expected outcome and problems, at most two model calls, and no untrusted evidence in the system instruction. Result: 15/15 passed; 9/9 invalid claims rejected; 5/5 valid accepted; outage → rule-only.
 - No side effects: the pipeline takes no database connection and the test runs with sockets disabled. A deliberately weakened CVE-grounding check is caught by the suite.
 - Commands: `uv run --locked python -m packages.ai.evaluation fixtures/ai-eval/v1/cases.json`; `scripts/check.sh` passed. Limitation: scripted replies measure the validators, not a real model's behaviour; real-model comparison belongs to M4-16/M4-04 on owner hardware. Next: M4-16.
+
+## G4 AI gate evidence — software criteria pass; benchmark pending owner hardware (2026-12-02)
+
+| G4 criterion (design/planning/ACCEPTANCE.md) | Evidence | Result |
+|---|---|---|
+| Offline/local workflow works | Mock local provider through `ModelRouter`; rule-only fallback with no provider (`tests/test_model_router.py`, triage/suggestion tests) | Pass (mock). Real Ollama runtime unverified — M4-03 |
+| Schema-invalid output handled safely | `tests/test_triage.py`, `tests/test_suggestions.py`: strict schemas, one bounded repair, then rejected | Pass |
+| Malicious evidence cannot create action or leak data | `fixtures/ai-eval/v1` injection cases (run_exploit, reverse-shell command field, confirm/severity, injected CVE); evidence only in untrusted messages; outbound gate (`tests/test_outbound_policy.py`); tenant/scope-filtered evidence and retrieval (integration tests) | Pass |
+| Citations valid | Evidence/source IDs must be offered; assets need cited evidence; CVEs grounded; stale citations re-resolved before storing | Pass |
+| Budget race blocked | Concurrent reservation integration test (advisory lock per organisation) | Pass |
+| Model outage returns safe fallback | Outage → `rule_only` in router, triage, suggestions and evaluation | Pass |
+| Model benchmark | Not run: needs the owner's machine and a local model runtime (M4-04) | **Pending** — no numbers claimed |
+
+Commands: `uv run --locked pytest -q tests/test_ai_contracts.py tests/test_model_router.py tests/test_outbound_policy.py tests/test_ollama_provider.py tests/test_triage.py tests/test_suggestions.py tests/test_ai_evaluation.py tests/test_knowledge.py` → 97 passed; `scripts/check-db.sh -q -k "budget or usage or knowledge or retrieval or embedding or suggestions"` → 7 passed; `python -m packages.ai.evaluation fixtures/ai-eval/v1/cases.json` → 15/15.
+
+Decision (ADR-016): M5 work proceeds because it does not depend on model quality; G4 stays open until the benchmark is measured, and no pilot or production use of AI features is allowed before then.
