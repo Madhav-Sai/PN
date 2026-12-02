@@ -2247,6 +2247,9 @@ NMAP_FIXTURE = (ROOT_DIR / "fixtures/nmap/v1/imports/nmap-scan.xml").read_bytes(
 SYNTHETIC_FIXTURE = (
     ROOT_DIR / "fixtures/network/v1/imports/network-summary.json"
 ).read_bytes()
+SCANRUNNER_FIXTURE = (
+    ROOT_DIR / "fixtures/scanrunner/1.7.3/scanrunner-results.zip"
+).read_bytes()
 INVALID_PORT_FIXTURE = (
     ROOT_DIR / "fixtures/network/v1/imports/invalid-port.json"
 ).read_bytes()
@@ -2392,7 +2395,7 @@ def test_import_refuses_wrong_adapters_and_keeps_transient_failures_quarantined(
         xml = uploaded(client, headers, engagement, NMAP_FIXTURE, "application/xml")
         for adapter, code in (
             ("synthetic_network_v1", "media_type_not_accepted"),
-            ("scanrunner", "adapter_blocked"),
+            ("scanrunner", "media_type_not_accepted"),
             ("nessus", "unknown_adapter"),
         ):
             refused = run_import(client, headers, xml, adapter)
@@ -6405,3 +6408,39 @@ def test_embedding_versions_are_isolated_staged_and_roll_back(organizations):
     with as_member(organizations, "owner") as (connection, _):
         with pytest.raises(ProgrammingError), connection.begin_nested():
             activate(connection, new)
+
+
+# --- M2-08 ScanRunner import ------------------------------------------------------
+
+
+def test_scanrunner_results_import_end_to_end(upload_client, organizations):
+    engagement, _, headers = approved_scope(
+        upload_client, organizations, "import-scanrunner"
+    )
+    bundle = uploaded(
+        upload_client, headers, engagement, SCANRUNNER_FIXTURE, "application/zip"
+    )
+    response = run_import(upload_client, headers, bundle, "scanrunner")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "artifact_id": bundle,
+        "state": "accepted",
+        "adapter": "scanrunner",
+        "assets": 3,
+        "observations": 3,
+        "aliases": 1,
+        "reason": None,
+        "complete": True,
+    }
+    assets, observations, _ = inventory(organizations, engagement)
+    assert set(assets) == {"192.0.2.10", "198.51.100.1", "198.51.100.2"}
+    ssh = next(
+        o for o in observations if o.source_observation_id == "192.0.2.10-tcp-22"
+    )
+    assert ssh.parser == "scanrunner_results_v1"
+    assert ssh.locator == "192.0.2.10.xml/nmaprun/host[1]/ports/port[1]"
+    # Not a zip at all: refused at upload, before any parser sees it.
+    refused = upload(
+        upload_client, headers, engagement, b"<nmaprun/>", "application/zip"
+    )
+    assert refused.status_code == 415 or refused.status_code == 422

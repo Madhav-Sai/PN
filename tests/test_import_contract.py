@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = {
     "synthetic_network_v1": ROOT / "fixtures/network/v1/imports/network-summary.json",
     "nmap_xml": ROOT / "fixtures/nmap/v1/imports/nmap-scan.xml",
+    "scanrunner": ROOT / "fixtures/scanrunner/1.7.3/scanrunner-results.zip",
 }
 
 
@@ -39,15 +40,14 @@ def test_every_enabled_adapter_has_a_parser_and_fixture():
     assert enabled == set(FIXTURES)
 
 
-def test_scanrunner_is_blocked_until_its_output_is_inspected():
-    with pytest.raises(AdapterUnavailable) as blocked:
+def test_scanrunner_is_enabled_only_for_the_inspected_version_and_zip_bundles():
+    adapter = adapter_for("scanrunner", "application/zip")
+    assert adapter.parser == "scanrunner_results_v1"
+    assert "1.7.3" in adapter.verified_against
+    with pytest.raises(AdapterUnavailable, match="media_type_not_accepted"):
         adapter_for("scanrunner", "application/json")
-    assert blocked.value.reason == "adapter_blocked"
-    assert ADAPTERS["scanrunner"].parser == ""
     assert (
-        (ROOT / "docs/integrations/scanrunner.md")
-        .read_text()
-        .startswith("# ScanRunner compatibility")
+        "Status: **verified" in (ROOT / "docs/integrations/scanrunner.md").read_text()
     )
 
 

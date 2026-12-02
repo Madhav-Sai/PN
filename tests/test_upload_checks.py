@@ -20,7 +20,7 @@ R = UploadRejection
         ("application/x-msdownload", b"MZ", R.UNSUPPORTED_TYPE),
         ("text/html", b"<html>", R.UNSUPPORTED_TYPE),
         ("image/svg+xml", b"<svg/>", R.UNSUPPORTED_TYPE),
-        ("application/zip", b"PK\x03\x04", R.UNSUPPORTED_TYPE),
+        ("application/x-tar", b"ustar", R.UNSUPPORTED_TYPE),
         ("text/plain", b"", R.EMPTY),
         ("image/png", b"GIF89a", R.TYPE_MISMATCH),
         ("image/jpeg", b"\x89PNG\r\n\x1a\n", R.TYPE_MISMATCH),
@@ -53,3 +53,16 @@ def test_content_checks(declared, data, expected):
 )
 def test_media_type_header(header, expected):
     assert media_type(header) == expected
+
+
+def test_zip_uploads_need_a_local_file_header():
+    from packages.domain.uploads import UploadRejection, check_content
+
+    assert check_content("application/zip", b"PK\x03\x04rest") is None
+    assert (
+        check_content("application/zip", b"PK\x05\x06" + b"\x00" * 18)
+        is UploadRejection.TYPE_MISMATCH
+    )
+    assert (
+        check_content("application/zip", b"<nmaprun/>") is UploadRejection.TYPE_MISMATCH
+    )

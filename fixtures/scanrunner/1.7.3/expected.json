@@ -1,0 +1,6 @@
+{
+  "summary": {"format": "scanrunner-results", "complete": true, "scanner_version": "1.7.3"},
+  "outcomes": {"completed": 3, "skipped": 0, "no_ping": 1, "failed": 0},
+  "hosts": ["192.0.2.10", "198.51.100.1", "198.51.100.2"],
+  "observations": ["192.0.2.10-tcp-22", "192.0.2.10-tcp-443", "198.51.100.1-tcp-80"]
+}

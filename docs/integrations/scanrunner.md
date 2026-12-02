@@ -1,15 +1,32 @@
 # ScanRunner compatibility
 
-Status: **blocked — not inspected.**
+Status: **verified — ScanRunner 1.7.3** (repository `Madhav-Sai/scanrunner`, commit `6df066e`, inspected read-only on 2026-12-02). PN Sentinel imports ScanRunner *output*; it never runs ScanRunner, Nmap or NetExec.
 
-The blueprint requires inspecting ScanRunner's real export format before writing an adapter (`design/docs/08-integrations-reporting.md`). A repository named `Madhav-Sai/scanrunner` exists, but this session was not permitted to read it. No CLI flags, output format or field meanings have been assumed.
+## What ScanRunner writes (from its source and README)
 
-The `scanrunner` adapter is therefore registered as `blocked` in `packages/domain/imports.py`, and imports through it are refused.
+`python3 scanrunner.py -f targets.txt -o results [nmap arguments]` writes into the output folder:
 
-To unblock (M2-07, then M2-08):
+| File | Meaning | Imported |
+|---|---|---|
+| `<target>.xml` | Genuine `nmap -oX` output, one file per target (`:` and `/` in the target become `_`; a CIDR target yields one file with many hosts) | Yes — parsed with the hardened Nmap XML parser |
+| `<target>.txt` | Nmap normal output (`-oN`) | No (same data as the XML) |
+| `completed.txt`, `skipped.txt`, `not-pingip.txt`, `failed.txt` | Append-only outcome logs, one `YYYY-MM-DD HH:MM:SS \| target` line per event | Yes — latest outcome per target, ScanRunner's tie-break order (completed > skipped > no_ping > failed) |
+| `unaccounted.txt` | Targets with no recorded outcome (run interrupted); one target per line | Yes — any entry makes the import incomplete |
+| `rescanned.txt`, `retried.txt`, `tab-manifest.txt` | Run bookkeeping | No |
+| `open-ports-inventory.{csv,json}`, `open-ports-report.html` | Derived summaries (`target, host, hostname, owner, environment, port_service, version`) | No — derived from the XML and lossier |
+| `<target>.error.log`, `scan-diff.json`, `nxc-<protocol>-<timestamp>.{txt,csv,json}` | Console logs, diffs, NetExec tables | No (NetExec import would be a separate, separately verified adapter) |
 
-1. Grant read access to the ScanRunner repository, or provide one or more sanitized, versioned export samples (documentation addresses only).
-2. Record here the ScanRunner version, commit, export command and each output field with its meaning.
-3. Add `fixtures/scanrunner/<version>/` with `SHA256SUMS` and `expected.json`, add a standard-library parser in `apps/parser/`, and switch the adapter to `enabled` only after its fixture regression test passes.
+## How to import
 
-Every adapter must emit output that validates against `ParsedImport` (`packages/domain/imports.py`).
+1. Zip the results folder (with or without the top folder): `cd parent && zip -r results.zip results`.
+2. Upload it with content type `application/zip` and run the import with adapter `scanrunner`.
+
+The import is **complete** only when every Nmap XML recorded a successful end, no target's latest outcome is `failed`, and `unaccounted.txt` is empty or absent. Otherwise assets are still recorded but the import is marked incomplete, so a partial run cannot pass as a full assessment. A host that appears in several reports keeps its most recent observation. Observation locators name the report file and the XML path, for example `192.0.2.10.xml/nmaprun/host[1]/ports/port[1]`.
+
+## Safety limits (parser runs in the isolated, network-less worker)
+
+At most 10,000 entries, 32 MiB per entry and 128 MiB in total, measured while decompressing; compression ratio at most 200:1; only stored or deflated entries; encrypted entries, links, device files, absolute paths, drive letters, backslashes and `..` are refused; files in subfolders (for example `tabs/`) are ignored. Report names must look like ScanRunner's sanitized target names. Errors name entries by index, never by their untrusted names.
+
+## Re-verification
+
+Fixture: `fixtures/scanrunner/1.7.3/` (synthetic, documentation addresses only; `build_fixture.py` rebuilds the pinned zip). When ScanRunner changes its output layout or log format, inspect the new version, add `fixtures/scanrunner/<version>/`, and update `verified_against` in `packages/domain/imports.py`.

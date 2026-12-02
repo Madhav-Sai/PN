@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Synthetic ScanRunner per-target Nmap output. Documentation addresses only. -->
+<nmaprun scanner="nmap" args="nmap -sV -oN 192.0.2.10.txt -oX 192.0.2.10.xml 192.0.2.10" start="1768471200" version="7.95" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="1000" services="1-1000"/>
+<host starttime="1768471201" endtime="1768471230"><status state="up" reason="syn-ack" reason_ttl="64"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<hostnames><hostname name="gateway.example.test" type="PTR"/></hostnames>
+<ports>
+<port protocol="tcp" portid="22"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="ssh" product="ExampleSSH" version="9.0" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="https" tunnel="ssl" method="probed" conf="10"/></port>
+</ports>
+</host>
+<runstats><finished time="1768471260" exit="success"/><hosts up="1" down="0" total="1"/></runstats>
+</nmaprun>

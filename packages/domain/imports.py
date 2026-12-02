@@ -60,11 +60,13 @@ ADAPTERS: Mapping[str, Adapter] = MappingProxyType(
             ),
             Adapter(
                 "scanrunner",
-                "",
-                frozenset(),
-                AdapterStatus.BLOCKED,
-                "not inspected",
-                "Repository access was not available; see docs/integrations/scanrunner.md.",
+                "scanrunner_results_v1",
+                frozenset({"application/zip"}),
+                AdapterStatus.ENABLED,
+                "ScanRunner 1.7.3 (commit 6df066e); fixtures/scanrunner/1.7.3 (synthetic)",
+                "Zipped results folder: per-target Nmap XML plus outcome logs. "
+                "NetExec tables and inventories are ignored; see "
+                "docs/integrations/scanrunner.md.",
             ),
         )
     }

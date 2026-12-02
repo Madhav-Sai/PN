@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Synthetic ScanRunner per-target Nmap output. Documentation addresses only. -->
+<nmaprun scanner="nmap" args="nmap -sV -oN 198.51.100.0_30.txt -oX 198.51.100.0_30.xml 198.51.100.0/30" start="1768471300" version="7.95" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="1000" services="1-1000"/>
+<host starttime="1768471301" endtime="1768471330"><status state="up" reason="syn-ack" reason_ttl="64"/>
+<address addr="198.51.100.1" addrtype="ipv4"/>
+<ports>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="http" method="probed" conf="10"/></port>
+</ports>
+</host>
+<host starttime="1768471301" endtime="1768471315"><status state="down" reason="no-response" reason_ttl="0"/>
+<address addr="198.51.100.2" addrtype="ipv4"/>
+</host>
+<runstats><finished time="1768471360" exit="success"/><hosts up="1" down="0" total="1"/></runstats>
+</nmaprun>

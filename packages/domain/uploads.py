@@ -5,9 +5,20 @@ from enum import StrEnum
 
 TEXT_TYPES = frozenset({"text/plain", "text/csv"})
 XML_TYPES = frozenset({"application/xml", "text/xml"})
-ALLOWED_TYPES = TEXT_TYPES | XML_TYPES | {"application/json", "image/png", "image/jpeg"}
+ALLOWED_TYPES = (
+    TEXT_TYPES
+    | XML_TYPES
+    | {
+        "application/json",
+        "application/zip",
+        "image/png",
+        "image/jpeg",
+    }
+)
 PNG = b"\x89PNG\r\n\x1a\n"
 JPEG = b"\xff\xd8\xff"
+# A local file header; an empty archive (end record only) has nothing to import.
+ZIP = b"PK\x03\x04"
 UTF8_BOM = b"\xef\xbb\xbf"
 
 
@@ -51,6 +62,9 @@ def check_content(declared: str, data: bytes) -> UploadRejection | None:
         return None if data.startswith(PNG) else UploadRejection.TYPE_MISMATCH
     if declared == "image/jpeg":
         return None if data.startswith(JPEG) else UploadRejection.TYPE_MISMATCH
+    if declared == "application/zip":
+        # Contents are checked only inside the isolated parser, never in the API.
+        return None if data.startswith(ZIP) else UploadRejection.TYPE_MISMATCH
 
     text = _text(data)
     if text is None:
