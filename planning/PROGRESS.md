@@ -799,3 +799,10 @@ Decision (ADR-016): M5 work proceeds because it does not depend on model quality
 - `packages/database/runs.py`: `create_run`, `propose_task`, `move_run`, `move_task`; a refused or stale transition is rolled back to a savepoint, recorded as a denied audit event with the reason (for example `invalid_task_transition:completed->running`) and raised.
 - Tests: rules equal the domain sets; full valid path including retry; reopen, policy skip, stale version, blank reason and raw-SQL bypass refused; supersede; audit denials present; history append-only; other tenant sees and changes nothing. Disabling the transition check fails two tests.
 - Commands: `scripts/check.sh` 530 passed; `scripts/check-db.sh -q` 136 passed. No API endpoints yet (later M5 tasks). Next: M5-02.
+
+## M5-02 Job intents and transactional outbox — Verified, awaiting review (2026-12-02)
+
+- Migration `0036_job_outbox`: an owner-run trigger inserts a `job_outbox` intent (run, task, task version, type, input hash) whenever a task enters `queued`, so the state change and the intent commit or roll back together whichever code path moved the task. One intent per (task, version); rows can only be marked dispatched once and never deleted. The API role can read its tenant's intents but cannot write or dispatch them.
+- `packages/database/outbox.py`: `claim_jobs` for the dispatcher's own login locks pending rows with `SKIP LOCKED` and marks them dispatched in the same transaction.
+- Tests: rolled-back queueing leaves no task and no intent; a retry creates a new intent for the new version; two concurrent dispatchers claim disjoint rows; a dispatcher that rolls back releases its claims; runtime cannot insert or mark intents; other tenants see none.
+- Commands: `scripts/check.sh` 530 passed; `scripts/check-db.sh -q` 138 passed. Limitation: the dispatcher uses the administrative login until a dedicated worker identity exists (M5-03). Next: M5-03.

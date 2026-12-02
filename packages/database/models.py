@@ -1285,3 +1285,39 @@ class LifecycleEvent(Base):
     at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class JobOutbox(Base):
+    __tablename__ = "job_outbox"
+    __table_args__ = (
+        UniqueConstraint("task_id", "task_version", name="uq_job_outbox_task_version"),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "task_id"],
+            [
+                "sentinel.tasks.org_id",
+                "sentinel.tasks.engagement_id",
+                "sentinel.tasks.id",
+            ],
+            name="fk_job_outbox_task",
+        ),
+        Index(
+            "ix_sentinel_job_outbox_pending",
+            "id",
+            postgresql_where="dispatched_at IS NULL",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger(), Identity(always=True), primary_key=True
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    run_id: Mapped[UUID] = mapped_column(Uuid())
+    task_id: Mapped[UUID] = mapped_column(Uuid())
+    task_version: Mapped[int] = mapped_column(Integer())
+    task_type: Mapped[str] = mapped_column(String(40))
+    input_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

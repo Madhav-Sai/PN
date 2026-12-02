@@ -333,6 +333,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-02 — Implement job intents and transactional outbox**
   - Dependency: M5-01
   - Acceptance: Task and event committed atomically.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-03 — Implement worker lease/heartbeat and service identity**
   - Dependency: M5-02

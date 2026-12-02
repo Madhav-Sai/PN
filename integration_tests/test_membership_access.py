@@ -95,6 +95,7 @@ from packages.database.models import (
     GlobalControl,
     GlobalControlEvent,
     ImportAttempt,
+    JobOutbox,
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeEmbedding,
@@ -113,6 +114,7 @@ from packages.database.models import (
     User,
 )
 from packages.database.models import Observation as ObservationRow
+from packages.database.outbox import claim_jobs
 from packages.database.retrieval import (
     MOCK_MODEL_VERSION,
     mock_embedding,
@@ -6848,3 +6850,201 @@ def test_run_lifecycle(organizations):
                 reason="restart",
                 expected_version=version,
             )
+
+
+# --- M5-02 transactional outbox --------------------------------------------------
+
+
+def queued_task(connection, organizations, engagement, run, key):
+    lead, org = organizations.people["lead"], organizations.org
+    task = propose_task(
+        connection,
+        org_id=org,
+        engagement_id=engagement,
+        run_id=run,
+        actor=lead,
+        task_type="review_inventory",
+        task_input={"key": key},
+        reason="rule",
+    )
+    version = move_task(
+        connection,
+        org_id=org,
+        actor=lead,
+        task_id=task,
+        to=TaskState.POLICY_CHECK,
+        reason="check",
+        expected_version=1,
+    )
+    version = move_task(
+        connection,
+        org_id=org,
+        actor=lead,
+        task_id=task,
+        to=TaskState.QUEUED,
+        reason="permitted",
+        expected_version=version,
+    )
+    return task, version
+
+
+def test_queueing_a_task_and_its_job_intent_commit_together(organizations):
+    engagement = plain_engagement(organizations, "outbox")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="o"
+        )
+        committed, version = queued_task(
+            connection, organizations, engagement, run, "a"
+        )
+        assert connection.execute(
+            select(JobOutbox.task_version).where(JobOutbox.task_id == committed)
+        ).scalars().all() == [version]
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                update(JobOutbox)
+                .where(JobOutbox.task_id == committed)
+                .values(dispatched_at=func.now())
+            )
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                insert(JobOutbox).values(
+                    org_id=org,
+                    engagement_id=engagement,
+                    run_id=run,
+                    task_id=committed,
+                    task_version=99,
+                    task_type="review_inventory",
+                    input_hash="0" * 64,
+                )
+            )
+
+    # A rolled-back queue leaves neither the state change nor the intent behind.
+    class Abort(Exception):
+        pass
+
+    with pytest.raises(Abort):
+        with as_member(organizations, "lead") as (connection, _):
+            rolled_back, _ = queued_task(
+                connection, organizations, engagement, run, "rolled-back"
+            )
+            raise Abort
+    with organizations.admin.begin() as connection:
+        assert (
+            connection.execute(
+                select(func.count()).select_from(Task).where(Task.id == rolled_back)
+            ).scalar_one()
+            == 0
+        )
+        assert (
+            connection.execute(
+                select(func.count())
+                .select_from(JobOutbox)
+                .where(JobOutbox.task_id == rolled_back)
+            ).scalar_one()
+            == 0
+        )
+
+    # Retrying puts the task back in the queue: a new intent for the new version.
+    with as_member(organizations, "lead") as (connection, _):
+        version = move_task(
+            connection,
+            org_id=org,
+            actor=lead,
+            task_id=committed,
+            to=TaskState.RUNNING,
+            reason="leased",
+            expected_version=version,
+        )
+        version = move_task(
+            connection,
+            org_id=org,
+            actor=lead,
+            task_id=committed,
+            to=TaskState.FAILED_RETRYABLE,
+            reason="timeout",
+            expected_version=version,
+        )
+        version = move_task(
+            connection,
+            org_id=org,
+            actor=lead,
+            task_id=committed,
+            to=TaskState.QUEUED,
+            reason="retry",
+            expected_version=version,
+        )
+        assert (
+            len(
+                connection.execute(
+                    select(JobOutbox.id).where(JobOutbox.task_id == committed)
+                ).all()
+            )
+            == 2
+        )
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (
+        connection,
+        _,
+    ):
+        assert (
+            connection.execute(
+                select(JobOutbox.id).where(JobOutbox.task_id == committed)
+            ).all()
+            == []
+        )
+
+
+def test_dispatchers_claim_each_intent_once(organizations):
+    engagement = plain_engagement(organizations, "dispatch")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="d"
+        )
+        tasks = {
+            queued_task(connection, organizations, engagement, run, f"d{i}")[0]
+            for i in range(6)
+        }
+    # Drain anything left by earlier tests so the counts below are exact.
+    with organizations.admin.begin() as connection:
+        while claim_jobs(connection, 100):
+            pass
+    with as_member(organizations, "lead") as (connection, _):
+        more = {
+            queued_task(connection, organizations, engagement, run, f"e{i}")[0]
+            for i in range(6)
+        }
+    first = organizations.admin.connect()
+    second = organizations.admin.connect()
+    try:
+        first.begin()
+        second.begin()
+        claimed_first = claim_jobs(first, 4)
+        claimed_second = claim_jobs(second, 10)  # skips the four locked rows
+        assert len(claimed_first) == 4 and len(claimed_second) == 2
+        assert {j.task_id for j in claimed_first}.isdisjoint(
+            {j.task_id for j in claimed_second}
+        )
+        second.rollback()  # a crashed dispatcher releases its claims
+        first.commit()
+    finally:
+        first.close()
+        second.close()
+    with organizations.admin.begin() as connection:
+        again = claim_jobs(connection, 10)
+        assert {j.task_id for j in again} == more - {j.task_id for j in claimed_first}
+        assert claim_jobs(connection, 10) == []
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(JobOutbox)
+                .where(JobOutbox.task_id.in_(more))
+                .values(dispatched_at=func.now())
+            )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(delete(JobOutbox).where(JobOutbox.task_id.in_(tasks)))
+    with pytest.raises(ValueError):
+        claim_jobs(None, 0)
