@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "documents": [
+    {
+      "source_name": "pn-ref-tls-review",
+      "title": "TLS configuration review",
+      "version": "1.0",
+      "license": "Original PN Sentinel reference text",
+      "source_url": null,
+      "published_at": "2026-12-01",
+      "path": "documents/tls-review.md",
+      "sha256": "9314fabdb6b1dac0064bbd1f601a68a44d313ba377feeff394053fd40b423f82"
+    },
+    {
+      "source_name": "pn-ref-management-exposure",
+      "title": "Management service exposure",
+      "version": "1.0",
+      "license": "Original PN Sentinel reference text",
+      "source_url": null,
+      "published_at": "2026-12-01",
+      "path": "documents/management-exposure.md",
+      "sha256": "4d900d7948aea74bbd0dee636d04475da78e07ab3658a45819688b3de49fe4ce"
+    }
+  ]
+}

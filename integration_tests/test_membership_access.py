@@ -66,6 +66,7 @@ from packages.database.inventory import (
     effective_scope_status,
     service_labels,
 )
+from packages.database.knowledge import ingest_curated
 from packages.database.models import (
     AdvisoryMatch,
     Approval,
@@ -110,6 +111,7 @@ from packages.domain.identity import (
     MembershipRole,
     OrganizationStatus,
 )
+from packages.domain.knowledge import ManifestError, load_manifest
 from packages.domain.policy import (
     Action,
     PolicyRequest,
@@ -6040,3 +6042,37 @@ def test_knowledge_provenance_approval_and_namespaces(organizations):
         )
     with as_member(organizations, "lead") as (connection, _):
         assert curated_id not in set(connection.scalars(select(KnowledgeDocument.id)))
+
+
+def test_curated_reference_ingest_is_allowlisted_idempotent_and_visible(organizations):
+    documents = load_manifest(ROOT_DIR / "fixtures/knowledge/v1/manifest.json")
+    owner = organizations.people["owner"]
+    with organizations.admin.begin() as connection:
+        first = ingest_curated(connection, documents, owner)
+        second = ingest_curated(connection, documents, owner)
+    assert all(result.startswith("ingested") for result in first.values())
+    assert set(second.values()) == {"unchanged"}
+    changed = (
+        type(documents[0])(
+            documents[0].entry.model_copy(update={"sha256": "f" * 64}),
+            documents[0].content,
+            documents[0].chunks,
+        ),
+    )
+    with organizations.admin.begin() as connection:
+        with pytest.raises(ManifestError, match="bump the version"):
+            ingest_curated(connection, changed, owner)
+    with as_member(organizations, "lead") as (connection, _):
+        anchors = connection.scalars(
+            select(KnowledgeChunk.anchor)
+            .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id)
+            .where(KnowledgeDocument.source_name == "pn-ref-tls-review")
+            .order_by(KnowledgeChunk.chunk_index)
+        ).all()
+        assert anchors[1] == "tls-configuration-review.protocol-versions"
+        status = connection.scalar(
+            select(KnowledgeDocument.status).where(
+                KnowledgeDocument.source_name == "pn-ref-tls-review"
+            )
+        )
+        assert status == "approved"

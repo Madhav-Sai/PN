@@ -291,6 +291,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-10 — Ingest approved reference fixtures**
   - Dependency: M4-09
   - Acceptance: No arbitrary URL ingestion; source anchors stable.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-11 — Implement pgvector and lexical retrieval**
   - Dependency: M4-10

@@ -721,3 +721,12 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
   - Retired documents are invisible to retrieval.
 - Test: `scripts/check-db.sh` passed 127. Covered: namespace, curated-public, https, checksum and license rules; operator-only curated writes; owner-only tenant drafts invisible to leads until approved; no chunks after approval; no un-approval; other tenants see curated but not tenant knowledge; provenance immutable even for an administrator; retirement hides documents. `scripts/check.sh` exited 0.
 - Next task: M4-10 ingest approved reference fixtures.
+
+## 2026-12-02 — M4-10 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `8247b75`.
+- Acceptance: no arbitrary URL ingestion, and source anchors are stable.
+- `fixtures/knowledge/v1` holds two original reference documents (TLS review, management exposure) and a manifest pinning path, SHA-256, version, license and dates. `packages/domain/knowledge.py` validates the manifest strictly. Every entry needs a local `.md` path (a URL is optional provenance metadata and is never fetched). The path must stay inside the manifest directory with no symlinks, and the file hash must match. `chunk_markdown` strips raw HTML and splits by heading. Anchors are the heading-path slug (`tls-configuration-review.protocol-versions`), with deterministic suffixes for duplicate headings and long sections.
+- `python -m packages.database.knowledge MANIFEST --approved-by UUID` is the operator path, using the administrative database login. It inserts each curated document with its chunks, then approves it. Re-ingesting identical content is a no-op, and changed content under the same version is refused ("bump the version").
+- Tests: `tests/test_knowledge.py` (4): anchors, stability when a section is added elsewhere, HTML stripping, duplicate and long sections, tamper, path escape and URL-only refusals. Database: ingest, idempotent re-ingest, refused change, and a lead sees the approved chunks with stable anchors. `scripts/check.sh` exited 0, and `scripts/check-db.sh` passed 128.
+- Next task: M4-11 pgvector and lexical retrieval.
