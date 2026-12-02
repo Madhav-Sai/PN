@@ -10796,3 +10796,89 @@ def test_run_state_and_controls_are_server_authoritative(
         ("run.resume_denied", "scope_denied"),
         ("run.cancel_denied", "invalid_run_transition"),
     ]
+
+
+# --- M6-04 approval inbox ----------------------------------------------------------
+
+
+def test_approval_inbox_shows_the_exact_scope_input_and_expiry(client, organizations):
+    engagement, _, _ = approved_scope(client, organizations, "inbox")
+    lasting = request_export(organizations, engagement, "inbox-1")
+    brief = request_export(
+        organizations, engagement, "inbox-2", lifetime=timedelta(seconds=1)
+    )
+    time.sleep(1.2)
+
+    reviewer = draft_session(client, organizations, "reviewer")
+    listed = client.get("/v1/approvals", headers=reviewer)
+    assert listed.status_code == 200, listed.text
+    items = {item["id"]: item for item in listed.json()}
+    assert set(items) >= {str(lasting.id), str(brief.id)}
+    first = items[str(lasting.id)]
+    assert first["engagement_name"] == "Synthetic inbox"
+    assert first["input_summary"] == "Export synthetic report snapshot 1"
+    assert first["input_hash"] == lasting.input_hash
+    assert first["scope"]["revision"] == 1 and first["scope"]["status"] == "approved"
+    assert first["scope"]["targets"] == ["192.0.2.1"]
+    assert first["scope"]["authorization_reference"] == "SYNTHETIC-FIXTURE-ONLY"
+    assert first["expired"] is False and items[str(brief.id)]["expired"] is True
+    # Pending first, soonest expiry first.
+    order = [item["id"] for item in listed.json()]
+    assert order.index(str(brief.id)) < order.index(str(lasting.id))
+
+    route = f"/v1/approvals/{lasting.id}/decision"
+    rejected = client.post(
+        route,
+        json={"decision": "reject", "reason": "Destination not in the contract"},
+        headers=reviewer,
+    )
+    assert rejected.status_code == 200, rejected.text
+    shown = client.get(f"/v1/approvals/{lasting.id}", headers=reviewer).json()
+    assert shown["status"] == "rejected"
+    assert shown["reason"] == "Destination not in the contract"
+    pending = client.get(
+        "/v1/approvals", params={"status": "pending"}, headers=reviewer
+    ).json()
+    assert str(lasting.id) not in {item["id"] for item in pending}
+    expired = client.post(
+        f"/v1/approvals/{brief.id}/decision",
+        json={"decision": "grant", "reason": "late"},
+        headers=reviewer,
+    )
+    assert expired.status_code == 409 and "expired" in expired.text
+
+    other_org = {**reviewer, "X-Organization-ID": str(organizations.unrelated)}
+    assert client.get("/v1/approvals", headers=other_org).status_code == 404
+    assert client.get(f"/v1/approvals/{uuid4()}", headers=reviewer).status_code == 404
+    lead_headers = draft_session(client, organizations, "lead")
+    assert client.get("/v1/approvals", headers=lead_headers).status_code == 403
+
+    # No tenant read is widened: the reviewer still sees no engagement or scope row,
+    # so no policy that means "you lead this engagement" starts to pass for them.
+    with as_member(organizations, "reviewer") as (connection, _):
+        assert connection.scalar(select(func.count()).select_from(Engagement)) == 0
+        assert connection.scalar(select(func.count()).select_from(ScopeRevision)) == 0
+        # The context function answers only for approvals the caller may read.
+        foreign = connection.execute(
+            text("SELECT count(*) FROM sentinel.approval_context(:id)"),
+            {"id": str(lasting.id)},
+        ).scalar_one()
+        assert foreign == 1
+    with as_member(organizations, "analyst") as (connection, _):
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM sentinel.approval_context(:id)"),
+                {"id": str(lasting.id)},
+            ).scalar_one()
+            == 0
+        )
+    with tenant_transaction(
+        organizations.runtime, organizations.foreign, organizations.unrelated
+    ) as (connection, _):
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM sentinel.approval_context(:id)"),
+                {"id": str(lasting.id)},
+            ).scalar_one()
+            == 0
+        )

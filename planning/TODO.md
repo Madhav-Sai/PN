@@ -396,6 +396,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-04 — Build approval inbox**
   - Dependency: M6-03
   - Acceptance: Shows exact scope/revision/input/expiry and reviewer reason.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-05 — Build evidence library and viewer**
   - Dependency: M6-04

@@ -10,3 +10,4 @@ node e2e/review-ui.mjs
 node e2e/shell-ui.mjs
 node e2e/engagement-ui.mjs
 node e2e/run-ui.mjs
+node e2e/approvals-ui.mjs

@@ -1788,3 +1788,44 @@ Review 8 requested changes. Fixes:
 **Limitations.**
 - The run list is capped at 100 and the task list at 500, with no paging yet.
 - Filters by job, agent or status are not built yet; the activity feed shows the newest 200 events.
+
+## M6-04 approval inbox — verified, awaiting review (2026-12-02)
+
+**API.**
+- `GET /v1/approvals` (optional `status` and `engagement_id`) and `GET /v1/approvals/{id}`, for `decide_approval` (reviewers).
+- Listed pending first, soonest expiry first, at most 200. Each item has:
+  - action, input summary and SHA-256 input hash;
+  - requested and expiry times, with `expired` from the database clock;
+  - status, and the decision reason when decided;
+  - the engagement name and the exact scope revision it binds: number, status, targets, exclusions, activities, authorization reference and window.
+- Decisions use the existing `POST /v1/approvals/{id}/decision`, which requires a reason; there is no bulk decision.
+
+**Security design (migration 0053).** Reviewers could not read engagements or scope revisions under row security.
+- My first attempt added reviewer read policies on both tables. That was wrong: about twenty other policies treat "the engagement row is visible" as "the caller leads it". It would have let reviewers pass the scope-decision `USING` check, and the probe showed exactly that.
+- It was replaced before commit. Now `sentinel.approval_context(approval)` is a read-only definer function. It returns the context only for an approval the caller could already read (same org; requester or reviewer). Its owner-only read policies are on approvals and scope revisions. No tenant policy changed.
+- The test asserts a reviewer still sees zero engagement and scope rows. The function returns nothing to an analyst or to another tenant.
+
+**Web.**
+- `/approvals` (nav item for `decide_approval`; deep links need it). The page shows:
+  - each request's scope, input fingerprint and expiry;
+  - "Expired: it can no longer be decided", with no buttons;
+  - reviewer reasons.
+- Grant and reject each need a reason. A 409 or 403 shows the server's refusal and its current state.
+
+**Tests.**
+- `test_approval_inbox_shows_the_exact_scope_input_and_expiry` covers:
+  - fields and ordering;
+  - expired flag and a decision after expiry refused (409);
+  - rejection reason;
+  - status filter;
+  - other tenant 404, lead 403;
+  - no widened row-security reads, and the function's caller checks.
+- `apps/web/e2e/approvals-ui.mjs` is in `scripts/check-web-ui.sh`.
+- Mutations detected:
+  - decision buttons shown on expired requests;
+  - the function's caller check removed.
+
+**Commands.**
+- `scripts/check.sh`: 725 passed.
+- `scripts/check-db.sh -q -rf`: 188 passed.
+- `scripts/check-web-ui.sh`: 5 PASS.

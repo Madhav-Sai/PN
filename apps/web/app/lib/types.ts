@@ -133,3 +133,32 @@ export type RunEvent = {
   version: number;
   at: string;
 };
+
+export type Approval = {
+  id: string;
+  engagement_id: string;
+  scope_revision_id: string;
+  action: string;
+  input_hash: string;
+  input_summary: string;
+  requested_by: string;
+  requested_at: string;
+  expires_at: string;
+  status: "pending" | "granted" | "rejected" | "consumed";
+  decided_by: string | null;
+  decided_at: string | null;
+  reason: string | null;
+  consumed_at: string | null;
+  engagement_name: string;
+  expired: boolean;
+  scope: {
+    revision: number;
+    status: string;
+    targets: string[];
+    exclusions: string[];
+    allowed_activities: string[];
+    authorization_reference: string | null;
+    starts_at: string;
+    expires_at: string;
+  };
+};
