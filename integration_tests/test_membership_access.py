@@ -119,6 +119,7 @@ from packages.database.models import (
     Service,
     Task,
     TaskLease,
+    TaskPolicyDecision,
     TaskResult,
     TaskTransitionRule,
     User,
@@ -143,6 +144,7 @@ from packages.database.runs import (
 )
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.suggestions import evidence_context, record_suggestion
+from packages.database.task_policy import check_task_policy, requeue_task
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.database.usage import record_usage
 from packages.domain.advisories import Basis, load_advisories
@@ -6573,8 +6575,9 @@ def test_model_suggestions_cite_only_scoped_evidence_and_stay_drafts(
 
 
 def plain_engagement(organizations, key):
+    """An engagement with an approved local-analysis scope (written directly)."""
     with organizations.admin.begin() as connection:
-        return connection.execute(
+        engagement = connection.execute(
             insert(Engagement)
             .values(
                 org_id=organizations.org,
@@ -6586,6 +6589,40 @@ def plain_engagement(organizations, key):
             )
             .returning(Engagement.id)
         ).scalar_one()
+    approve_plain_scope(organizations, engagement, 1)
+    return engagement
+
+
+def approve_plain_scope(organizations, engagement, revision, *, status="approved"):
+    rules = {
+        "targets": ["192.0.2.0/24"],
+        "exclusions": [],
+        "allowed_activities": ["local_analysis", "draft_report"],
+        "classification": "confidential",
+    }
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            insert(ScopeRevision).values(
+                org_id=organizations.org,
+                engagement_id=engagement,
+                revision=revision,
+                rules=rules,
+                rules_hash=hashlib.sha256(
+                    json.dumps(rules, sort_keys=True).encode()
+                ).hexdigest(),
+                idempotency_key=f"plain-{engagement}-{revision}",
+                created_by=organizations.people["lead"],
+                starts_at=func.now() - timedelta(hours=1),
+                expires_at=func.now() + timedelta(days=1),
+                status=status,
+                approved_by=organizations.people["owner"],
+                approved_at=func.clock_timestamp(),
+                revoked_by=organizations.people["owner"]
+                if status == "revoked"
+                else None,
+                revoked_at=func.clock_timestamp() if status == "revoked" else None,
+            )
+        )
 
 
 def test_lifecycle_rules_match_the_domain_definition(organizations):
@@ -6647,7 +6684,6 @@ def test_task_lifecycle_refuses_invalid_transitions_with_audited_reason(
             )
         version = 1
         for state in (
-            TaskState.POLICY_CHECK,
             TaskState.QUEUED,
             TaskState.RUNNING,
             TaskState.FAILED_RETRYABLE,
@@ -6657,6 +6693,31 @@ def test_task_lifecycle_refuses_invalid_transitions_with_audited_reason(
             TaskState.UNDER_REVIEW,
             TaskState.COMPLETED,
         ):
+            if state is TaskState.QUEUED:
+                # Queueing goes through policy (M5-08); a direct move is refused.
+                with pytest.raises(TransitionRejected):
+                    move_task(
+                        connection,
+                        org_id=org,
+                        actor=lead,
+                        task_id=task,
+                        to=state,
+                        reason="skip policy",
+                        expected_version=version,
+                    )
+                decide = check_task_policy if version == 1 else requeue_task
+                assert (
+                    decide(
+                        connection,
+                        org_id=org,
+                        actor=lead,
+                        role=MembershipRole.LEAD,
+                        task_id=task,
+                    ).state
+                    is TaskState.QUEUED
+                )
+                version = connection.scalar(select(Task.version).where(Task.id == task))
+                continue
             version = move_task(
                 connection,
                 org_id=org,
@@ -6880,25 +6941,23 @@ def queued_task(connection, organizations, engagement, run, key):
         task_input={"key": key},
         reason="rule",
     )
-    version = move_task(
-        connection,
-        org_id=org,
-        actor=lead,
-        task_id=task,
-        to=TaskState.POLICY_CHECK,
-        reason="check",
-        expected_version=1,
+    decision = check_task_policy(
+        connection, org_id=org, actor=lead, role=MembershipRole.LEAD, task_id=task
     )
-    version = move_task(
+    assert decision.state is TaskState.QUEUED, decision.reasons
+    return task, connection.scalar(select(Task.version).where(Task.id == task))
+
+
+def requeue(connection, organizations, task):
+    decision = requeue_task(
         connection,
-        org_id=org,
-        actor=lead,
+        org_id=organizations.org,
+        actor=organizations.people["lead"],
+        role=MembershipRole.LEAD,
         task_id=task,
-        to=TaskState.QUEUED,
-        reason="permitted",
-        expected_version=version,
     )
-    return task, version
+    assert decision.state is TaskState.QUEUED, decision.reasons
+    return connection.scalar(select(Task.version).where(Task.id == task))
 
 
 def test_queueing_a_task_and_its_job_intent_commit_together(organizations):
@@ -6979,15 +7038,7 @@ def test_queueing_a_task_and_its_job_intent_commit_together(organizations):
             reason="timeout",
             expected_version=version,
         )
-        version = move_task(
-            connection,
-            org_id=org,
-            actor=lead,
-            task_id=committed,
-            to=TaskState.QUEUED,
-            reason="retry",
-            expected_version=version,
-        )
+        version = requeue(connection, organizations, committed)
         assert (
             len(
                 connection.execute(
@@ -7163,15 +7214,7 @@ def test_worker_leases_are_single_fenced_and_recoverable(organizations, workers)
             select(Task.state, Task.version).where(Task.id == task)
         ).one()
         assert state == "failed_retryable"
-        move_task(
-            connection,
-            org_id=org,
-            actor=lead,
-            task_id=task,
-            to=TaskState.QUEUED,
-            reason="retry",
-            expected_version=version,
-        )
+        requeue(connection, organizations, task)
         lease_rows = (
             connection.execute(
                 select(TaskLease.outcome).where(TaskLease.task_id == task)
@@ -7284,16 +7327,7 @@ def test_duplicate_result_delivery_yields_one_logical_result(organizations, work
         alpha, lambda c: leases.submit_result(c, first, payload, "late")
     )
     with as_member(organizations, "lead") as (connection, _):
-        version = connection.scalar(select(Task.version).where(Task.id == task))
-        move_task(
-            connection,
-            org_id=org,
-            actor=lead,
-            task_id=task,
-            to=TaskState.QUEUED,
-            reason="retry",
-            expected_version=version,
-        )
+        requeue(connection, organizations, task)
     with beta.begin() as connection:
         second = leases.acquire(connection, task, ttl=60)
         assert leases.submit_result(connection, second, payload, "reviewed") == "stored"
@@ -7942,3 +7976,236 @@ def test_coordinator_stops_on_scope_change_and_step_limit(
     assert decide(upload_client, headers, revise(2), "approval").status_code == 200
     resumed = coordinate_run(organizations, engagement, run)
     assert resumed["stop_reason"] == "scope_changed" and resumed["task_ids"] == []
+
+
+# --- M5-08 policy at proposal, queue and worker boundaries -----------------------
+
+
+def propose(
+    connection, organizations, engagement, run, task_input, task_type="review_inventory"
+):
+    return propose_task(
+        connection,
+        org_id=organizations.org,
+        engagement_id=engagement,
+        run_id=run,
+        actor=organizations.people["lead"],
+        task_type=task_type,
+        task_input=task_input,
+        reason="rule",
+    )
+
+
+def policy(connection, organizations, task, role=MembershipRole.LEAD):
+    return check_task_policy(
+        connection,
+        org_id=organizations.org,
+        actor=organizations.people["lead"],
+        role=role,
+        task_id=task,
+    )
+
+
+def test_policy_decides_at_proposal_and_the_database_refuses_unchecked_queueing(
+    organizations,
+):
+    engagement = plain_engagement(organizations, "policy-gate")
+    with organizations.admin.begin() as connection:
+        inside, outside = (
+            connection.scalar(
+                insert(Asset)
+                .values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    asset_type="ip",
+                    canonical_identifier=address,
+                )
+                .returning(Asset.id)
+            )
+            for address in ("192.0.2.5", "198.51.100.5")
+        )
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="policy",
+        )
+        allowed = propose(
+            connection, organizations, engagement, run, {"asset_id": str(inside)}
+        )
+        decision = policy(connection, organizations, allowed)
+        assert decision.state is TaskState.QUEUED and decision.scope_revision == 1
+        assert (
+            connection.scalar(select(Task.scope_revision).where(Task.id == allowed))
+            == 1
+        )
+        out = propose(
+            connection, organizations, engagement, run, {"asset_id": str(outside)}
+        )
+        assert policy(connection, organizations, out).reasons == (
+            "target_out_of_scope",
+        )
+        unknown = propose(
+            connection, organizations, engagement, run, {"asset_ids": [str(uuid4())]}
+        )
+        assert "unknown_asset" in policy(connection, organizations, unknown).reasons
+        reviewer = propose(connection, organizations, engagement, run, {"k": "role"})
+        refused = policy(connection, organizations, reviewer, MembershipRole.REVIEWER)
+        assert refused.state is TaskState.BLOCKED
+        assert refused.reasons == ("role_not_permitted",)
+        states = dict(
+            connection.execute(
+                select(Task.id, Task.state).where(Task.id.in_([out, unknown, reviewer]))
+            ).all()
+        )
+        assert set(states.values()) == {"blocked"}
+        decisions = connection.execute(
+            select(TaskPolicyDecision.task_id, TaskPolicyDecision.outcome).where(
+                TaskPolicyDecision.task_id.in_([allowed, out, unknown, reviewer])
+            )
+        ).all()
+        assert sorted(o for _, o in decisions) == ["allow", "deny", "deny", "deny"]
+
+        # Skipping policy cannot queue: not directly, not with a forged decision for
+        # another version, not with a decision naming a stale scope revision.
+        bypass = propose(connection, organizations, engagement, run, {"k": "bypass"})
+        version = move_task(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            task_id=bypass,
+            to=TaskState.POLICY_CHECK,
+            reason="manual",
+            expected_version=1,
+        )
+
+        def forge(task_version, scope_revision):
+            connection.execute(
+                insert(TaskPolicyDecision).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    task_id=bypass,
+                    task_version=task_version,
+                    stage="proposal",
+                    outcome="allow",
+                    policy_version="forged",
+                    scope_revision=scope_revision,
+                    decided_by=organizations.people["lead"],
+                )
+            )
+
+        def try_queue(scope_revision):
+            with pytest.raises(TransitionRejected):
+                move_task(
+                    connection,
+                    org_id=organizations.org,
+                    actor=organizations.people["lead"],
+                    task_id=bypass,
+                    to=TaskState.QUEUED,
+                    reason="skip",
+                    expected_version=version,
+                    scope_revision=scope_revision,
+                )
+
+        try_queue(1)
+        forge(version - 1, 1)
+        try_queue(1)
+        forge(version, 7)
+        try_queue(7)
+        # Even a matching decision counts only in the transaction that recorded it.
+        forge(version, 1)
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(TransitionRejected):
+            move_task(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                task_id=bypass,
+                to=TaskState.QUEUED,
+                reason="stale decision",
+                expected_version=version,
+                scope_revision=1,
+            )
+        # Decisions are append-only.
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(update(TaskPolicyDecision).values(outcome="allow"))
+
+    # Revocation: the proposal boundary blocks, and a new approval unblocks.
+    approve_plain_scope(organizations, engagement, 2, status="revoked")
+    with as_member(organizations, "lead") as (connection, _):
+        later = propose(connection, organizations, engagement, run, {"k": "later"})
+        blocked = policy(connection, organizations, later)
+        assert blocked.state is TaskState.BLOCKED and "scope_revoked" in blocked.reasons
+    approve_plain_scope(organizations, engagement, 3)
+    with as_member(organizations, "lead") as (connection, _):
+        again = policy(connection, organizations, later)
+        assert again.state is TaskState.QUEUED and again.scope_revision == 3
+
+
+def test_scope_change_after_queueing_blocks_workers_and_requeue_rechecks(
+    organizations, workers
+):
+    engagement = plain_engagement(organizations, "policy-worker")
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="policy",
+        )
+        waiting, _ = queued_task(connection, organizations, engagement, run, "waiting")
+        held, _ = queued_task(connection, organizations, engagement, run, "held")
+    alpha = workers["alpha"]
+    with alpha.begin() as connection:
+        lease = leases.acquire(connection, held, ttl=60)
+        assert lease is not None
+
+    # A new revision replaces the one both tasks were queued under.
+    approve_plain_scope(organizations, engagement, 2)
+    with alpha.begin() as connection:
+        assert leases.acquire(connection, waiting, ttl=60) is None
+    with as_member(organizations, "lead") as (connection, _):
+        state, reason = connection.execute(
+            select(Task.state, Task.state_reason).where(Task.id == waiting)
+        ).one()
+        assert (state, reason) == ("blocked", "scope_changed_after_queue")
+    # The held lease halts: no heartbeat, input or result; failure can be reported.
+    for call in (
+        lambda c: leases.heartbeat(c, lease),
+        lambda c: leases.leased_task(c, lease),
+        lambda c: leases.submit_result(c, lease, {"a": 1}, "after change"),
+    ):
+        assert "stopped" in lease_error(alpha, call)
+    with alpha.begin() as connection:
+        leases.finish(connection, lease, "failed_retryable", "scope changed")
+    with as_member(organizations, "lead") as (connection, _):
+        assert requeue(connection, organizations, held)
+        assert policy(connection, organizations, waiting).state is TaskState.QUEUED
+        pinned = dict(
+            connection.execute(
+                select(Task.id, Task.scope_revision).where(Task.id.in_([held, waiting]))
+            ).all()
+        )
+        assert pinned == {held: 2, waiting: 2}
+    with alpha.begin() as connection:
+        assert leases.acquire(connection, waiting, ttl=60) is not None
+    # Revoking the revision itself (no replacement) also stops queued work.
+    with as_member(organizations, "lead") as (connection, _):
+        third, _ = queued_task(connection, organizations, engagement, run, "third")
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(ScopeRevision)
+            .where(
+                ScopeRevision.engagement_id == engagement, ScopeRevision.revision == 2
+            )
+            .values(
+                status="revoked",
+                revoked_by=organizations.people["owner"],
+                revoked_at=func.now(),
+            )
+        )
+    with alpha.begin() as connection:
+        assert leases.acquire(connection, third, ttl=60) is None

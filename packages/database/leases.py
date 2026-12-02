@@ -23,8 +23,12 @@ class LeasedTask:
     input: dict[str, object]
 
 
-def acquire(connection: Connection, task_id: UUID, ttl: int = DEFAULT_TTL) -> UUID:
-    lease: UUID = connection.execute(
+def acquire(
+    connection: Connection, task_id: UUID, ttl: int = DEFAULT_TTL
+) -> UUID | None:
+    """A lease, or None when the task's authorization changed after it was queued: the
+    task has then been moved to blocked (commit the transaction to keep that)."""
+    lease: UUID | None = connection.execute(
         text("SELECT sentinel.acquire_lease(:task, :ttl)"),
         {"task": task_id, "ttl": ttl},
     ).scalar_one()

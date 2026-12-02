@@ -22,12 +22,13 @@ from sqlalchemy import (
     Numeric,
     SmallInteger,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     false,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import UserDefinedType
 
@@ -1248,6 +1249,7 @@ class Task(Base):
     superseded_by: Mapped[UUID | None] = mapped_column(
         Uuid(), ForeignKey("sentinel.tasks.id")
     )
+    scope_revision: Mapped[int | None] = mapped_column(Integer())
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -1397,6 +1399,39 @@ class TaskResult(Base):
     )
     result: Mapped[dict[str, object]] = mapped_column(JSONB())
     result_sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class TaskPolicyDecision(Base):
+    __tablename__ = "task_policy_decisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "task_id"],
+            [
+                "sentinel.tasks.org_id",
+                "sentinel.tasks.engagement_id",
+                "sentinel.tasks.id",
+            ],
+            name="fk_task_policy_task",
+        ),
+        Index("ix_sentinel_task_policy_decisions_task", "task_id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger(), Identity(always=True), primary_key=True
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    task_id: Mapped[UUID] = mapped_column(Uuid())
+    task_version: Mapped[int] = mapped_column(Integer())
+    stage: Mapped[str] = mapped_column(String(8))
+    outcome: Mapped[str] = mapped_column(String(16))
+    reasons: Mapped[list[str]] = mapped_column(ARRAY(Text()), server_default="{}")
+    policy_version: Mapped[str] = mapped_column(String(32))
+    scope_revision: Mapped[int | None] = mapped_column(Integer())
+    decided_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

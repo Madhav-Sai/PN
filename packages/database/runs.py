@@ -201,7 +201,13 @@ def move_task(
     reason: str,
     expected_version: int,
     superseded_by: UUID | None = None,
+    scope_revision: int | None = None,
 ) -> int:
+    extra: dict[str, object] = {}
+    if superseded_by:
+        extra["superseded_by"] = superseded_by
+    if scope_revision is not None:
+        extra["scope_revision"] = scope_revision
     return _move(
         connection,
         Task,
@@ -212,5 +218,5 @@ def move_task(
         to=to.value,
         reason=reason,
         expected_version=expected_version,
-        extra={"superseded_by": superseded_by} if superseded_by else None,
+        extra=extra or None,
     )

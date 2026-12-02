@@ -357,6 +357,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-08 — Integrate policy check at proposal/queue/worker boundaries**
   - Dependency: M5-07
   - Acceptance: Revocation between stages blocks execution.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-09 — Integrate durable approval interrupt/resume**
   - Dependency: M5-08

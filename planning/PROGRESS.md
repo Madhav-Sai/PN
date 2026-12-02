@@ -991,3 +991,41 @@ A separate review agent worked on a snapshot of d6b8348 and did not edit the rep
 - The AI planner (M5-06) is not yet a graph node; adding it is part of M5-08/09 wiring.
 
 **Next.** M5-08.
+
+## M5-08 Policy at proposal, queue and worker boundaries — Verified, awaiting review (2026-12-02)
+
+**Proposal and queue.** `packages/database/task_policy.py` adds `check_task_policy` (proposed or blocked tasks) and `requeue_task` (failed_retryable tasks). Both:
+- run the deterministic policy, with the task type as the action and the task's referenced assets, resolved in this tenant and engagement, as the targets; an unknown asset is denied;
+- record every decision, append-only, in `task_policy_decisions`;
+- pin the scope revision in force on the task;
+- move the task to `queued`, `awaiting_approval`, `blocked` (fixable reasons) or `rejected` (permanent reasons). A denied retry ends as `failed_final`.
+
+**Database enforcement** (migration `0041_task_policy`):
+- A task can enter `queued` only if an `allow` decision exists for that exact task version and pinned revision, recorded in the same transaction, and that revision is still the one in force.
+- `task_scope_valid` mirrors `authorized_scope`: only the newest decided revision counts, and it must be approved and inside its time window.
+- Direct moves, forged decisions for another version, forged decisions naming a stale revision, and decisions from an earlier transaction are all refused.
+
+**Worker boundary.**
+- `acquire_lease` re-checks the pinned revision. If the scope was replaced, revoked or has expired since queueing, the task moves to `blocked` (`scope_changed_after_queue`) and no lease is given; `leases.acquire` returns `None`.
+- Held leases halt the same way: heartbeat, input and result calls are refused. Only failure can be reported, and a requeue re-evaluates policy against the new revision.
+
+**Tests.**
+- The existing lifecycle, outbox and lease tests now queue through policy. The plain test engagements get an approved scope.
+- New tests cover:
+  - allow;
+  - out-of-scope target, unknown asset, and a role not permitted;
+  - every bypass attempt;
+  - append-only decisions;
+  - revocation blocking at proposal and approval unblocking it;
+  - a scope change after queueing blocking the waiting task and halting the held lease, followed by requeue and re-pin;
+  - revoking the revision itself.
+
+**Mutation checks.** All 8 detected: version binding, same-transaction rule, guard scope check, acquire re-check, held-lease halt, revoked status, unknown asset, targets passed to policy.
+
+**Commands.** `scripts/check.sh` 564 passed; `scripts/check-db.sh -q` 150 passed.
+
+**Limitations.**
+- The coordinator does not yet run the policy step on the tasks it generates; that wiring is planned with M5-09 and M5-10.
+- `awaiting_approval` is reachable only for task types that require approval. None of the current review types do.
+
+**Next.** M5-09.
