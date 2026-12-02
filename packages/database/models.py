@@ -1250,6 +1250,9 @@ class Task(Base):
         Uuid(), ForeignKey("sentinel.tasks.id")
     )
     scope_revision: Mapped[int | None] = mapped_column(Integer())
+    approval_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.approvals.id")
+    )
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

@@ -1,8 +1,11 @@
 """Deterministic run coordinator on LangGraph with a durable Postgres checkpoint.
 
 The graph is a small state machine: `load` (run open, scope in force, run moved to
-running) then `generate` (methodology tasks in bounded batches) until planning is
-done or a stop reason is set. Each step opens its own tenant transaction, so a crash
+running), `generate` (methodology tasks in bounded batches), `admit` (policy check of
+each proposed task, in batches) and, when some tasks need approval, `approval`: a
+durable LangGraph interrupt. The run then waits, across process restarts, until the
+caller resumes it; each awaiting task is re-checked against the exact approved input
+and the scope in force before it is queued. Each step opens its own tenant transaction, so a crash
 loses at most the step in progress; the checkpoint (thread `<org>:<run>`, references
 only) lets the same call resume after the last completed step. Task generation is
 idempotent, so a replayed step never duplicates tasks. Every resume re-checks that the
@@ -10,20 +13,22 @@ scope revision in force is the one the run started with.
 """
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from typing import Any
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, StateGraph
+from langgraph.types import Command, interrupt
 from sqlalchemy import select
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from packages.agent.state import MAX_TASK_REFS, GraphState, checked
-from packages.database.models import Run
+from packages.database.models import Run, Task
 from packages.database.planner import generate_review_tasks, require_open_run
 from packages.database.runs import TransitionRejected, move_run
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
+from packages.database.task_policy import check_task_policy, resume_after_approval
 from packages.database.tenant import tenant_transaction
 from packages.domain.identity import (
     EngagementId,
@@ -131,17 +136,84 @@ def build(
             return {"stop_reason": "task_limit"}
         if result.truncated:
             return {"task_ids": task_ids}
-        return {"task_ids": task_ids, "phase": "planned", "stop_reason": "planned"}
+        return {"task_ids": task_ids, "phase": "admit"}
+
+    def awaiting(connection: Connection, run: UUID) -> list[str]:
+        return [
+            str(task)
+            for task in connection.execute(
+                select(Task.id)
+                .where(Task.run_id == run, Task.state == "awaiting_approval")
+                .order_by(Task.created_at, Task.id)
+                .limit(MAX_TASK_REFS)
+            ).scalars()
+        ]
+
+    def admit(state: GraphState) -> dict[str, Any]:
+        org, actor, engagement, run = _ids(state)
+        with tenant_transaction(engine, actor, org) as (connection, member):
+            require_open_run(connection, engagement, run)
+            proposed = list(
+                connection.execute(
+                    select(Task.id)
+                    .where(Task.run_id == run, Task.state == "proposed")
+                    .order_by(Task.created_at, Task.id)
+                    .limit(BATCH + 1)
+                ).scalars()
+            )
+            for task in proposed[:BATCH]:
+                check_task_policy(
+                    connection, org_id=org, actor=actor, role=member.role, task_id=task
+                )
+            waiting = awaiting(connection, run)
+        if len(proposed) > BATCH:
+            return {"awaiting": waiting}
+        if waiting:
+            return {"awaiting": waiting, "phase": "awaiting_approval"}
+        return {"awaiting": [], "phase": "admitted", "stop_reason": "admitted"}
+
+    def approval(state: GraphState) -> dict[str, Any]:
+        # Durable pause. Only task references go into the interrupt payload. Code
+        # before this line runs again on resume, so it must stay side-effect free.
+        interrupt({"awaiting": list(state.get("awaiting", []))})
+        org, actor, engagement, run = _ids(state)
+        with tenant_transaction(engine, actor, org) as (connection, member):
+            require_open_run(connection, engagement, run)
+            for task in state.get("awaiting", []):
+                resume_after_approval(
+                    connection,
+                    org_id=org,
+                    actor=actor,
+                    role=member.role,
+                    task_id=UUID(task),
+                )
+            waiting = awaiting(connection, run)
+        if waiting:
+            return {"awaiting": waiting}
+        return {"awaiting": [], "phase": "admitted", "stop_reason": "admitted"}
 
     def route(state: GraphState) -> str:
-        return END if state.get("stop_reason") else "generate"
+        if state.get("stop_reason"):
+            return END
+        phase = state.get("phase")
+        if phase == "awaiting_approval":
+            return "approval"
+        return "admit" if phase == "admit" else "generate"
 
     graph = StateGraph(GraphState)
     graph.add_node("load", guarded(load))
     graph.add_node("generate", guarded(generate))
+    graph.add_node("admit", guarded(admit))
+    graph.add_node("approval", guarded(approval))
     graph.set_entry_point("load")
-    graph.add_conditional_edges("load", route, {"generate": "generate", END: END})
-    graph.add_conditional_edges("generate", route, {"generate": "generate", END: END})
+    targets: dict[Hashable, str] = {
+        "generate": "generate",
+        "admit": "admit",
+        "approval": "approval",
+        END: END,
+    }
+    for node in ("load", "generate", "admit", "approval"):
+        graph.add_conditional_edges(node, route, targets)
     return graph
 
 
@@ -154,8 +226,12 @@ def coordinate(
     run_id: UUID,
     catalog: Callable[[], LoadedCatalog] = load_catalog,
     max_steps: int = MAX_STEPS,
+    resume_approvals: bool = False,
 ) -> GraphState:
-    """Start the run's graph, or resume it from its last checkpoint."""
+    """Start the run's graph, or continue it from its last checkpoint.
+
+    A run paused for approvals stays paused (its state is returned with phase
+    `awaiting_approval`) until called with `resume_approvals=True`."""
     refuse_external_tracing()
     config: Any = {
         "configurable": {"thread_id": thread_id(org_id, run_id)},
@@ -186,10 +262,15 @@ def coordinate(
                 }
             )
             result = app.invoke(start, config, durability="sync")
+        elif any(task.interrupts for task in snapshot.tasks):
+            if not resume_approvals:
+                return checked(snapshot.values)
+            result = app.invoke(Command(resume=True), config, durability="sync")
         elif snapshot.next:
             result = app.invoke(None, config, durability="sync")
         else:
             result = snapshot.values
+        result = {k: v for k, v in result.items() if k != "__interrupt__"}
         return checked(result)
     finally:
         raw.invalidate()

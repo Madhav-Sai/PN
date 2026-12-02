@@ -53,6 +53,7 @@ from packages.database.approvals import (
     ApprovalRejected,
     ApprovalRejection,
     consume_approval,
+    decide_approval,
     get_approval,
     request_approval,
 )
@@ -144,7 +145,11 @@ from packages.database.runs import (
 )
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.suggestions import evidence_context, record_suggestion
-from packages.database.task_policy import check_task_policy, requeue_task
+from packages.database.task_policy import (
+    check_task_policy,
+    requeue_task,
+    resume_after_approval,
+)
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.database.usage import record_usage
 from packages.domain.advisories import Basis, load_advisories
@@ -7834,11 +7839,16 @@ def test_coordinator_checkpoints_references_only_and_isolates_tenants(
     run = new_run(organizations, engagement)
     monkeypatch.setattr("packages.agent.coordinator.BATCH", 5)
     final = coordinate_run(organizations, engagement, run)
-    assert final["stop_reason"] == "planned" and final["phase"] == "planned"
+    assert final["stop_reason"] == "admitted" and final["phase"] == "admitted"
     assert len(final["task_ids"]) == 12 and final["scope_revision"] == 1
-    assert final["steps"] == 4  # load + three batches of at most five
+    # load + three generate batches + three admit batches, at most five each
+    assert final["steps"] == 7
     with as_member(organizations, "lead") as (connection, _):
         assert connection.scalar(select(Run.state).where(Run.id == run)) == "running"
+        queued = set(
+            connection.execute(select(Task.state).where(Task.run_id == run)).scalars()
+        )
+        assert queued == {"queued"}
         stored = set(
             connection.execute(select(Task.id).where(Task.run_id == run)).scalars()
         )
@@ -7930,8 +7940,8 @@ c.coordinate(create_engine(os.environ["PN_RUNTIME_URL"]), org_id=org, actor=acto
     with as_member(organizations, "lead") as (connection, _):
         assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 5
     final = coordinate_run(organizations, engagement, run)
-    assert final["stop_reason"] == "planned" and len(final["task_ids"]) == 12
-    assert final["steps"] == 4  # the crashed step left no checkpoint
+    assert final["stop_reason"] == "admitted" and len(final["task_ids"]) == 12
+    assert final["steps"] == 7  # the crashed step left no checkpoint
     with as_member(organizations, "lead") as (connection, _):
         assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 12
         started = connection.scalar(
@@ -8209,3 +8219,305 @@ def test_scope_change_after_queueing_blocks_workers_and_requeue_rechecks(
         )
     with alpha.begin() as connection:
         assert leases.acquire(connection, third, ttl=60) is None
+
+
+# --- M5-09 durable approvals for tasks -----------------------------------------
+
+
+@pytest.fixture
+def report_needs_approval(monkeypatch):
+    from dataclasses import replace
+    from types import MappingProxyType
+
+    from packages.domain import policy as policy_module
+
+    rules = dict(policy_module.RULES)
+    rules[policy_module.Action.DRAFT_REPORT] = replace(
+        rules[policy_module.Action.DRAFT_REPORT], approval=True
+    )
+    monkeypatch.setattr(policy_module, "RULES", MappingProxyType(rules))
+
+
+def approval_of(connection, task):
+    return connection.scalar(select(Task.approval_id).where(Task.id == task))
+
+
+def decide_as(organizations, role, approval_id, grant):
+    with as_member(organizations, role) as (connection, _):
+        return decide_approval(
+            connection,
+            approval_id=approval_id,
+            decider=organizations.people[role],
+            grant=grant,
+            reason="reviewed the synthetic request",
+        )
+
+
+def resume(connection, organizations, task, person="lead"):
+    return resume_after_approval(
+        connection,
+        org_id=organizations.org,
+        actor=organizations.people[person],
+        role=MembershipRole(person),
+        task_id=task,
+    )
+
+
+def test_approval_gated_tasks_resume_only_with_exact_scope_and_input(
+    organizations, report_needs_approval
+):
+    engagement = plain_engagement(organizations, "approvals")
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="approvals",
+        )
+        tasks = {
+            key: propose(
+                connection, organizations, engagement, run, {"k": key}, "draft_report"
+            )
+            for key in ("ok", "stale", "rejected", "expired", "changed")
+        }
+        for task in tasks.values():
+            decision = policy(connection, organizations, task)
+            assert decision.state is TaskState.AWAITING_APPROVAL
+            assert decision.outcome.value == "require_approval"
+        approvals = {key: approval_of(connection, task) for key, task in tasks.items()}
+        assert all(approvals.values()) and len(set(approvals.values())) == 5
+        # Nothing happens while the approval is pending.
+        pending = resume(connection, organizations, tasks["ok"])
+        assert pending.state is TaskState.AWAITING_APPROVAL
+
+    # The requester cannot approve their own request.
+    assert decide_as(organizations, "lead", approvals["ok"], True) is None
+    for key in ("ok", "stale", "expired", "changed"):
+        assert decide_as(organizations, "reviewer", approvals[key], True) is not None
+    assert (
+        decide_as(organizations, "reviewer", approvals["rejected"], False) is not None
+    )
+
+    with as_member(organizations, "lead") as (connection, _):
+        # A granted approval alone is not enough: it must be consumed by the resume.
+        version = connection.scalar(select(Task.version).where(Task.id == tasks["ok"]))
+        connection.execute(
+            insert(TaskPolicyDecision).values(
+                org_id=organizations.org,
+                engagement_id=engagement,
+                task_id=tasks["ok"],
+                task_version=version,
+                stage="queue",
+                outcome="allow",
+                policy_version="forged",
+                scope_revision=1,
+                decided_by=organizations.people["lead"],
+            )
+        )
+        with pytest.raises(TransitionRejected):
+            move_task(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                task_id=tasks["ok"],
+                to=TaskState.QUEUED,
+                reason="skip approval",
+                expected_version=version,
+                scope_revision=1,
+            )
+        # Only the requester resumes.
+        with pytest.raises(TransitionRejected, match="approval_wrong_requester"):
+            resume(connection, organizations, tasks["ok"], "analyst")
+    with as_member(organizations, "lead") as (connection, _):
+        resumed = resume(connection, organizations, tasks["ok"])
+        assert resumed.state is TaskState.QUEUED and resumed.scope_revision == 1
+        assert get_approval(connection, approvals["ok"]).status.value == "consumed"
+        refused = resume(connection, organizations, tasks["rejected"])
+        assert refused.state is TaskState.REJECTED
+        assert refused.reasons == ("approval_rejected",)
+    with organizations.admin.begin() as connection:
+        # Simulate time passing and the task's input changing (bypassing guards).
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(
+            update(Approval)
+            .where(Approval.id == approvals["expired"])
+            .values(
+                requested_at=func.now() - timedelta(hours=3),
+                decided_at=func.now() - timedelta(hours=2),
+                expires_at=func.now() - timedelta(hours=1),
+            )
+        )
+        connection.execute(
+            update(Task).where(Task.id == tasks["changed"]).values(input_hash="f" * 64)
+        )
+    with as_member(organizations, "lead") as (connection, _):
+        assert (
+            resume(connection, organizations, tasks["expired"]).state
+            is TaskState.EXPIRED
+        )
+        changed = resume(connection, organizations, tasks["changed"])
+        assert changed.state is TaskState.REJECTED
+        assert "approval_input_changed" in changed.reasons[0]
+        assert get_approval(connection, approvals["changed"]).status.value == "granted"
+
+    # The scope changes while the approval waits: the old approval is not carried over.
+    approve_plain_scope(organizations, engagement, 2)
+    with as_member(organizations, "lead") as (connection, _):
+        # Even consuming the old approval by hand in the same transaction, with a
+        # forged allow for the new revision, cannot queue the task: the approval was
+        # for revision 1.
+        savepoint = connection.begin_nested()
+        version = connection.scalar(
+            select(Task.version).where(Task.id == tasks["stale"])
+        )
+        connection.execute(
+            update(Approval)
+            .where(Approval.id == approvals["stale"])
+            .values(status="consumed", consumed_at=func.now())
+        )
+        connection.execute(
+            insert(TaskPolicyDecision).values(
+                org_id=organizations.org,
+                engagement_id=engagement,
+                task_id=tasks["stale"],
+                task_version=version,
+                stage="queue",
+                outcome="allow",
+                policy_version="forged",
+                scope_revision=2,
+                decided_by=organizations.people["lead"],
+            )
+        )
+        with pytest.raises(TransitionRejected):
+            move_task(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                task_id=tasks["stale"],
+                to=TaskState.QUEUED,
+                reason="carry approval over",
+                expected_version=version,
+                scope_revision=2,
+            )
+        savepoint.rollback()
+    with as_member(organizations, "lead") as (connection, _):
+        stale = resume(connection, organizations, tasks["stale"])
+        assert stale.state is TaskState.BLOCKED
+        assert "approval_stale_scope" in stale.reasons[0]
+        assert get_approval(connection, approvals["stale"]).status.value == "granted"
+        again = policy(connection, organizations, tasks["stale"])
+        assert again.state is TaskState.AWAITING_APPROVAL
+        fresh = approval_of(connection, tasks["stale"])
+        assert fresh != approvals["stale"]
+    assert decide_as(organizations, "reviewer", fresh, True) is not None
+    with as_member(organizations, "lead") as (connection, _):
+        done = resume(connection, organizations, tasks["stale"])
+        assert done.state is TaskState.QUEUED and done.scope_revision == 2
+
+
+@pytest.fixture
+def inventory_needs_approval(monkeypatch):
+    from dataclasses import replace
+    from types import MappingProxyType
+
+    from packages.domain import policy as policy_module
+
+    rules = dict(policy_module.RULES)
+    rules[policy_module.Action.REVIEW_INVENTORY] = replace(
+        rules[policy_module.Action.REVIEW_INVENTORY], approval=True
+    )
+    monkeypatch.setattr(policy_module, "RULES", MappingProxyType(rules))
+
+
+def test_coordinator_pauses_durably_for_approvals_and_rechecks_on_resume(
+    upload_client, organizations, artifact_store, inventory_needs_approval
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "graph-approve")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    paused = coordinate_run(organizations, engagement, run)
+    assert paused["stop_reason"] is None and paused["phase"] == "awaiting_approval"
+    waiting = [UUID(t) for t in paused["awaiting"]]
+    assert waiting
+    with as_member(organizations, "lead") as (connection, _):
+        states = dict(
+            connection.execute(
+                select(Task.id, Task.state).where(Task.run_id == run)
+            ).all()
+        )
+        types = dict(
+            connection.execute(
+                select(Task.id, Task.task_type).where(Task.run_id == run)
+            ).all()
+        )
+        approvals = {task: approval_of(connection, task) for task in waiting}
+    assert {types[t] for t in waiting} == {"review_inventory"}
+    assert {s for t, s in states.items() if t not in waiting} == {"queued"}
+    # Calling again without a resume leaves the run paused and changes nothing.
+    assert coordinate_run(organizations, engagement, run) == paused
+    # The pause is in the checkpoint as references only.
+    assert "192.0.2.10" not in repr(checkpoint_dump(organizations, run))
+
+    rejected, *granted = waiting
+    assert decide_as(organizations, "reviewer", approvals[rejected], False)
+    for task in granted:
+        assert decide_as(organizations, "reviewer", approvals[task], True)
+    # A fresh call (as after a restart) resumes from the durable interrupt.
+    final = coordinate_run(organizations, engagement, run, resume_approvals=True)
+    assert final["stop_reason"] == "admitted" and final["awaiting"] == []
+    with as_member(organizations, "lead") as (connection, _):
+        after = dict(
+            connection.execute(
+                select(Task.id, Task.state).where(Task.id.in_(waiting))
+            ).all()
+        )
+    assert after[rejected] == "rejected"
+    assert {after[t] for t in granted} == {"queued"}
+
+
+def test_coordinator_resume_with_pending_approvals_stays_paused(
+    upload_client, organizations, artifact_store, inventory_needs_approval
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "graph-pending")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    paused = coordinate_run(organizations, engagement, run)
+    again = coordinate_run(organizations, engagement, run, resume_approvals=True)
+    assert again["phase"] == "awaiting_approval" and again["stop_reason"] is None
+    assert again["awaiting"] == paused["awaiting"]
+    # A new scope revision while waiting: granted approvals are not carried over.
+    with as_member(organizations, "lead") as (connection, _):
+        approvals = [approval_of(connection, UUID(t)) for t in again["awaiting"]]
+    for approval in approvals:
+        assert decide_as(organizations, "reviewer", approval, True)
+    headers = draft_session(upload_client, organizations, "lead")
+    revision = upload_client.post(
+        f"/v1/engagements/{engagement}/scope-revisions",
+        json={
+            "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+            "emergency_contact": "Synthetic lead",
+            "starts_at": iso(datetime.now(UTC) - timedelta(hours=1)),
+            "expires_at": iso(datetime.now(UTC) + timedelta(days=1)),
+            "targets": list(SCOPE_TARGETS),
+            "exclusions": list(SCOPE_EXCLUSIONS),
+            "allowed_activities": ["evidence_import", "local_analysis"],
+            "retention_days": 14,
+        },
+        headers={**headers, "Idempotency-Key": "graph-pending-revision-2"},
+    )
+    assert revision.status_code == 201, revision.text
+    assert (
+        decide(upload_client, headers, revision.json(), "approval").status_code == 200
+    )
+    final = coordinate_run(organizations, engagement, run, resume_approvals=True)
+    assert final["stop_reason"] == "admitted"
+    with as_member(organizations, "lead") as (connection, _):
+        states = set(
+            connection.execute(
+                select(Task.state).where(
+                    Task.id.in_([UUID(t) for t in again["awaiting"]])
+                )
+            ).scalars()
+        )
+    assert states == {"blocked"}

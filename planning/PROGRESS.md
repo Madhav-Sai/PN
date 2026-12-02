@@ -1029,3 +1029,54 @@ A separate review agent worked on a snapshot of d6b8348 and did not edit the rep
 - `awaiting_approval` is reachable only for task types that require approval. None of the current review types do.
 
 **Next.** M5-09.
+
+## M5-09 Durable approval interrupt/resume — Verified, awaiting review (2026-12-02)
+
+**Requesting an approval.** When policy returns `require_approval`, `check_task_policy` creates a one-time approval. It is bound to:
+- the task ID, type and input hash;
+- the scope revision in force.
+
+The task waits in `awaiting_approval`, with `approval_id` and the revision pinned.
+
+**Resuming.** `resume_after_approval` re-evaluates policy with `approved=True`. It consumes the approval only if the exact input and the scope revision in force still match. Each other case ends as follows:
+
+| Case | Result |
+|---|---|
+| Approval still pending | No change |
+| Approval rejected | Task `rejected` |
+| Approval expired | Task `expired` |
+| Scope changed or stopped | Task `blocked`; the approval stays unused; a fresh policy check asks for a new approval |
+| Input changed | Task `rejected` |
+| Someone other than the requester resumes | Refused |
+
+**Database enforcement.** Migration `0042_task_approvals`: leaving `awaiting_approval` for `queued` requires that the bound approval was granted for this task type and the pinned revision, and consumed in the same transaction. A forged decision, an unconsumed approval, or an approval carried to a new revision is refused.
+
+**Coordinator.**
+- New `admit` node: policy check for each proposed task, in batches.
+- New `approval` node: a LangGraph `interrupt()` whose payload is references only.
+- A paused run stays paused across calls and restarts until `coordinate(..., resume_approvals=True)`.
+
+**Tests.** Approval paths at the database level; a coordinator pause, then resume in a fresh call; resume while approvals are still pending; a scope change while waiting, which blocks.
+
+**Mutation checks.** 7 detected, including the database guard's revision match and the rejected path.
+
+**Commands.** `scripts/check.sh` 564 passed; `scripts/check-db.sh -q` 153 passed.
+
+## Independent review of M5-04..M5-08, M2-08 fix, M5-03 fix (2026-12-02)
+
+**Verdicts:**
+- M5-03 fix: accepted.
+- M5-05 and M5-06: accepted with low notes.
+- M5-04, M2-08 fix, M5-07 and M5-08: changes requested.
+
+**Findings (fixes follow):**
+1. The runtime role could insert its own `allow` decision and queue an out-of-scope task. The claim "code that skips policy cannot queue" was false.
+2. A coordinator resume ran as the actor stored in the checkpoint, not the caller, and did not check the caller's membership.
+3. A ScanRunner report with no outcome line still imported as complete.
+4. `task_scope_valid` was executable by PUBLIC, which leaked scope state across tenants.
+5. `finish_lease(evidence_collected)` could close a task with no result.
+6. The checkpoint deserializer was permissive.
+7. Concurrency races on the model-task cap and dedup.
+8. Role was trusted from the caller.
+9. Lock order between worker calls and cancellation.
+10. Minor: FORCE row security on `task_results`, an incomplete `task_ids` after a replay, and terminal `scope_changed` runs.

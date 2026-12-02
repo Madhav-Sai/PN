@@ -29,6 +29,7 @@ class GraphState(TypedDict, total=False):
     catalog_sha256: str
     scope_revision: int | None
     task_ids: list[str]
+    awaiting: list[str]
     steps: int
     phase: str
     stop_reason: str | None
@@ -46,6 +47,7 @@ class CheckedState(BaseModel):
     catalog_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     scope_revision: Annotated[int, Field(ge=1)] | None = None
     task_ids: Annotated[list[Ref], Field(max_length=MAX_TASK_REFS)] = []
+    awaiting: Annotated[list[Ref], Field(max_length=MAX_TASK_REFS)] = []
     steps: Annotated[int, Field(ge=0, le=1_000)] = 0
     phase: Code = "load"
     stop_reason: Code | None = None

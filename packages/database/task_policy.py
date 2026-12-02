@@ -9,18 +9,36 @@ recorded in `task_policy_decisions`, and the database refuses `queued` unless an
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import insert, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.engine import Connection, Row
 
+from packages.database.approvals import (
+    ApprovalRejected,
+    ApprovalRejection,
+    consume_approval,
+    get_approval,
+    request_approval,
+)
 from packages.database.controls import global_stop_active
 from packages.database.models import Asset, Task, TaskPolicyDecision
 from packages.database.runs import TransitionRejected, move_task
-from packages.database.scope_authorization import ScopeDenied, authorized_scope
-from packages.domain.identity import MembershipRole, OrganizationId, UserId
+from packages.database.scope_authorization import (
+    AuthorizedScope,
+    ScopeDenied,
+    authorized_scope,
+)
+from packages.domain.identity import (
+    ApprovalStatus,
+    MembershipRole,
+    OrganizationId,
+    UserId,
+)
 from packages.domain.policy import (
+    Action,
     Decision,
     Outcome,
     PolicyRequest,
@@ -40,6 +58,18 @@ PERMANENT = frozenset(
         Reason.TENANT_MISMATCH,
     }
 )
+
+
+APPROVAL_LIFETIME = timedelta(hours=24)
+
+
+def approval_inputs(task: Row[Any]) -> dict[str, object]:
+    """What an approval is bound to: this task, its type and its exact input."""
+    return {
+        "task_id": str(task.id),
+        "task_type": task.task_type,
+        "input_hash": task.input_hash,
+    }
 
 
 @dataclass(frozen=True)
@@ -72,10 +102,12 @@ def _evaluate(
     org_id: OrganizationId,
     role: MembershipRole,
     task: Row[Any],
-) -> tuple[Decision, list[str], int | None]:
+    approved: bool = False,
+) -> tuple[Decision, list[str], AuthorizedScope | None]:
     engagement_id = task.engagement_id
     extra: list[str] = []
     scope: ScopeContext | None = None
+    authorized: AuthorizedScope | None = None
     try:
         authorized = authorized_scope(connection, engagement_id, lock=True)
     except ScopeDenied as denied:
@@ -102,11 +134,12 @@ def _evaluate(
             engagement_org_id=task.org_id,
             engagement_id=engagement_id,
             targets=tuple(sorted(found.values())),
+            approved=approved,
         ),
         scope,
         global_stop=global_stop_active(connection),
     )
-    return decision, extra, scope.revision if scope else None
+    return decision, extra, authorized
 
 
 def _record(
@@ -156,8 +189,10 @@ def _decide(
                 Task.engagement_id,
                 Task.task_type,
                 Task.input,
+                Task.input_hash,
                 Task.state,
                 Task.version,
+                Task.approval_id,
             )
             .where(Task.id == task_id)
             .with_for_update()
@@ -178,9 +213,10 @@ def _decide(
             reason=f"{stage} policy check",
             expected_version=version,
         )
-    decision, extra, revision = _evaluate(
+    decision, extra, authorized = _evaluate(
         connection, org_id=org_id, role=role, task=task
     )
+    revision = authorized.revision if authorized else None
     outcome = Outcome.DENY if extra else decision.outcome
     reasons = tuple([reason.value for reason in decision.reasons] + extra)
     if outcome is Outcome.ALLOW:
@@ -208,7 +244,21 @@ def _decide(
         target is TaskState.AWAITING_APPROVAL
         and task.state == TaskState.FAILED_RETRYABLE
     ):
-        target = TaskState.FAILED_FINAL  # Approval flow for retries arrives in M5-09.
+        target = TaskState.FAILED_FINAL  # A retry never waits for a new approval.
+    approval_id = None
+    if target is TaskState.AWAITING_APPROVAL:
+        assert authorized is not None
+        approval_id = request_approval(
+            connection,
+            org_id=org_id,
+            requester=actor,
+            scope=authorized,
+            action=Action(task.task_type),
+            inputs=approval_inputs(task),
+            summary=f"{task.task_type} task {task.id}",
+            lifetime=APPROVAL_LIFETIME,
+            idempotency_key=f"task:{task.id}:{version}",
+        ).id
     move_task(
         connection,
         org_id=org_id,
@@ -219,7 +269,10 @@ def _decide(
         if reasons
         else f"policy {outcome.value}",
         expected_version=version,
-        scope_revision=revision if target is TaskState.QUEUED else None,
+        scope_revision=revision
+        if target in (TaskState.QUEUED, TaskState.AWAITING_APPROVAL)
+        else None,
+        approval_id=approval_id,
     )
     return TaskDecision(target, outcome, reasons, revision)
 
@@ -264,3 +317,117 @@ def requeue_task(
         allowed_from=frozenset({TaskState.FAILED_RETRYABLE}),
         stage="queue",
     )
+
+
+def resume_after_approval(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    actor: UserId,
+    role: MembershipRole,
+    task_id: UUID,
+) -> TaskDecision:
+    """Approval boundary. Re-evaluates policy and consumes the task's approval only if
+    the exact input and the scope revision in force still match what was approved.
+
+    Pending: no change. Rejected: rejected. Expired: expired. Granted but the scope,
+    stop state or input changed: blocked or rejected, and the approval stays unused.
+    """
+    task = cast(
+        "Row[Any] | None",
+        connection.execute(
+            select(
+                Task.id,
+                Task.org_id,
+                Task.engagement_id,
+                Task.task_type,
+                Task.input,
+                Task.input_hash,
+                Task.state,
+                Task.version,
+                Task.approval_id,
+            )
+            .where(Task.id == task_id)
+            .with_for_update()
+        ).one_or_none(),
+    )
+    if task is None:
+        raise TransitionRejected("task_unavailable")
+    if task.state != TaskState.AWAITING_APPROVAL or task.approval_id is None:
+        raise TransitionRejected(f"not_awaiting_approval:{task.state}")
+    approval = get_approval(connection, task.approval_id)
+    if approval is None:
+        raise TransitionRejected("approval_unavailable")
+    now = connection.execute(select(func.now())).scalar_one()
+
+    def move(to: TaskState, reason: str, revision: int | None = None) -> TaskDecision:
+        move_task(
+            connection,
+            org_id=org_id,
+            actor=actor,
+            task_id=task_id,
+            to=to,
+            reason=reason[:500],
+            expected_version=task.version,
+            scope_revision=revision,
+        )
+        outcome = Outcome.ALLOW if to is TaskState.QUEUED else Outcome.DENY
+        return TaskDecision(to, outcome, (reason,), revision)
+
+    if approval.status is ApprovalStatus.PENDING:
+        if approval.expires_at <= now:
+            return move(TaskState.EXPIRED, ApprovalRejection.EXPIRED.value)
+        return TaskDecision(
+            TaskState.AWAITING_APPROVAL,
+            Outcome.REQUIRE_APPROVAL,
+            ("approval_pending",),
+            None,
+        )
+    if approval.status is ApprovalStatus.REJECTED:
+        return move(TaskState.REJECTED, "approval_rejected")
+    if approval.status is not ApprovalStatus.GRANTED:
+        return move(TaskState.REJECTED, ApprovalRejection.REPLAYED.value)
+    if approval.expires_at <= now:
+        return move(TaskState.EXPIRED, ApprovalRejection.EXPIRED.value)
+    if approval.requested_by != actor:
+        raise TransitionRejected(ApprovalRejection.WRONG_REQUESTER.value)
+
+    decision, extra, authorized = _evaluate(
+        connection, org_id=org_id, role=role, task=task, approved=True
+    )
+    reasons = tuple([reason.value for reason in decision.reasons] + extra)
+    allowed = decision.outcome is Outcome.ALLOW and not extra and authorized is not None
+    if allowed:
+        assert authorized is not None
+        try:
+            consume_approval(
+                connection,
+                approval_id=approval.id,
+                actor=actor,
+                action=Action(task.task_type),
+                inputs=approval_inputs(task),
+                scope=authorized,
+            )
+        except ApprovalRejected as rejected:
+            allowed, reasons = False, (rejected.reason.value,)
+    _record(
+        connection,
+        task=task,
+        task_version=task.version,
+        stage="queue",
+        outcome=Outcome.ALLOW if allowed else Outcome.DENY,
+        reasons=reasons,
+        policy_version=decision.policy_version,
+        scope_revision=authorized.revision if authorized else None,
+        actor=actor,
+    )
+    if allowed:
+        assert authorized is not None
+        return move(TaskState.QUEUED, "approved and rechecked", authorized.revision)
+    if set(decision.reasons) & PERMANENT or reasons == (
+        ApprovalRejection.INPUT_CHANGED.value,
+    ):
+        return move(
+            TaskState.REJECTED, "policy deny after approval: " + ", ".join(reasons)
+        )
+    return move(TaskState.BLOCKED, "policy deny after approval: " + ", ".join(reasons))
