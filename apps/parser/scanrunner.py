@@ -8,8 +8,14 @@ a run was interrupted, `unaccounted.txt`. This parser reads only those files:
 * every top-level `*.xml` is parsed with the hardened Nmap XML parser;
 * the latest outcome per target follows ScanRunner's own rule (latest timestamp wins;
   ties go to completed > skipped > no_ping > failed);
-* the import is complete only if every XML recorded a successful end, no target's
-  latest outcome is `failed`, and `unaccounted.txt` lists nothing.
+* a report that ends early or is not well-formed XML (an Nmap killed mid-scan, for
+  example by ScanRunner's skip key) is excluded and makes the import incomplete;
+  hostile XML constructs and size limits still refuse the whole archive;
+* the import is complete only if: outcome logs exist; every report parsed and
+  recorded a successful end; no target's latest outcome is `failed`; every target
+  whose latest outcome is completed or skipped has its report; every target in
+  `tab-manifest.txt` has an outcome; and `unaccounted.txt` lists no target that
+  lacks a later completed or skipped outcome (ScanRunner never clears that file).
 
 NetExec tables, inventories, HTML and console logs are ignored. The archive is
 untrusted: sizes are measured while decompressing, ratios and entry counts are capped,
@@ -153,6 +159,28 @@ def _targets(data: bytes, index: int) -> list[str]:
     return targets
 
 
+def _manifest(data: bytes, index: int) -> list[str]:
+    """Targets from `tab-manifest.txt` (`tab_N<TAB>folder<TAB>t1,t2,...`)."""
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        raise _fail("invalid_log", index) from None
+    targets: set[str] = set()
+    for line in lines:
+        fields = line.split("\t")
+        if len(fields) < 3:
+            continue
+        targets.update(part.strip() for part in fields[-1].split(",") if part.strip())
+    if not all(TARGET.fullmatch(target) for target in targets):
+        raise _fail("invalid_target", index)
+    return sorted(targets)
+
+
+def _report_name(target: str) -> str:
+    """ScanRunner's sanitize_filename: ':' and '/' become '_'."""
+    return target.replace(":", "_").replace("/", "_") + ".xml"
+
+
 def parse(data: bytes) -> object:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -162,6 +190,8 @@ def parse(data: bytes) -> object:
     reports: list[tuple[str, int, dict[str, Any]]] = []
     logged: dict[str, list[tuple[datetime, str]]] = {}
     unaccounted: list[str] = []
+    planned: list[str] = []
+    broken: list[str] = []
     seen_names: set[str] = set()
     with archive:
         for index, name, info in _entries(archive):
@@ -178,6 +208,9 @@ def parse(data: bytes) -> object:
                     try:
                         parsed = nmap_xml.parse(report)
                     except ParseError as error:
+                        if str(error) == "invalid_xml":
+                            broken.append(name)
+                            continue
                         raise _fail(f"report_{error}", index) from None
                     assert isinstance(parsed, dict)
                     reports.append((name, index, parsed))
@@ -185,9 +218,11 @@ def parse(data: bytes) -> object:
                     logged[LOGS[name]] = _log(budget.read(archive, info, index), index)
                 elif name == "unaccounted.txt":
                     unaccounted = _targets(budget.read(archive, info, index), index)
+                elif name == "tab-manifest.txt":
+                    planned = _manifest(budget.read(archive, info, index), index)
             except (zipfile.BadZipFile, EOFError, OSError, RuntimeError):
                 raise _fail("corrupt_entry", index) from None
-    if not reports:
+    if not reports and not broken:
         raise _fail("no_nmap_reports")
 
     # Latest outcome per target, using ScanRunner's own tie-break order.
@@ -224,7 +259,22 @@ def parse(data: bytes) -> object:
             observations.append({**item, "locator": f"{name}{item['locator']}"[:256]})
     observations.sort(key=lambda item: item["observation_id"])
 
-    reports_complete = all(parsed["complete"] for _, _, parsed in reports)
+    present = {name for name, _, _ in reports} | set(broken)
+    missing = sorted(
+        target
+        for target, outcome in outcomes.items()
+        if outcome in ("completed", "skipped") and _report_name(target) not in present
+    )
+    unlogged = sorted(target for target in planned if target not in outcomes)
+    # unaccounted.txt only grows; a target later completed or skipped is accounted for.
+    open_targets = sorted(
+        target
+        for target in unaccounted
+        if outcomes.get(target) not in ("completed", "skipped")
+    )
+    reports_complete = not broken and all(
+        parsed["complete"] for _, _, parsed in reports
+    )
     body = {
         "format": FORMAT,
         "schema_version": 1,
@@ -232,17 +282,26 @@ def parse(data: bytes) -> object:
         "nmap_versions": sorted(
             {parsed["scanner_version"] for _, _, parsed in reports}
         ),
-        "complete": reports_complete and not failed and not unaccounted,
+        "complete": bool(outcomes)
+        and reports_complete
+        and not failed
+        and not missing
+        and not unlogged
+        and not open_targets,
         "input_sha256": hashlib.sha256(data).hexdigest(),
         "run": {
-            "reports": len(reports),
+            "reports": len(reports) + len(broken),
             "reports_complete": reports_complete,
             "outcomes": {
                 name: sum(1 for value in outcomes.values() if value == name)
                 for name, _ in OUTCOME_LOGS
             },
             "failed_targets": failed[:500],
-            "unaccounted_targets": unaccounted[:500],
+            "unaccounted_targets": open_targets[:500],
+            "missing_reports": missing[:500],
+            "unlogged_targets": unlogged[:500],
+            "invalid_reports": sorted(broken)[:500],
+            "outcome_logs_present": bool(outcomes),
             "report_sha256": {
                 name: parsed["input_sha256"] for name, _, parsed in reports
             },

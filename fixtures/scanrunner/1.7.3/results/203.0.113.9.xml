@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Synthetic ScanRunner per-target Nmap output (retried target, host down). Documentation addresses only. -->
+<nmaprun scanner="nmap" args="nmap -sV -oN 203.0.113.9.txt -oX 203.0.113.9.xml 203.0.113.9" start="1768471380" version="7.95" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="1000" services="1-1000"/>
+<runstats><finished time="1768471410" exit="success"/><hosts up="0" down="1" total="1"/></runstats>
+</nmaprun>

@@ -135,7 +135,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M2-08 — Implement ScanRunner import if verified**
   - Dependency: M2-07
   - Acceptance: Versioned fixture passes; otherwise explicitly mark blocked.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M2-09 — Normalize scoped assets and aliases**
   - Dependency: M2-08

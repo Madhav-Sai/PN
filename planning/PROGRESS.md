@@ -869,3 +869,19 @@ A separate review agent worked on a snapshot of d6b8348 and did not edit the rep
 - **Commands:** `scripts/check.sh` 530 passed; `scripts/check-db.sh -q` 142 passed.
 - **Limitation:** a stopped or paused *run* (as opposed to an engagement) does not yet halt leases. This is to be decided with the M5 kill-switch tasks.
 - **Next:** fix the M2-08 completeness findings, then M5-05.
+
+## M2-08 review fix — ScanRunner completeness (2026-12-02)
+
+- An import is now marked incomplete when any of these hold:
+  - no outcome logs are present;
+  - a target whose latest outcome is completed or skipped has no report (`sanitize_filename(target).xml`);
+  - a `tab-manifest.txt` target never logged an outcome;
+  - a report is truncated or not well-formed XML.
+- A truncated or ill-formed report is listed under `invalid_reports` and its hosts are excluded. Hostile constructs and limits still refuse the archive.
+- `unaccounted.txt` entries that have a later completed or skipped outcome are ignored, because ScanRunner never clears that file.
+- The run summary now carries `missing_reports`, `unlogged_targets`, `invalid_reports` and `outcome_logs_present`.
+- The fixture itself had the gap: `203.0.113.9` was completed with no report. It now has a host-down report, and the pinned zip SHA-256 is `810b050f…`.
+- Tests: 6 new. Removing any of the 7 rules (logs required, missing report, unlogged target, broken report, stale unaccounted, truncation tolerance, filename sanitising) fails a test.
+- Commands: `scripts/check.sh` 536 passed; `scripts/check-db.sh -q` 142 passed.
+- Not verified: that the XML an Nmap leaves after SIGTERM is exactly the truncated form tested here. It is handled either way: unclosed XML is excluded, and a cleanly closed XML without a success end is marked incomplete.
+- Next: M5-05.

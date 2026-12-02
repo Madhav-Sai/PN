@@ -81,6 +81,17 @@ def test_same_results_without_the_top_folder_parse_identically():
             .read_bytes()
             .replace(b'exit="success"', b'exit="error"')
         },
+        # A completed target whose report is missing from the archive.
+        {"192.0.2.10.xml": None},
+        # No outcome logs at all (a hard-killed run or a partial zip).
+        {
+            "completed.txt": None,
+            "failed.txt": None,
+            "not-pingip.txt": None,
+            "retried.txt": None,
+        },
+        # Multi-tab run: a planned target never logged an outcome.
+        {"tab-manifest.txt": b"tab_1\t/home/x/results\t192.0.2.10,192.0.2.99\n"},
     ],
 )
 def test_interrupted_failed_or_unfinished_runs_are_incomplete(changes):
@@ -184,3 +195,37 @@ def test_duplicate_entries_are_refused():
             archive.writestr("a.xml", b"<x/>")
     with pytest.raises(ParseError, match="duplicate_entry"):
         scanrunner.parse(buffer.getvalue())
+
+
+def test_truncated_report_is_excluded_and_marks_the_import_incomplete():
+    report = (RESULTS / "192.0.2.10.xml").read_bytes()
+    cut = report[: report.index(b"<runstats")]
+    output = scanrunner.parse(bundle(files(**{"192.0.2.10.xml": cut})))
+    ParsedImport.model_validate(output)
+    assert output["complete"] is False
+    assert output["run"]["invalid_reports"] == ["192.0.2.10.xml"]
+    # The cut report is not mistaken for a missing one, and its hosts are excluded.
+    assert output["run"]["missing_reports"] == []
+    assert "192.0.2.10" not in [h["address"] for h in output["hosts"]]
+    only = scanrunner.parse(bundle({"192.0.2.10.xml": cut}))
+    assert only["complete"] is False and only["hosts"] == []
+
+
+def test_resumed_run_with_stale_unaccounted_entries_is_complete():
+    stale = b"203.0.113.9\n192.0.2.10\n"
+    output = scanrunner.parse(bundle(files(**{"unaccounted.txt": stale})))
+    assert output["complete"] is True
+    assert output["run"]["unaccounted_targets"] == []
+    still_open = scanrunner.parse(
+        bundle(files(**{"unaccounted.txt": b"192.0.2.10\n203.0.113.200\n"}))
+    )
+    assert still_open["complete"] is False
+    assert still_open["run"]["unaccounted_targets"] == ["203.0.113.200"]
+
+
+def test_manifest_targets_with_outcomes_and_ipv6_report_names():
+    manifest = b"tab_1\t/home/x/results\t192.0.2.10,198.51.100.0/30,203.0.113.50\n"
+    output = scanrunner.parse(bundle(files(**{"tab-manifest.txt": manifest})))
+    assert output["complete"] is True and output["run"]["unlogged_targets"] == []
+    assert scanrunner._report_name("2001:db8::1") == "2001_db8__1.xml"
+    assert scanrunner._report_name("198.51.100.0/30") == "198.51.100.0_30.xml"
