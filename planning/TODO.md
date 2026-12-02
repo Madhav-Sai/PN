@@ -328,6 +328,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-01 — Define durable run/task state machine**
   - Dependency: M4-16
   - Acceptance: Invalid transitions fail with audit reason.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-02 — Implement job intents and transactional outbox**
   - Dependency: M5-01

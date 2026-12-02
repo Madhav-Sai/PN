@@ -98,14 +98,18 @@ from packages.database.models import (
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeEmbedding,
+    LifecycleEvent,
     Membership,
     MethodologyCheck,
     ModelUsage,
     Organization,
     OrgBudget,
     Relationship,
+    RunTransitionRule,
     ScopeRevision,
     Service,
+    Task,
+    TaskTransitionRule,
     User,
 )
 from packages.database.models import Observation as ObservationRow
@@ -116,6 +120,13 @@ from packages.database.retrieval import (
     store_embedding,
 )
 from packages.database.roles import restricted_engine
+from packages.database.runs import (
+    TransitionRejected,
+    create_run,
+    move_run,
+    move_task,
+    propose_task,
+)
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.suggestions import evidence_context, record_suggestion
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
@@ -136,6 +147,12 @@ from packages.domain.policy import (
     Reason,
     ScopeContext,
     evaluate,
+)
+from packages.domain.runs import (
+    RUN_TRANSITIONS,
+    TASK_TRANSITIONS,
+    RunState,
+    TaskState,
 )
 from packages.domain.scope import Classification
 from packages.storage.objects import IntegrityFailure, LocalObjectStore, ObjectTooLarge
@@ -6535,3 +6552,299 @@ def test_model_suggestions_cite_only_scoped_evidence_and_stay_drafts(
             ).evidence
             == ()
         )
+
+
+# --- M5-01 run and task lifecycles ---------------------------------------------------
+
+
+def plain_engagement(organizations, key):
+    with organizations.admin.begin() as connection:
+        return connection.execute(
+            insert(Engagement)
+            .values(
+                org_id=organizations.org,
+                lead_id=organizations.people["lead"],
+                name=f"Lifecycle {key}",
+                assessment_type="network",
+                idempotency_key=f"lifecycle-{key}",
+                request_digest="0" * 64,
+            )
+            .returning(Engagement.id)
+        ).scalar_one()
+
+
+def test_lifecycle_rules_match_the_domain_definition(organizations):
+    with organizations.admin.begin() as connection:
+        for model, expected in (
+            (RunTransitionRule, RUN_TRANSITIONS),
+            (TaskTransitionRule, TASK_TRANSITIONS),
+        ):
+            stored = set(connection.execute(select(model.from_state, model.to_state)))
+            assert stored == {(a.value, b.value) for a, b in expected}
+
+
+def test_task_lifecycle_refuses_invalid_transitions_with_audited_reason(
+    organizations,
+):
+    engagement = plain_engagement(organizations, "tasks")
+    lead = organizations.people["lead"]
+    org = organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=org,
+            engagement_id=engagement,
+            actor=lead,
+            purpose="Review imported evidence",
+        )
+        task = propose_task(
+            connection,
+            org_id=org,
+            engagement_id=engagement,
+            run_id=run,
+            actor=lead,
+            task_type="review_inventory",
+            task_input={"asset_ids": []},
+            reason="methodology rule NR-01",
+        )
+        with pytest.raises(TransitionRejected, match="unknown_task_type"):
+            propose_task(
+                connection,
+                org_id=org,
+                engagement_id=engagement,
+                run_id=run,
+                actor=lead,
+                task_type="run_exploit",
+                task_input={},
+                reason="x",
+            )
+        # The same logical task cannot be proposed twice in a run.
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            propose_task(
+                connection,
+                org_id=org,
+                engagement_id=engagement,
+                run_id=run,
+                actor=lead,
+                task_type="review_inventory",
+                task_input={"asset_ids": []},
+                reason="again",
+            )
+        version = 1
+        for state in (
+            TaskState.POLICY_CHECK,
+            TaskState.QUEUED,
+            TaskState.RUNNING,
+            TaskState.FAILED_RETRYABLE,
+            TaskState.QUEUED,
+            TaskState.RUNNING,
+            TaskState.EVIDENCE_COLLECTED,
+            TaskState.UNDER_REVIEW,
+            TaskState.COMPLETED,
+        ):
+            version = move_task(
+                connection,
+                org_id=org,
+                actor=lead,
+                task_id=task,
+                to=state,
+                reason=f"to {state.value}",
+                expected_version=version,
+            )
+        for state in (TaskState.RUNNING, TaskState.QUEUED, TaskState.PROPOSED):
+            with pytest.raises(TransitionRejected) as refused:
+                move_task(
+                    connection,
+                    org_id=org,
+                    actor=lead,
+                    task_id=task,
+                    to=state,
+                    reason="reopen",
+                    expected_version=version,
+                )
+            assert (
+                refused.value.reason
+                == f"invalid_task_transition:completed->{state.value}"
+            )
+        with pytest.raises(TransitionRejected, match="stale_task_version"):
+            move_task(
+                connection,
+                org_id=org,
+                actor=lead,
+                task_id=task,
+                to=TaskState.CANCELLED,
+                reason="late",
+                expected_version=1,
+            )
+        other = propose_task(
+            connection,
+            org_id=org,
+            engagement_id=engagement,
+            run_id=run,
+            actor=lead,
+            task_type="review_coverage",
+            task_input={},
+            reason="coverage",
+        )
+        with pytest.raises(TransitionRejected, match="proposed->running"):
+            move_task(
+                connection,
+                org_id=org,
+                actor=lead,
+                task_id=other,
+                to=TaskState.RUNNING,
+                reason="skip policy",
+                expected_version=1,
+            )
+        with pytest.raises(TransitionRejected):
+            move_task(
+                connection,
+                org_id=org,
+                actor=lead,
+                task_id=other,
+                to=TaskState.POLICY_CHECK,
+                reason="   ",
+                expected_version=1,
+            )
+        replacement = propose_task(
+            connection,
+            org_id=org,
+            engagement_id=engagement,
+            run_id=run,
+            actor=lead,
+            task_type="review_coverage",
+            task_input={"v": 2},
+            reason="coverage v2",
+        )
+        move_task(
+            connection,
+            org_id=org,
+            actor=lead,
+            task_id=other,
+            to=TaskState.SUPERSEDED,
+            reason="replaced",
+            expected_version=1,
+            superseded_by=replacement,
+        )
+        # Raw writes cannot bypass the guard either.
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Task)
+                .where(Task.id == replacement)
+                .values(state="completed", state_reason="forged", version=2)
+            )
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(delete(Task).where(Task.id == replacement))
+
+        history = connection.execute(
+            select(
+                LifecycleEvent.from_state,
+                LifecycleEvent.to_state,
+                LifecycleEvent.actor_id,
+            )
+            .where(LifecycleEvent.object_id == task)
+            .order_by(LifecycleEvent.id)
+        ).all()
+        assert [h.to_state for h in history][:3] == [
+            "proposed",
+            "policy_check",
+            "queued",
+        ]
+        assert history[-1].to_state == "completed" and len(history) == 10
+        assert {h.actor_id for h in history} == {lead}
+    with as_member(organizations, "lead") as (connection, _):
+        # Denials were committed with the transaction, history is append-only.
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(delete(LifecycleEvent))
+    with organizations.admin.begin() as connection:
+        denials = connection.execute(
+            select(AuditEvent.action, AuditEvent.reason).where(
+                AuditEvent.object_id == str(task), AuditEvent.outcome == "denied"
+            )
+        ).all()
+        assert (
+            "task.transition_denied",
+            "invalid_task_transition:completed->running",
+        ) in {(d.action, d.reason) for d in denials}
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(LifecycleEvent)
+                .where(LifecycleEvent.object_id == task)
+                .values(reason="rewritten")
+            )
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (
+        connection,
+        _,
+    ):
+        assert connection.execute(select(Task.id).where(Task.id == task)).all() == []
+        assert (
+            connection.execute(
+                select(LifecycleEvent.id).where(LifecycleEvent.object_id == task)
+            ).all()
+            == []
+        )
+        changed = connection.execute(
+            update(Task)
+            .where(Task.id == task)
+            .values(state="cancelled", state_reason="x", version=Task.version + 1)
+        )
+        assert changed.rowcount == 0
+
+
+def test_run_lifecycle(organizations):
+    engagement = plain_engagement(organizations, "runs")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="r"
+        )
+        version = move_run(
+            connection,
+            org_id=org,
+            actor=lead,
+            run_id=run,
+            to=RunState.RUNNING,
+            reason="start",
+            expected_version=1,
+        )
+        version = move_run(
+            connection,
+            org_id=org,
+            actor=lead,
+            run_id=run,
+            to=RunState.PAUSED,
+            reason="analyst input needed",
+            expected_version=version,
+        )
+        with pytest.raises(TransitionRejected, match="paused->completed"):
+            move_run(
+                connection,
+                org_id=org,
+                actor=lead,
+                run_id=run,
+                to=RunState.COMPLETED,
+                reason="done",
+                expected_version=version,
+            )
+        version = move_run(
+            connection,
+            org_id=org,
+            actor=lead,
+            run_id=run,
+            to=RunState.CANCELLED,
+            reason="cancelled by lead",
+            expected_version=version,
+        )
+        with pytest.raises(TransitionRejected, match="cancelled->running"):
+            move_run(
+                connection,
+                org_id=org,
+                actor=lead,
+                run_id=run,
+                to=RunState.RUNNING,
+                reason="restart",
+                expected_version=version,
+            )

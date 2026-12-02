@@ -1179,3 +1179,109 @@ class KnowledgeEmbedding(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class RunTransitionRule(Base):
+    __tablename__ = "run_transition_rules"
+
+    from_state: Mapped[str] = mapped_column(String(20), primary_key=True)
+    to_state: Mapped[str] = mapped_column(String(20), primary_key=True)
+
+
+class TaskTransitionRule(Base):
+    __tablename__ = "task_transition_rules"
+
+    from_state: Mapped[str] = mapped_column(String(20), primary_key=True)
+    to_state: Mapped[str] = mapped_column(String(20), primary_key=True)
+
+
+class Run(Base):
+    __tablename__ = "runs"
+    __table_args__ = (
+        UniqueConstraint("org_id", "engagement_id", "id", name="uq_run_bound"),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+            name="fk_run_engagement",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    state: Mapped[str] = mapped_column(String(20), server_default="created")
+    state_reason: Mapped[str | None] = mapped_column(String(500))
+    version: Mapped[int] = mapped_column(Integer(), server_default="1")
+    purpose: Mapped[str] = mapped_column(String(200))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        UniqueConstraint("org_id", "engagement_id", "id", name="uq_task_bound"),
+        UniqueConstraint("run_id", "task_type", "input_hash", name="uq_task_input"),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "run_id"],
+            ["sentinel.runs.org_id", "sentinel.runs.engagement_id", "sentinel.runs.id"],
+            name="fk_task_run",
+        ),
+        Index("ix_sentinel_tasks_run_state", "run_id", "state"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    run_id: Mapped[UUID] = mapped_column(Uuid())
+    task_type: Mapped[str] = mapped_column(String(40))
+    input: Mapped[dict[str, object]] = mapped_column(JSONB())
+    input_hash: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(20), server_default="proposed")
+    state_reason: Mapped[str | None] = mapped_column(String(500))
+    version: Mapped[int] = mapped_column(Integer(), server_default="1")
+    superseded_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.tasks.id")
+    )
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class LifecycleEvent(Base):
+    __tablename__ = "lifecycle_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+            name="fk_lifecycle_engagement",
+        ),
+        Index("ix_sentinel_lifecycle_object", "object_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger(), Identity(always=True), primary_key=True
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    object_type: Mapped[str] = mapped_column(String(4))
+    object_id: Mapped[UUID] = mapped_column(Uuid())
+    from_state: Mapped[str | None] = mapped_column(String(20))
+    to_state: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    version: Mapped[int] = mapped_column(Integer())
+    actor_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
