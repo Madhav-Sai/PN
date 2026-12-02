@@ -705,3 +705,19 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - Migration `0031_model_usage` adds an append-only, tenant-scoped per-call record: task, prompt version, provider, model, local flag, mode (model/rule_only), outcome, tokens, latency, cost and cost basis, and budget reservation. A constraint requires local and rule-only rows to cost 0 with basis `none` and no reservation, and remote rows to label cost as `estimate` or `actual` and reference a budget reservation. `record_usage` records every routed request, including rule-only fallbacks.
 - Test: `scripts/check-db.sh` passed 126. A local mock call, a rule-only fallback (`mock_unavailable`) and a remote estimate of 0.42 against a reservation are recorded correctly. A remote record without a reservation is refused, and usage cannot be edited. `scripts/check.sh` exited 0.
 - Next task: M4-09 curated knowledge document schema.
+
+## 2026-12-02 — M4-09 ownership and handover (Claude Code)
+
+- Writer: Claude Code. Base `c65fa88`.
+- Acceptance: source, version, checksum, license and approval are stored.
+- Migration `0032_knowledge` adds `knowledge_documents` and `knowledge_chunks`.
+  - Documents: namespace `curated` (no tenant, public classification only) or `tenant`, title, source name, optional https-only URL, version, license, publication and retrieval dates, content SHA-256, classification, and status draft → approved → retired (with approver and database time). Unique per namespace, tenant, source and version.
+  - Chunks: ordered, with a stable anchor (slug) and a per-chunk SHA-256.
+  - A trigger freezes provenance and content, and only the forward status moves are allowed. Chunks are append-only and may only be added to tenant drafts.
+- RLS:
+  - Retrieval sees approved curated documents and approved documents of its own tenant. The organization owner also sees its drafts.
+  - Curated documents are operator-only: the API role cannot insert them.
+  - Tenant documents are added and approved only by the organization owner, as themselves.
+  - Retired documents are invisible to retrieval.
+- Test: `scripts/check-db.sh` passed 127. Covered: namespace, curated-public, https, checksum and license rules; operator-only curated writes; owner-only tenant drafts invisible to leads until approved; no chunks after approval; no un-approval; other tenants see curated but not tenant knowledge; provenance immutable even for an administrator; retirement hides documents. `scripts/check.sh` exited 0.
+- Next task: M4-10 ingest approved reference fixtures.

@@ -62,7 +62,7 @@ M4-05,M4,P0,M4-04,Implement model routing and rule-only fallback,No automatic cl
 M4-06,M4,P0,M4-05,Implement data classification and outbound policy,Restricted/unauthorized inputs never leave approved boundary.,"Verified, awaiting review",packages/ai/outbound.py; router enforcement; tests/test_outbound_policy.py
 M4-07,M4,P0,M4-06,Create provider budget ledger and reservations,Concurrent reservation test prevents overspend.,"Verified, awaiting review",0029_budget_ledger migration; packages/database/budget.py; 2 PostgreSQL-backed concurrency and settlement tests
 M4-08,M4,P0,M4-07,Implement usage and pricing metadata,Local/cloud distinguished; estimates labeled.,"Verified, awaiting review",0031_model_usage migration; packages/database/usage.py; PostgreSQL-backed usage test
-M4-09,M4,P0,M4-08,Create curated knowledge document schema,"Source, version, checksum, license and approval stored.",Not started,
+M4-09,M4,P0,M4-08,Create curated knowledge document schema,"Source, version, checksum, license and approval stored.","Verified, awaiting review",0032_knowledge migration; KnowledgeDocument/KnowledgeChunk models; PostgreSQL-backed namespace and approval test
 M4-10,M4,P0,M4-09,Ingest approved reference fixtures,No arbitrary URL ingestion; source anchors stable.,Not started,
 M4-11,M4,P0,M4-10,Implement pgvector and lexical retrieval,Tenant/classification filters before retrieval; leakage tests pass.,Not started,
 M4-12,M4,P0,M4-11,Implement embedding version migration plan,Old and new indexes isolated; rollback tested.,Not started,

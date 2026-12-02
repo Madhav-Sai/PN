@@ -84,6 +84,8 @@ from packages.database.models import (
     GlobalControl,
     GlobalControlEvent,
     ImportAttempt,
+    KnowledgeChunk,
+    KnowledgeDocument,
     Membership,
     MethodologyCheck,
     ModelUsage,
@@ -5871,3 +5873,170 @@ def test_usage_records_distinguish_local_remote_and_label_costs(organizations):
         Decimal("0.4200"),
     )
     assert third.reservation_id == reservation
+
+
+# --- M4-09 curated knowledge documents -----------------------------------------------
+
+
+def knowledge_values(**changes):
+    return {
+        "namespace": "tenant",
+        "title": "Synthetic TLS hardening guide",
+        "source_name": "synthetic-tls-guide",
+        "source_url": "https://docs.example.test/tls",
+        "version": "1.0",
+        "license": "CC-BY-4.0 (synthetic)",
+        "retrieved_at": datetime(2026, 11, 1, tzinfo=UTC),
+        "content_sha256": hashlib.sha256(b"guide").hexdigest(),
+        "classification": "internal",
+        **changes,
+    }
+
+
+def test_knowledge_provenance_approval_and_namespaces(organizations):
+    owner = organizations.people["owner"]
+    with organizations.admin.begin() as connection:
+        curated_id = connection.execute(
+            insert(KnowledgeDocument)
+            .values(
+                **knowledge_values(
+                    namespace="curated",
+                    source_name="synthetic-curated",
+                    classification="public",
+                    status="approved",
+                    approved_by=owner,
+                )
+            )
+            .returning(KnowledgeDocument.id)
+        ).scalar_one()
+        draft_curated = connection.execute(
+            insert(KnowledgeDocument)
+            .values(
+                **knowledge_values(
+                    namespace="curated",
+                    source_name="curated-draft",
+                    classification="public",
+                )
+            )
+            .returning(KnowledgeDocument.id)
+        ).scalar_one()
+        for bad in (
+            {
+                "namespace": "curated",
+                "org_id": organizations.org,
+                "classification": "public",
+            },
+            {
+                "namespace": "curated",
+                "source_name": "x2",
+                "classification": "confidential",
+            },
+            {
+                "org_id": organizations.org,
+                "source_url": "http://insecure.example.test/",
+            },
+            {"org_id": organizations.org, "content_sha256": "abc"},
+            {"org_id": organizations.org, "license": " "},
+        ):
+            with pytest.raises(IntegrityError), connection.begin_nested():
+                connection.execute(
+                    insert(KnowledgeDocument).values(**knowledge_values(**bad))
+                )
+
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                insert(KnowledgeDocument).values(
+                    **knowledge_values(
+                        org_id=organizations.org,
+                        created_by=organizations.people["lead"],
+                    )
+                )
+            )
+        visible = set(connection.scalars(select(KnowledgeDocument.id)))
+        assert curated_id in visible and draft_curated not in visible
+
+    with as_member(organizations, "owner") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                insert(KnowledgeDocument).values(
+                    **knowledge_values(
+                        namespace="curated",
+                        classification="public",
+                        source_name="forged-curated",
+                        created_by=owner,
+                    )
+                )
+            )
+        tenant_id = connection.execute(
+            insert(KnowledgeDocument)
+            .values(**knowledge_values(org_id=organizations.org, created_by=owner))
+            .returning(KnowledgeDocument.id)
+        ).scalar_one()
+        connection.execute(
+            insert(KnowledgeChunk).values(
+                document_id=tenant_id,
+                chunk_index=0,
+                anchor="protocol-versions",
+                text="Disable TLS 1.0 and 1.1.",
+                text_sha256=hashlib.sha256(b"c").hexdigest(),
+            )
+        )
+    with as_member(organizations, "lead") as (connection, _):
+        assert tenant_id not in set(connection.scalars(select(KnowledgeDocument.id)))
+    with as_member(organizations, "owner") as (connection, _):
+        connection.execute(
+            update(KnowledgeDocument)
+            .where(KnowledgeDocument.id == tenant_id)
+            .values(status="approved", approved_by=owner)
+        )
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                insert(KnowledgeChunk).values(
+                    document_id=tenant_id,
+                    chunk_index=1,
+                    anchor="late",
+                    text="Added after approval",
+                    text_sha256=hashlib.sha256(b"d").hexdigest(),
+                )
+            )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(KnowledgeDocument)
+                .where(KnowledgeDocument.id == tenant_id)
+                .values(status="draft", approved_by=None)
+            )
+    with as_member(organizations, "lead") as (connection, _):
+        assert tenant_id in set(connection.scalars(select(KnowledgeDocument.id)))
+        assert connection.scalars(
+            select(KnowledgeChunk.anchor).where(KnowledgeChunk.document_id == tenant_id)
+        ).all() == ["protocol-versions"]
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (
+        connection,
+        _,
+    ):
+        seen = set(connection.scalars(select(KnowledgeDocument.id)))
+        assert curated_id in seen and tenant_id not in seen
+        assert (
+            connection.scalars(
+                select(KnowledgeChunk.id).where(KnowledgeChunk.document_id == tenant_id)
+            ).all()
+            == []
+        )
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(KnowledgeDocument)
+                .where(KnowledgeDocument.id == curated_id)
+                .values(content_sha256="0" * 64)
+            )
+        connection.execute(
+            update(KnowledgeDocument)
+            .where(KnowledgeDocument.id == curated_id)
+            .values(status="retired")
+        )
+    with as_member(organizations, "lead") as (connection, _):
+        assert curated_id not in set(connection.scalars(select(KnowledgeDocument.id)))

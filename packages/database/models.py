@@ -1,6 +1,6 @@
 """Persistence models for organizations and human identities."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID, uuid4
@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -1058,3 +1059,61 @@ class ModelUsage(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class KnowledgeDocument(Base):
+    __tablename__ = "knowledge_documents"
+    __table_args__ = (
+        UniqueConstraint(
+            "namespace",
+            "org_id",
+            "source_name",
+            "version",
+            name="uq_knowledge_document_version",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    namespace: Mapped[str] = mapped_column(String(7))
+    org_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    title: Mapped[str] = mapped_column(String(300))
+    source_name: Mapped[str] = mapped_column(String(200))
+    source_url: Mapped[str | None] = mapped_column(String(2048))
+    version: Mapped[str] = mapped_column(String(64))
+    license: Mapped[str] = mapped_column(String(200))
+    published_at: Mapped[date | None] = mapped_column(Date())
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    classification: Mapped[str] = mapped_column(String(12))
+    status: Mapped[str] = mapped_column(String(8), server_default="draft")
+    approved_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class KnowledgeChunk(Base):
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (
+        UniqueConstraint("document_id", "chunk_index", name="uq_knowledge_chunk_index"),
+        UniqueConstraint("document_id", "anchor", name="uq_knowledge_chunk_anchor"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    document_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.knowledge_documents.id")
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer())
+    anchor: Mapped[str] = mapped_column(String(200))
+    text: Mapped[str] = mapped_column(String(8000))
+    text_sha256: Mapped[str] = mapped_column(String(64))

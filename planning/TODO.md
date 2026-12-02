@@ -286,6 +286,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-09 — Create curated knowledge document schema**
   - Dependency: M4-08
   - Acceptance: Source, version, checksum, license and approval stored.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-10 — Ingest approved reference fixtures**
   - Dependency: M4-09
