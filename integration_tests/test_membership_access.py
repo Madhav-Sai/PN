@@ -75,6 +75,7 @@ from packages.database.embeddings import (
     activate,
     active_version,
     backfill,
+    maintain_coverage,
     register,
 )
 from packages.database.findings import link_advisory
@@ -6183,6 +6184,13 @@ def test_retrieval_filters_tenant_status_and_classification_before_ranking(
     owner = organizations.people["owner"]
     with organizations.admin.begin() as connection:
         register(connection, MOCK_MODEL_VERSION, 384)
+        # Retrieval searches only the active version.
+        backfill(
+            connection,
+            MOCK_MODEL_VERSION,
+            lambda texts: [mock_embedding(text) for text in texts],
+        )
+        activate(connection, MOCK_MODEL_VERSION)
     attacker = foreign_lead(organizations)
     term = "quokkafrobnication"
     with as_member(organizations, "owner") as (connection, _):
@@ -6250,7 +6258,12 @@ def test_retrieval_filters_tenant_status_and_classification_before_ranking(
         )
 
     def found(connection, **options):
-        return {p.chunk_id for p in retrieve(connection, term, limit=20, **options)}
+        # Only this test's documents (others in the database may rank by vector too).
+        return {
+            p.chunk_id
+            for p in retrieve(connection, term, limit=20, **options)
+            if term in p.text
+        }
 
     with as_member(organizations, "lead") as (connection, _):
         assert found(connection, ceiling=Classification.CONFIDENTIAL) == {
@@ -6276,7 +6289,7 @@ def test_retrieval_filters_tenant_status_and_classification_before_ranking(
             model_version=MOCK_MODEL_VERSION,
         )
         # The nearest vector is above the ceiling, so it never reaches ranking.
-        assert {p.chunk_id for p in nearest} == {internal, public}
+        assert {p.chunk_id for p in nearest if term in p.text} == {internal, public}
         exact = retrieve(
             connection,
             "zzzunmatchable",
@@ -6378,6 +6391,17 @@ def test_embedding_versions_are_isolated_staged_and_roll_back(organizations):
         with pytest.raises(IntegrityError), connection.begin_nested():
             store_embedding(connection, chunk, new, [1.0, 2.0, 3.0])
         backfill(connection, new, small_embedder(2))
+        # A building version is not searched, even when fully backfilled.
+        for version, tag, found in ((new, 2.0, False), (old, 1.0, True)):
+            hits = retrieve(
+                connection,
+                "zzznolexicalmatch",
+                ceiling=Classification.PUBLIC,
+                embedding=[1.0, tag, 1.0, 0.5],
+                model_version=version,
+                limit=20,
+            )
+            assert (chunk in {p.chunk_id for p in hits}) is found
         assert activate(connection, new) == old
         states = dict(
             connection.execute(
@@ -6389,7 +6413,8 @@ def test_embedding_versions_are_isolated_staged_and_roll_back(organizations):
         assert states == {old: "retired", new: "active"}
 
     with as_member(organizations, "lead") as (connection, _):
-        for version, tag in ((old, 1.0), (new, 2.0)):
+        # Only the active version is searched; the retired one contributes nothing.
+        for version, tag, found in ((old, 1.0, False), (new, 2.0, True)):
             hits = retrieve(
                 connection,
                 "zzznolexicalmatch",
@@ -6398,7 +6423,7 @@ def test_embedding_versions_are_isolated_staged_and_roll_back(organizations):
                 model_version=version,
                 limit=20,
             )
-            assert chunk in {p.chunk_id for p in hits}
+            assert (chunk in {p.chunk_id for p in hits}) is found
         with pytest.raises(ValueError, match="width"):
             retrieve(
                 connection,
@@ -6424,7 +6449,9 @@ def test_embedding_versions_are_isolated_staged_and_roll_back(organizations):
             classification="public",
             body="added after the switch",
         )
-        backfill(connection, new, small_embedder(2))
+        # Ingestion keeps the active version covered when it has its embedder.
+        assert maintain_coverage(connection, {}) == {new: 1}
+        assert maintain_coverage(connection, {new: small_embedder(2)}) == {new: 0}
         with pytest.raises(MigrationRefused, match="missing 1 "):
             activate(connection, old)
         assert backfill(connection, old, small_embedder(1)) == 1

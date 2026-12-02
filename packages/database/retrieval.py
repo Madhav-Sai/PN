@@ -115,8 +115,10 @@ def retrieve(
 ) -> list[Passage]:
     """Return up to `limit` passages, fusing lexical and vector ranks (reciprocal rank).
 
-    Vector search runs only when both an embedding and its model version are given, so
-    vectors from different embedding models are never compared.
+    Vector search runs only when both an embedding and its model version are given and
+    that version is the active one, so vectors from different embedding models are never
+    compared and a building or retired version is never searched. Otherwise only the
+    lexical ranking is used.
     """
     query = query.strip()
     if not query or len(query) > MAX_QUERY:
@@ -131,16 +133,16 @@ def retrieve(
         "candidates": limit * 4,
     }
     if embedding is not None:
-        width = connection.execute(
+        version = connection.execute(
             text(
-                "SELECT dimensions FROM sentinel.embedding_versions "
+                "SELECT dimensions, state FROM sentinel.embedding_versions "
                 "WHERE model_version = :model_version"
             ),
             {"model_version": model_version},
-        ).scalar_one_or_none()
-        if width is None:
-            embedding = None  # unknown version: there is nothing to compare against
-        elif width != len(embedding):
+        ).one_or_none()
+        if version is None or version.state != "active":
+            embedding = None  # not the version retrieval uses: lexical only
+        elif version.dimensions != len(embedding):
             raise ValueError("query embedding width does not match its model version")
     rankings = [
         connection.execute(_LEXICAL, {**parameters, "query": query}).mappings().all()

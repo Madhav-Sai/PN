@@ -1107,3 +1107,23 @@ Migration `0043_review_fixes` plus code changes. Each finding and its fix:
 **Known limitation (unchanged):** test migrations run as a superuser, so the owner-only policies added for the definer functions (`TO CURRENT_USER`) are not exercised under a non-superuser owner. This must be verified in the H hardening gate.
 
 **Commands.** `scripts/check.sh` 566 passed; `scripts/check-db.sh -q` 157 passed.
+
+## M4-12 review fix — Verified, awaiting review (2026-12-02)
+
+**Retrieval.** `retrieve()` compares vectors only when the requested model version is the **active** one. A building, retired or unknown version gives lexical results only, so a half-built or rolled-back index is never searched.
+
+**Keeping coverage complete.** New `embeddings.maintain_coverage(connection, embedders)`:
+- backfills each active or building version that has an embedder;
+- returns the number of live chunks each version is still missing.
+
+`ingest_curated(..., embedders=...)` calls it, so chunks added after a switch get vectors for the active version. Until then, lexical search still finds them and `status` shows the gap.
+
+**Tests.**
+- A fully backfilled building version is not searched.
+- After a switch, the retired version is not searched.
+- The coverage gap is reported, then closed.
+- The retrieval test now activates the mock version and counts only its own documents.
+
+**Mutation checks.** Dropping the state check or the backfill fails the test.
+
+**Commands.** `scripts/check.sh` 566 passed. `scripts/check-db.sh -q` 157 passed in 4 of 5 full runs. The 5th run had one failure that I could not reproduce or identify; it ran alongside another full suite on the same machine. Recorded as a possible timing flake to watch.

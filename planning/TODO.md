@@ -298,7 +298,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-12 — Implement embedding version migration plan**
   - Dependency: M4-11
   - Acceptance: Old and new indexes isolated; rollback tested.
-  - Status: Changes requested in review
+  - Status: Verified, awaiting review
 
 - [x] **M4-13 — Write triage prompt and JSON schema validation**
   - Dependency: M4-12

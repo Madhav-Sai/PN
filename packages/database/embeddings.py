@@ -7,6 +7,10 @@
 Rollback is activate(previous): it needs the previous version to cover every live chunk,
 so chunks added after the switch must be backfilled for it first.
 
+Retrieval searches vectors of the active version only. Chunks added later are covered
+by maintain_coverage(), which ingestion calls with the embedders it has; until then they
+are found by lexical search, and `status` shows how many vectors are missing.
+
 Usage (administrative DATABASE_URL or DATABASE_URL_FILE):
     python -m packages.database.embeddings status
     python -m packages.database.embeddings register VERSION DIMENSIONS
@@ -15,7 +19,7 @@ Usage (administrative DATABASE_URL or DATABASE_URL_FILE):
 
 import argparse
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -99,6 +103,24 @@ def backfill(
         for (chunk_id, _), vector in zip(part, vectors, strict=True):
             store_embedding(connection, chunk_id, model_version, list(vector))
     return len(pending)
+
+
+def maintain_coverage(
+    connection: Connection, embedders: Mapping[str, Embedder]
+) -> dict[str, int]:
+    """Backfill the active and building versions for which an embedder is given.
+    Returns, per active or building version, how many live chunks still lack a vector."""
+    versions = connection.execute(
+        select(EmbeddingVersion.model_version).where(
+            EmbeddingVersion.state.in_(("active", "building"))
+        )
+    ).scalars()
+    gaps = {}
+    for version in versions:
+        if version in embedders:
+            backfill(connection, version, embedders[version])
+        gaps[version] = len(missing(connection, version))
+    return gaps
 
 
 def activate(connection: Connection, model_version: str) -> str | None:

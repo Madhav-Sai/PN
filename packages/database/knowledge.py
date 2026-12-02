@@ -6,6 +6,7 @@ Usage (operator, administrative DATABASE_URL or DATABASE_URL_FILE):
 
 import argparse
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -14,14 +15,21 @@ from sqlalchemy import create_engine, insert, select, update
 from sqlalchemy.engine import Connection
 
 from packages.database.connection import database_url
+from packages.database.embeddings import Embedder, maintain_coverage
 from packages.database.models import KnowledgeChunk, KnowledgeDocument
 from packages.domain.knowledge import ManifestError, VerifiedDocument, load_manifest
 
 
 def ingest_curated(
-    connection: Connection, documents: tuple[VerifiedDocument, ...], approved_by: UUID
+    connection: Connection,
+    documents: tuple[VerifiedDocument, ...],
+    approved_by: UUID,
+    embedders: Mapping[str, Embedder] | None = None,
 ) -> dict[str, str]:
-    """Insert each document once; identical re-ingestion is a no-op, changes are refused."""
+    """Insert each document once; identical re-ingestion is a no-op, changes are refused.
+
+    With embedders (model version -> embedder), new chunks are embedded for those active
+    or building versions, so vector retrieval keeps full coverage after a switch."""
     outcome: dict[str, str] = {}
     for document in documents:
         entry = document.entry
@@ -71,6 +79,8 @@ def ingest_curated(
             .values(status="approved", approved_by=approved_by)
         )
         outcome[entry.source_name] = f"ingested {len(document.chunks)} chunks"
+    if embedders:
+        maintain_coverage(connection, embedders)
     return outcome
 
 
