@@ -306,6 +306,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-13 — Write triage prompt and JSON schema validation**
   - Dependency: M4-12
   - Acceptance: Unknown actions/IDs/fields rejected; bounded repair.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-14 — Implement evidence-grounded finding suggestions**
   - Dependency: M4-13

@@ -746,3 +746,9 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - Retrieval compares only vectors of the requested version; a query vector of the wrong width is refused and an unknown version contributes nothing.
 - Tests: staged switch, isolation of old/new vectors, wrong-width insert refused, rollback refused then allowed after backfill, no return to building, no deletion, runtime cannot switch versions. Removing the coverage gate or the width check fails the test. Module teardown exercises the migration downgrade with 4-dimension rows present.
 - Commands: `scripts/check.sh` pass; `scripts/check-db.sh -q` 131 passed. Next: M4-13.
+
+## M4-13 Triage prompt and JSON schema validation — Verified, awaiting review (2026-12-02)
+
+- `packages/ai/triage.py`: prompt `triage.v1` lists the only identifiers the model may use (engagement, scope revision, server-resolved asset and evidence IDs); evidence excerpts are sent as untrusted messages. `TaskProposal` mirrors `design/contracts/task-proposal.schema.json` with strict types and no extra fields.
+- `check_proposal` rejects unknown fields (for example a `command`), unknown task types, unknown or duplicate IDs, a different engagement or scope revision, string or boolean numbers, empty citations (except `request_analyst_evidence`) and non-object answers. One repair attempt resends the context, the rejected answer as untrusted data, and the problem list; after that the result is `rejected`. Provider outage gives `rule_only`. Validation is not authorization: callers still apply policy, scope and approvals.
+- Tests: `tests/test_triage.py` (21). Removing `extra="forbid"` or the unknown-ID check fails tests. `scripts/check.sh` 484 passed. Next: M4-14.
