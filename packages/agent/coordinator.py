@@ -383,6 +383,12 @@ def coordinate(
                     "run_id": str(run_id),
                     "actor_id": str(actor),
                     "catalog_sha256": catalog().sha256,
+                    # A restart keeps the run's recorded starter and catalog.
+                    **{
+                        key: snapshot.values[key]
+                        for key in ("actor_id", "catalog_sha256")
+                        if unstarted and snapshot.values.get(key)
+                    },
                 }
             )
             result = app.invoke(start, config, durability="sync")
@@ -398,8 +404,12 @@ def coordinate(
             # node and no stop reason. Re-apply the visible state (which includes those
             # writes) as a step output and route from it again; `route` depends only on
             # the state, and every step is idempotent.
-            app.update_state(config, dict(snapshot.values), as_node="load")
-            result = app.invoke(None, config, durability="sync")
+            if snapshot.values.get("phase", "load") == "load":
+                # `load` itself left nothing visible: run it (it is idempotent).
+                result = app.invoke(Command(goto="load"), config, durability="sync")
+            else:
+                app.update_state(config, dict(snapshot.values), as_node="load")
+                result = app.invoke(None, config, durability="sync")
         else:
             result = snapshot.values
         result = {k: v for k, v in result.items() if k != "__interrupt__"}

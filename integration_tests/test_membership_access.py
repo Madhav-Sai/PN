@@ -10008,17 +10008,24 @@ def test_run_scope_binding_is_write_once(upload_client, organizations, artifact_
 # --- M5-16 fault injection (G5) ----------------------------------------------------
 
 
+@pytest.mark.parametrize("method", ["put", "put_writes"])
 def test_g5_coordinator_crash_at_every_checkpoint_yields_one_logical_job_each(
-    upload_client, organizations, artifact_store, monkeypatch
+    upload_client, organizations, artifact_store, monkeypatch, method
 ):
-    """Kill the coordinator after each step's database commit but before its
-    checkpoint is written (the widest replay window), at every step in turn."""
+    """Crash the coordinator at every checkpoint write in turn.
+
+    `put_writes` saves a finished step's output: crashing there is the replay window
+    (the step's database transaction committed, its output was not saved, so resume
+    runs the step again). `put` saves the checkpoint after those writes: crashing
+    there exercises the recovery of saved writes without routing."""
     from langgraph.checkpoint.postgres import PostgresSaver
 
-    engagement, plain = checks_engagement(upload_client, organizations, "g5-crash")
+    engagement, plain = checks_engagement(
+        upload_client, organizations, f"g5-crash-{method}"
+    )
     upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
     monkeypatch.setattr("packages.agent.coordinator.BATCH", 5)
-    real_put = PostgresSaver.put
+    real_put = getattr(PostgresSaver, method)
 
     class Crash(Exception):
         pass
@@ -10076,16 +10083,16 @@ def test_g5_coordinator_crash_at_every_checkpoint_yields_one_logical_job_each(
             return real_put(self, *args, **kwargs)
 
         run = new_run(organizations, engagement)
-        monkeypatch.setattr(PostgresSaver, "put", put)
+        monkeypatch.setattr(PostgresSaver, method, put)
         try:
             coordinate_run(organizations, engagement, run)
         except Crash:
             crashed_at += 1
         else:
-            monkeypatch.setattr(PostgresSaver, "put", real_put)
+            monkeypatch.setattr(PostgresSaver, method, real_put)
             retire(run)
             break  # past the last checkpoint: nothing left to crash
-        monkeypatch.setattr(PostgresSaver, "put", real_put)
+        monkeypatch.setattr(PostgresSaver, method, real_put)
         final = coordinate_run(organizations, engagement, run)
         assert final["stop_reason"] == "admitted", (
             point,

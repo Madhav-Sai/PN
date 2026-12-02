@@ -1447,9 +1447,9 @@ The commit-order event test now uses a task transition as its late writer, becau
 ### G5 criteria → evidence
 | Criterion | Tests |
 |---|---|
-| Crash/restart resumes without duplicate logical job | `test_g5_coordinator_crash_at_every_checkpoint…`, `test_coordinator_resumes_after_a_crash_without_duplicates` (hard process kill), `test_coordinator_replayed_step_still_reports_every_task`, `test_g5_worker_crash_mid_task…`, `test_retries_back_off_requeue_and_dead_letter…` / uncertain-delivery test (one logical result on redelivery) |
+| Crash/restart resumes without duplicate logical job | `test_g5_coordinator_crash_at_every_checkpoint…`, `test_coordinator_resumes_after_a_crash_without_duplicates` (hard process kill), `test_coordinator_replayed_step_still_reports_every_task`, `test_g5_worker_crash_mid_task…`, `test_retries_back_off_dead_letter_and_never_retry_permission_failures` and the uncertain-delivery test (one logical result on redelivery) |
 | Expired/revoked approval rejected | M5-08 approval-boundary tests (expired, rejected, scope changed, input changed), `test_one_tasks_approval_can_never_queue_another`, `test_paused_runs_resume_only_under_the_same_scope_and_valid_approvals` |
-| Stop cancels/prevents new jobs | `test_cancelling_a_run_revokes_active_work_and_refuses_new_leases`, `test_a_paused_run_gets_no_new_leases`, `test_a_task_insert_racing_a_halt_is_refused`, M5-04/M5-08 global and engagement stop lease tests, `test_tasks_dispatched_while_halted_are_dispatched_again_on_resume`, `test_global_resume_dispatches_refused_intents_again`, `test_any_planner_may_redispatch_and_engagement_resume_redispatches` |
+| Stop cancels/prevents new jobs | `test_cancelling_a_run_revokes_active_work_and_refuses_new_leases`, `test_a_paused_run_gets_no_new_leases`, `test_a_task_insert_racing_a_halt_is_refused`, `test_stops_block_new_leases`, `test_stops_and_cancellation_reach_held_leases`, `test_engagement_stop_persists_blocks_work_and_resume_requires_reauthorization`, `test_global_stop_is_operator_only_durable_and_fails_closed`, `test_tasks_dispatched_while_halted_are_dispatched_again_on_resume`, `test_global_resume_dispatches_refused_intents_again`, `test_any_planner_may_redispatch_and_engagement_resume_redispatches` |
 | Bounded planning | `test_coordinator_stops_on_scope_change_and_step_limit`, `test_coordinator_stops_with_explicit_job_and_time_limits`, `test_run_task_cap_is_enforced_by_the_database`, `test_model_planning_stops_at_the_runs_token_budget`, `test_model_task_proposals_are_gated_deduplicated_and_capped`, `test_concurrent_planning_is_serialized_per_engagement` |
 | SSE reconnect replays only authorized events | `test_run_event_stream_resumes_without_duplicates_and_filters_tenants`, `test_run_events_are_delivered_in_commit_order_without_gaps` |
 
@@ -1471,3 +1471,30 @@ The reviewer accepted M5-15 with notes and requested changes on 3d6b357. Now fix
 - The intermittent `test_r3_4_and_5_coverage…` failure (1 in 3 full runs earlier) was not seen again in this session's 5 later full runs. Cause not identified.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 178 passed.
+
+## G5 orchestration gate — reviewer verdict: PASS WITH CONDITIONS (2026-12-02)
+
+**Reviewer evidence.** The independent reviewer reproduced `scripts/check.sh` (578 passed) and `scripts/check-db.sh -q` (178 passed, 3 full runs with no flake). Commit 10e47ad: Accepted with notes. No blocker or major findings.
+
+**Condition (a) — done.**
+- The coordinator crash test is now parametrised over `PostgresSaver.put` and `PostgresSaver.put_writes`. A crash at `put_writes` is the real replay window: the step committed but its output was not saved, so the step runs again. Both variants crash at 6 or more points and resume to the same logical jobs, once each.
+- The docstring and the evidence table above are corrected: real test names, and the stop tests listed explicitly.
+
+**Reviewer findings 2 and 3 — fixed.**
+- If a thread has no next node, no stop reason and `phase == "load"`, the coordinator now re-runs `load` (`Command(goto="load")`) instead of routing past it.
+- A restarted unstarted thread keeps the `actor_id` and `catalog_sha256` recorded in its input checkpoint.
+
+**Condition (b).** Finding B (a cluster-wide snapshot horizon stalls event streams during long transactions) is a **required H-gate item**: set `idle_in_transaction_session_timeout` and statement timeouts on the runtime and worker roles, and keep model calls out of transactions that already hold an xid.
+
+**Condition (c).** Kept in the backlog, to be closed before the P gate:
+- C: usage rollback on other errors;
+- D(b): token-lock concurrency test;
+- F: `await_task_approval` does not check for an active organization;
+- review-3 test reachability (finding 5);
+- 6a: worker permission path;
+- 9: `leased_evidence` ignores analyst scope overrides;
+- `policy_check` cancellation.
+
+**Owner approval.** Milestone M5 still needs the human owner's approval, per REVIEW-AND-RELEASE.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 179 passed (see below).

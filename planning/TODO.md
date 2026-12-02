@@ -295,10 +295,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M4-10
   - Acceptance: Tenant/classification filters before retrieval; leakage tests pass.
 
-- [ ] **M4-12 — Implement embedding version migration plan**
+- [x] **M4-12 — Implement embedding version migration plan**
   - Dependency: M4-11
   - Acceptance: Old and new indexes isolated; rollback tested.
-  - Status: Verified, awaiting review
 
 - [x] **M4-13 — Write triage prompt and JSON schema validation**
   - Dependency: M4-12
@@ -334,10 +333,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Single active lease; expired lease safe recovery.
   - Status: Changes requested in review; fixed, awaiting re-review
 
-- [ ] **M5-04 — Implement job idempotency and attempt history**
+- [x] **M5-04 — Implement job idempotency and attempt history**
   - Dependency: M5-03
   - Acceptance: Duplicate delivery yields one logical result.
-  - Status: Verified, awaiting review
 
 - [ ] **M5-05 — Build deterministic methodology task generator**
   - Dependency: M5-04
@@ -349,55 +347,45 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Structured suggestions, dedup and prerequisite checks.
   - Status: Verified, awaiting review
 
-- [ ] **M5-07 — Build LangGraph coordinator and persistent checkpoint**
+- [x] **M5-07 — Build LangGraph coordinator and persistent checkpoint**
   - Dependency: M5-06
   - Acceptance: State stores domain references, not raw artifacts.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-08 — Integrate policy check at proposal/queue/worker boundaries**
+- [x] **M5-08 — Integrate policy check at proposal/queue/worker boundaries**
   - Dependency: M5-07
   - Acceptance: Revocation between stages blocks execution.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-09 — Integrate durable approval interrupt/resume**
+- [x] **M5-09 — Integrate durable approval interrupt/resume**
   - Dependency: M5-08
   - Acceptance: Exact scope and input rechecked after resume.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-10 — Implement analysis job handlers**
+- [x] **M5-10 — Implement analysis job handlers**
   - Dependency: M5-09
   - Acceptance: Registered import/review/report tasks only; no target execution.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-11 — Implement retry, timeout and dead-letter handling**
+- [x] **M5-11 — Implement retry, timeout and dead-letter handling**
   - Dependency: M5-10
   - Acceptance: Permission failures not retried; uncertain side effect reconciled.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-12 — Implement step/time/token/job limits**
+- [x] **M5-12 — Implement step/time/token/job limits**
   - Dependency: M5-11
   - Acceptance: Budget/loop exhaustion yields explicit stop reason.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-13 — Implement cancellation and emergency stop**
+- [x] **M5-13 — Implement cancellation and emergency stop**
   - Dependency: M5-12
   - Acceptance: No new leases after stop; active cancellation verified.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-14 — Implement pause/resume after scope validation**
+- [x] **M5-14 — Implement pause/resume after scope validation**
   - Dependency: M5-13
   - Acceptance: Stale scope and approvals cannot resume.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-15 — Implement event persistence and SSE cursor**
+- [x] **M5-15 — Implement event persistence and SSE cursor**
   - Dependency: M5-14
   - Acceptance: Reconnect handles dedup and tenant filtering.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-16 — Run fault injection and G5**
+- [x] **M5-16 — Run fault injection and G5**
   - Dependency: M5-15
   - Acceptance: Crash, replay, revocation, cancel and loop tests recorded.
-  - Status: Verified, awaiting review
 
 ## M6
 
