@@ -52,3 +52,47 @@ export type CoverageBlock = {
   completion: string;
   by_status: Record<string, number>;
 };
+
+export type ScopeState = {
+  latest_revision: number | null;
+  latest_status: "draft" | "approved" | "revoked" | null;
+  in_force_revision: number | null;
+  in_force_until: string | null;
+};
+
+export type Engagement = {
+  id: string;
+  name: string;
+  assessment_type: string;
+  status: string;
+  version: number;
+  created_at: string;
+  stopped_at: string | null;
+  stop_reason: string | null;
+};
+
+export type EngagementListItem = Engagement & { scope: ScopeState };
+
+export type ScopeRevision = {
+  id: string;
+  engagement_id: string;
+  revision: number;
+  rules: {
+    authorization_reference?: string;
+    emergency_contact?: string;
+    starts_at?: string;
+    expires_at?: string;
+    targets?: string[];
+    exclusions?: string[];
+    allowed_activities?: string[];
+    classification?: string;
+    retention_days?: number;
+  };
+  rules_hash: string;
+  status: "draft" | "approved" | "revoked";
+  created_at: string;
+  approved_by: string | null;
+  approved_at: string | null;
+  revoked_by: string | null;
+  revoked_at: string | null;
+};

@@ -15,3 +15,48 @@ export function Notice({ kind, children }: { kind: "error" | "info"; children: R
 export function withOrg(path: string, org: string): string {
   return `${path}?org=${encodeURIComponent(org)}`;
 }
+
+/** Local time for reading, UTC on hover and for machines. */
+export function When({ value }: { value: string | null | undefined }) {
+  if (!value) return <span>—</span>;
+  const date = new Date(value);
+  return (
+    <time dateTime={date.toISOString()} title={`${date.toISOString().replace(".000Z", "Z")} UTC`}>
+      {date.toLocaleString()}
+    </time>
+  );
+}
+
+/** Scope state in words first; colour only repeats what the text says. */
+export function ScopeBadge({
+  inForce,
+  until,
+  latest,
+  latestStatus,
+}: {
+  inForce: number | null;
+  until: string | null;
+  latest: number | null;
+  latestStatus: string | null;
+}) {
+  if (inForce !== null) {
+    return (
+      <span className="scope scope-active" data-scope="active">
+        Authorized: revision {inForce} in force until <When value={until} />
+        {latest !== null && latest !== inForce && latestStatus === "draft" ? ` (draft r${latest} pending)` : ""}
+      </span>
+    );
+  }
+  if (latestStatus === "draft") {
+    return (
+      <span className="scope scope-draft" data-scope="draft">
+        Draft only: revision {latest} is not approved, nothing is authorized
+      </span>
+    );
+  }
+  return (
+    <span className="scope scope-none" data-scope="none">
+      {latest === null ? "No scope yet" : "Not authorized (revoked, expired or stopped)"}
+    </span>
+  );
+}

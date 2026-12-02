@@ -4,9 +4,9 @@ import hashlib
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
@@ -67,6 +67,19 @@ class EngagementSummary(BaseModel):
     created_at: datetime
     stopped_at: datetime | None = None
     stop_reason: str | None = None
+
+
+class ScopeState(BaseModel):
+    """The newest scope revision, and whether any approved scope is in force now."""
+
+    latest_revision: int | None
+    latest_status: ScopeRevisionStatus | None
+    in_force_revision: int | None
+    in_force_until: datetime | None
+
+
+class EngagementListItem(EngagementSummary):
+    scope: ScopeState
 
 
 class ControlInput(BaseModel):
@@ -143,6 +156,75 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
             summary = EngagementSummary.model_validate(row)
             response.headers["Location"] = f"/v1/engagements/{summary.id}"
             return summary
+
+    @router.get("")
+    def list_engagements(
+        request: Request,
+        response: Response,
+        org_id: OrgHeader,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        before: Annotated[datetime | None, Query()] = None,
+    ) -> list[EngagementListItem]:
+        """Newest first. Page with `before` = the last item's created_at."""
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_ENGAGEMENT_DRAFT
+        ) as (connection, _, _):
+            latest = (
+                select(ScopeRevision.revision, ScopeRevision.status)
+                .where(ScopeRevision.engagement_id == Engagement.id)
+                .order_by(ScopeRevision.revision.desc())
+                .limit(1)
+                .lateral()
+            )
+            # Mirrors authorized_scope(): only the newest decided revision counts.
+            decided = (
+                select(
+                    ScopeRevision.revision,
+                    ScopeRevision.status,
+                    ScopeRevision.starts_at,
+                    ScopeRevision.expires_at,
+                )
+                .where(
+                    ScopeRevision.engagement_id == Engagement.id,
+                    ScopeRevision.status != ScopeRevisionStatus.DRAFT,
+                )
+                .order_by(
+                    ScopeRevision.approved_at.desc(), ScopeRevision.revision.desc()
+                )
+                .limit(1)
+                .lateral()
+            )
+            in_force = (
+                (decided.c.status == ScopeRevisionStatus.APPROVED)
+                & (decided.c.starts_at <= func.now())
+                & (decided.c.expires_at > func.now())
+                & (Engagement.status.not_in(("stopped", "closed")))
+                & ~Engagement.stop_flag
+            )
+            query = (
+                select(
+                    *DRAFT_FIELDS,
+                    latest.c.revision.label("latest_revision"),
+                    latest.c.status.label("latest_status"),
+                    case((in_force, decided.c.revision)).label("in_force_revision"),
+                    case((in_force, decided.c.expires_at)).label("in_force_until"),
+                )
+                .outerjoin(latest, true())
+                .outerjoin(decided, true())
+                .order_by(Engagement.created_at.desc(), Engagement.id.desc())
+                .limit(limit)
+            )
+            if before is not None:
+                query = query.where(Engagement.created_at < before)
+            items = []
+            for row in connection.execute(query).mappings():
+                values = dict(row)
+                scope = ScopeState(
+                    **{key: values.pop(key) for key in ScopeState.model_fields}
+                )
+                items.append(EngagementListItem(**values, scope=scope))
+            return items
 
     @router.get("/{engagement_id}")
     def get(

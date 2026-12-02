@@ -179,6 +179,35 @@ def scopes_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
             response.headers["Location"] = f"/v1/scope-revisions/{revision.id}"
             return revision
 
+    @router.get("/v1/engagements/{engagement_id}/scope-revisions")
+    def history(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        org_id: OrgHeader,
+    ) -> list[ScopeSummary]:
+        """Every revision of the engagement's scope, newest first."""
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_SCOPE_DRAFT
+        ) as (connection, _, _):
+            if (
+                connection.scalar(
+                    select(Engagement.id).where(Engagement.id == engagement_id)
+                )
+                is None
+            ):
+                raise HTTPException(
+                    404, "engagement unavailable", headers=PRIVATE_HEADERS
+                )
+            rows = connection.execute(
+                select(*REVISION_FIELDS)
+                .where(ScopeRevision.engagement_id == engagement_id)
+                .order_by(ScopeRevision.revision.desc())
+                .limit(200)
+            ).mappings()
+            return [ScopeSummary.model_validate(row) for row in rows]
+
     @router.get("/v1/scope-revisions/{scope_id}")
     def get(
         request: Request,

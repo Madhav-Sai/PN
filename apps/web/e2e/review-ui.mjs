@@ -51,8 +51,11 @@ const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 
 const server = spawn("npx", ["next", "start", "--hostname", "127.0.0.1", "--port", String(PORT)], {
-  stdio: "ignore", env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+  // Own process group, so stopping it also stops the next-server child it starts.
+  stdio: "ignore", env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" }, detached: true,
 });
+const stopServer = () => { try { process.kill(-server.pid, "SIGTERM"); } catch {} };
+process.on("exit", stopServer);
 try {
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(BASE)).ok) break; } catch {}
@@ -122,7 +125,7 @@ try {
   check(await page.getByText("missing ?org=").isVisible(), "missing org not handled");
   await browser.close();
 } finally {
-  server.kill("SIGTERM");
+  stopServer();
 }
 if (failures.length) {
   console.error("FAIL:\n  " + failures.join("\n  "));

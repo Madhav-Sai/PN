@@ -427,6 +427,95 @@ def test_runtime_isolates_both_tenants_and_clears_pooled_context(organizations):
         assert connection.scalars(select(User.id)).all() == [organizations.foreign]
 
 
+def test_engagement_list_distinguishes_scope_drafts_from_scope_in_force(
+    client, organizations
+):
+    headers = draft_session(client, organizations, "lead")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    made = {}
+    for key in ("none", "draft", "active", "redraft", "stopped"):
+        made[key], revise = engagement_with_scope(
+            client, headers, f"list-{key}", SCOPE_TARGETS
+        )
+        if key == "none":
+            continue
+        first = revise(1)
+        if key == "draft":
+            continue
+        assert decide(client, headers, first, "approval").status_code == 200
+        if key == "redraft":
+            revise(2)
+        if key == "stopped":
+            stopped = client.post(
+                f"/v1/engagements/{made[key]}/stop",
+                json={"reason": "Client asked to pause"},
+                headers=headers,
+            )
+            assert stopped.status_code == 200, stopped.text
+    listed = client.get("/v1/engagements", params={"limit": 100}, headers=plain)
+    assert listed.status_code == 200, listed.text
+    assert "no-store" in listed.headers["cache-control"]
+    rows = {row["id"]: row for row in listed.json()}
+    scope = {key: rows[str(made[key])]["scope"] for key in made}
+    assert scope["none"] == {
+        "latest_revision": None,
+        "latest_status": None,
+        "in_force_revision": None,
+        "in_force_until": None,
+    }
+    assert (scope["draft"]["latest_status"], scope["draft"]["in_force_revision"]) == (
+        "draft",
+        None,
+    )
+    assert scope["active"]["in_force_revision"] == 1
+    assert scope["active"]["in_force_until"] is not None
+    # A newer draft does not replace the approval in force.
+    assert (scope["redraft"]["latest_revision"], scope["redraft"]["latest_status"]) == (
+        2,
+        "draft",
+    )
+    assert scope["redraft"]["in_force_revision"] == 1
+    assert scope["stopped"]["in_force_revision"] is None
+    order = [row["id"] for row in listed.json()]
+    assert order.index(str(made["stopped"])) < order.index(str(made["none"]))
+    # Paging: everything strictly older than the given creation time.
+    cutoff = rows[str(made["draft"])]["created_at"]
+    older = client.get(
+        "/v1/engagements", params={"before": cutoff, "limit": 100}, headers=plain
+    ).json()
+    assert str(made["none"]) in {row["id"] for row in older}
+    assert str(made["draft"]) not in {row["id"] for row in older}
+
+    history = client.get(
+        f"/v1/engagements/{made['redraft']}/scope-revisions", headers=plain
+    )
+    assert [(r["revision"], r["status"]) for r in history.json()] == [
+        (2, "draft"),
+        (1, "approved"),
+    ]
+
+    with other_session(client, organizations, "reviewer") as reviewer:
+        assert client.get("/v1/engagements", headers=reviewer).status_code == 403
+    foreign_lead(organizations)
+    token, _ = organizations.store.create_session(ISSUER, "foreign-lead")
+    previous = client.cookies.get(SESSION_COOKIE)
+    client.cookies.set(SESSION_COOKIE, token, domain="sentinel.example.test", path="/")
+    try:
+        foreign = {"X-Organization-ID": str(organizations.unrelated)}
+        theirs = client.get("/v1/engagements", headers=foreign).json()
+        assert not {str(v) for v in made.values()} & {row["id"] for row in theirs}
+        assert (
+            client.get(
+                f"/v1/engagements/{made['active']}/scope-revisions", headers=foreign
+            ).status_code
+            == 404
+        )
+    finally:
+        client.cookies.set(
+            SESSION_COOKIE, previous, domain="sentinel.example.test", path="/"
+        )
+
+
 def test_role_pools_reject_privileged_and_wrong_logins(organizations):
     unsafe = restricted_engine(organizations.admin.url, "sentinel_runtime")
     wrong = restricted_engine(organizations.auth.url, "sentinel_runtime")

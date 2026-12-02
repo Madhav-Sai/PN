@@ -20,10 +20,11 @@ function csrfToken(): string | undefined {
 export async function api<T>(
   path: string,
   org: string,
-  options: { method?: "GET" | "POST"; body?: unknown } = {},
+  options: { method?: "GET" | "POST"; body?: unknown; idempotencyKey?: string } = {},
 ): Promise<T> {
   const method = options.method ?? "GET";
   const headers: Record<string, string> = { "X-Organization-ID": org, Accept: "application/json" };
+  if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     const token = csrfToken();

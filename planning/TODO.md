@@ -386,6 +386,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-02 — Build dashboard and engagement wizard**
   - Dependency: M6-01
   - Acceptance: Scope draft vs activation visually distinct.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-03 — Build live run activity and stop controls**
   - Dependency: M6-02

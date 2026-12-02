@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
+import { Dashboard } from "./dashboard";
 import { useSession } from "./lib/session";
 import { withOrg } from "./lib/ui";
 
@@ -26,6 +27,7 @@ export default function Home() {
         <p>
           You are signed in as {ready.user.display_name} with the <strong>{ready.current.role}</strong> role.
         </p>
+        <Dashboard org={ready.current} />
       </div>
     );
   }

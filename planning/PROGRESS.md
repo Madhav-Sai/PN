@@ -1654,3 +1654,29 @@ The reviewer accepted M5-15 with notes and requested changes on 3d6b357. Now fix
 - `scripts/check-web-ui.sh`: both checks PASS.
 - `scripts/check.sh`: passed.
 - The database test for the organization list passes.
+
+## M6-02 dashboard and engagement wizard — verified, awaiting review (2026-12-02)
+
+**API.**
+- `GET /v1/engagements` lists engagements newest first, paged with `before`. Each item has the latest scope revision and its status, plus the revision in force now. That uses the same rule as `authorized_scope`: the newest decided revision, approved, inside its window, and the engagement not stopped.
+- `GET /v1/engagements/{id}/scope-revisions` returns the scope history.
+- Both need the existing read permissions (lead), and other tenants get 404.
+
+**Web.**
+- **Dashboard:** counts, plus a scope badge per engagement. The words carry the meaning; colour and border only repeat them:
+  - draft: dashed, "Draft only: … nothing is authorized";
+  - active: solid, "Authorized: revision N in force until …".
+- **Wizard:** name, then rules of engagement (targets, exclusions, authorization reference, emergency contact, local-time window sent as UTC, activities, classification, retention). Each step uses its own idempotency key, so a retry returns the same record. Saving lands on the engagement page and never approves.
+- **Engagement page:** shows the scope in force, a pending draft and the history. Activation is a separate button, enabled only after ticking a confirmation that names the authorization reference. Roles without `decide_scope` don't see the button.
+
+**Tests.**
+- `test_engagement_list_distinguishes_scope_drafts_from_scope_in_force`.
+- `apps/web/e2e/engagement-ui.mjs`, added to `scripts/check-web-ui.sh`.
+- Mutation detected: approval enabled without confirmation.
+
+**Test reliability fix.** The end-to-end scripts left `next-server` processes running, which could serve a stale build to the next run. They now start the server in its own process group and stop the whole group.
+
+**Commands.**
+- `scripts/check.sh`: 659 passed.
+- `scripts/check-db.sh -q -rf`: 186 passed.
+- `scripts/check-web-ui.sh`: 3 PASS.

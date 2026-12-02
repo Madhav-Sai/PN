@@ -11,10 +11,12 @@ type NavItem = { label: string; href: string; permission: string | null };
 
 /** Which permission each screen needs, so a deep link explains itself before any call. */
 const ROUTES: { pattern: RegExp; permission: string }[] = [
+  { pattern: /^\/engagements\/new$/, permission: "create_engagement_draft" },
   { pattern: /^\/engagements\/[^/]+\/findings$/, permission: "read_findings" },
   { pattern: /^\/engagements\/[^/]+\/coverage$/, permission: "read_checks" },
   { pattern: /^\/findings\/[^/]+$/, permission: "read_findings" },
   { pattern: /^\/artifacts\/[^/]+$/, permission: "read_artifact" },
+  { pattern: /^\/engagements\/[^/]+$/, permission: "read_engagement_draft" },
 ];
 
 export function requiredPermission(pathname: string): string | null {
@@ -24,8 +26,9 @@ export function requiredPermission(pathname: string): string | null {
 function navigation(pathname: string, org: Organization): NavItem[] {
   const items: NavItem[] = [{ label: "Overview", href: "/", permission: null }];
   const engagement = pathname.match(/^\/engagements\/([^/]+)/)?.[1];
-  if (engagement) {
+  if (engagement && engagement !== "new") {
     items.push(
+      { label: "Engagement", href: `/engagements/${engagement}`, permission: "read_engagement_draft" },
       { label: "Findings", href: `/engagements/${engagement}/findings`, permission: "read_findings" },
       { label: "Coverage", href: `/engagements/${engagement}/coverage`, permission: "read_checks" },
     );
