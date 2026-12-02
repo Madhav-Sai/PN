@@ -910,3 +910,46 @@ A separate review agent worked on a snapshot of d6b8348 and did not edit the rep
 - **Commands:** `scripts/check.sh` 537 passed; `scripts/check-db.sh -q` 144 passed.
 - **Limitation:** there is no API endpoint yet; the coordinator in M5-07 calls this.
 - **Next:** M5-06.
+
+## M5-06 Bounded AI planner — Verified, awaiting review (2026-12-02)
+
+`packages/database/ai_planner.py` `plan_with_model` handles one model suggestion per call.
+
+**Context.** The server builds it itself, under the scope lock:
+- the open run;
+- the scope revision currently in force;
+- only this tenant's in-scope evidence.
+
+**Model call.** The M4-13 triage runs through the router: strict schema, only offered IDs, one repair, rule-only fallback on outage.
+
+**Deterministic gates** (`packages/ai/planning.py`), applied before any task exists:
+- **Prerequisites:**
+  - inventory, configuration and advisory tasks must list assets, and every piece of cited evidence must belong to one of those assets;
+  - `review_finding` needs an open finding;
+  - `review_coverage` needs methodology checks;
+  - `draft_report` needs at least one completed task and no live review tasks.
+- **Cap:** at most 25 model tasks per run.
+- **Dedup:** suggestions are deduplicated against existing tasks using a reference-only input hash (origin, scope revision, sorted asset and evidence IDs). Rewording the same suggestion does not create a second task. This uses the same coverage rule as M5-05 (the shared `covered_hashes`).
+- **Model text:** the summary becomes the task reason only after control and bidi characters are stripped and it is capped at 500 characters. This closes review finding 8b for this path.
+
+**Result.** An accepted suggestion becomes a `proposed` task. It still needs policy (M5-08) before it can be queued. Every outcome is audited as `run.model_proposal`: proposed or duplicate count as success; rejected, refused or rule-only count as denied.
+
+**Tests.**
+- 14 unit tests (prerequisites, order-independent input, sanitising).
+- An integration test with scope revision 2 in force covers each of these:
+  - proposed;
+  - duplicate;
+  - out-of-scope evidence rejected after repair;
+  - missing finding;
+  - unfinished review;
+  - unlisted asset;
+  - model outage;
+  - cap reached;
+  - exactly one task created;
+  - audit outcomes.
+
+**Mutation checks.** Removing prerequisites, dedup, sanitising, the evidence scope filter, the cap, or using a fixed scope revision each fails a test.
+
+**Commands.** `scripts/check.sh` 551 passed; `scripts/check-db.sh -q` 145 passed.
+
+**Next.** M5-07.

@@ -42,6 +42,7 @@ from packages.ai.suggestions import suggest
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database import leases
+from packages.database.ai_planner import PlanOutcome, plan_with_model
 from packages.database.approvals import (
     ApprovalConflict,
     ApprovalRejected,
@@ -7625,3 +7626,131 @@ def test_methodology_generation_respects_status_limits_and_run_state(
         )
     with pytest.raises(TransitionRejected, match="engagement_stopped"):
         generate(organizations, engagement, stopped_run)
+
+
+# --- M5-06 bounded AI planner -------------------------------------------------
+
+
+def test_model_task_proposals_are_gated_deduplicated_and_capped(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "ai-plan", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    for index in (1, 2):  # The proposal must name the revision in force: 2.
+        decided = decide(upload_client, headers, revise(index), "approval")
+        assert decided.status_code == 200, decided.text
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    with organizations.admin.begin() as connection:
+        rows = connection.execute(
+            select(
+                ObservationRow.id, ObservationRow.asset_id, Asset.canonical_identifier
+            )
+            .join(Asset, Asset.id == ObservationRow.asset_id)
+            .where(ObservationRow.engagement_id == engagement)
+            .order_by(ObservationRow.id)
+        ).all()
+    inside = [r for r in rows if r.canonical_identifier == "192.0.2.10"]
+    outside = [
+        r for r in rows if r.canonical_identifier not in ("192.0.2.10", "2001:db8::20")
+    ]
+    assert len(inside) >= 2 and outside
+    run = new_run(organizations, engagement)
+
+    def plan(replies, observations):
+        with as_member(organizations, "lead") as (connection, _):
+            return plan_with_model(
+                connection,
+                ModelRouter(MockProvider([json.dumps(r) for r in replies])),
+                org_id=organizations.org,
+                engagement_id=engagement,
+                run_id=run,
+                actor=organizations.people["lead"],
+                observation_ids=[r.id for r in observations],
+            )
+
+    def reply(
+        evidence, task_type="review_configuration_evidence", assets=None, **extra
+    ):
+        return {
+            "task_type": task_type,
+            "engagement_id": str(engagement),
+            "scope_revision": 2,
+            "asset_ids": [
+                str(a) for a in (assets if assets is not None else [evidence.asset_id])
+            ],
+            "evidence_ids": [str(evidence.id)],
+            "summary": "Review\x1b[2J the ‮service banner.",
+            "uncertainty": "medium",
+            **extra,
+        }
+
+    first = plan([reply(inside[0])], inside + outside)
+    assert first.outcome is PlanOutcome.PROPOSED, first.problems
+    with as_member(organizations, "lead") as (connection, _):
+        task = connection.execute(
+            select(Task.task_type, Task.input, Task.state, Task.state_reason).where(
+                Task.id == first.task_id
+            )
+        ).one()
+    assert (
+        task.state == "proposed" and task.task_type == "review_configuration_evidence"
+    )
+    assert task.input == {
+        "origin": "model",
+        "scope_revision": 2,
+        "asset_ids": [str(inside[0].asset_id)],
+        "evidence_ids": [str(inside[0].id)],
+    }
+    assert "\x1b" not in task.state_reason and "‮" not in task.state_reason
+
+    # The same suggestion again is a duplicate, not a second task.
+    assert plan([reply(inside[0])], inside).outcome is PlanOutcome.DUPLICATE
+    # Out-of-scope evidence is never offered, so citing it fails validation twice.
+    bad = reply(outside[0])
+    rejected = plan([bad, bad], inside + outside)
+    assert rejected.outcome is PlanOutcome.REJECTED and rejected.task_id is None
+    # Prerequisites are checked by the server, not trusted from the model.
+    refused = plan([reply(inside[1], "review_finding")], inside)
+    assert refused.outcome is PlanOutcome.REFUSED
+    assert refused.problems == ("no_open_finding",)
+    report = plan([reply(inside[1], "draft_report")], inside)
+    assert report.problems == ("review_not_finished",)
+    unlisted = plan([reply(inside[1], assets=[])], inside)
+    assert set(unlisted.problems) == {"asset_required", "evidence_asset_not_listed"}
+    # A model outage falls back to rule-only and proposes nothing.
+    with as_member(organizations, "lead") as (connection, _):
+        down = plan_with_model(
+            connection,
+            ModelRouter(MockProvider([RuntimeError("down")])),
+            org_id=organizations.org,
+            engagement_id=engagement,
+            run_id=run,
+            actor=organizations.people["lead"],
+            observation_ids=[r.id for r in inside],
+        )
+    assert down.outcome is PlanOutcome.RULE_ONLY
+    # The per-run cap counts model tasks already in the run.
+    monkeypatch.setattr("packages.ai.planning.MAX_MODEL_TASKS_PER_RUN", 1)
+    capped = plan([reply(inside[1])], inside)
+    assert capped.outcome is PlanOutcome.REFUSED and capped.problems == (
+        "model_task_limit",
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 1
+    with organizations.admin.begin() as connection:
+        outcomes = (
+            connection.execute(
+                text(
+                    "SELECT outcome FROM sentinel.audit_events "
+                    "WHERE action = 'run.model_proposal' AND object_id = :run "
+                    "ORDER BY id"
+                ),
+                {"run": str(run)},
+            )
+            .scalars()
+            .all()
+        )
+    assert sorted(outcomes) == ["denied"] * 6 + ["success"] * 2

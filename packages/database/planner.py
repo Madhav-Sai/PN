@@ -46,18 +46,10 @@ def _task_input(check: Row[Any]) -> dict[str, object]:
     }
 
 
-def generate_review_tasks(
-    connection: Connection,
-    *,
-    org_id: OrganizationId,
-    engagement_id: EngagementId,
-    run_id: UUID,
-    actor: UserId,
-    loaded: LoadedCatalog,
-    limit: int = MAX_TASKS,
-) -> Generated:
-    if not 1 <= limit <= MAX_TASKS:
-        raise ValueError("limit must be between 1 and MAX_TASKS")
+def require_open_run(
+    connection: Connection, engagement_id: EngagementId, run_id: UUID
+) -> None:
+    """The run belongs to this engagement, is open, and the engagement is not stopped."""
     run = connection.execute(
         select(Run.state, Run.engagement_id).where(Run.id == run_id)
     ).one_or_none()
@@ -74,6 +66,36 @@ def generate_review_tasks(
         raise TransitionRejected("engagement_unavailable")
     if engagement.stop_flag or engagement.status in ("stopped", "closed"):
         raise TransitionRejected("engagement_stopped")
+
+
+def covered_hashes(
+    connection: Connection, engagement_id: EngagementId, run_id: UUID
+) -> set[str]:
+    """Inputs already planned: live tasks anywhere in the engagement, and any task in
+    this run (a run holds each input once, whatever state it reached)."""
+    return set(
+        connection.execute(
+            select(Task.input_hash).where(
+                Task.engagement_id == engagement_id,
+                (Task.state.not_in(RETIRED)) | (Task.run_id == run_id),
+            )
+        ).scalars()
+    )
+
+
+def generate_review_tasks(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    engagement_id: EngagementId,
+    run_id: UUID,
+    actor: UserId,
+    loaded: LoadedCatalog,
+    limit: int = MAX_TASKS,
+) -> Generated:
+    if not 1 <= limit <= MAX_TASKS:
+        raise ValueError("limit must be between 1 and MAX_TASKS")
+    require_open_run(connection, engagement_id, run_id)
 
     # Applicability is recomputed from facts in scope *now*, not trusted from when
     # the check row was created.
@@ -102,16 +124,7 @@ def generate_review_tasks(
             MethodologyCheck.id,
         )
     ).all()
-    # Skip a check covered by a live task anywhere in the engagement, or by any task
-    # in this run (a run holds each input once, whatever state it reached).
-    live = set(
-        connection.execute(
-            select(Task.input_hash).where(
-                Task.engagement_id == engagement_id,
-                (Task.state.not_in(RETIRED)) | (Task.run_id == run_id),
-            )
-        ).scalars()
-    )
+    live = covered_hashes(connection, engagement_id, run_id)
     created: list[UUID] = []
     skipped = 0
     truncated = False

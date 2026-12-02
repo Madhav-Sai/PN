@@ -347,6 +347,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-06 — Add bounded AI planner**
   - Dependency: M5-05
   - Acceptance: Structured suggestions, dedup and prerequisite checks.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-07 — Build LangGraph coordinator and persistent checkpoint**
   - Dependency: M5-06
