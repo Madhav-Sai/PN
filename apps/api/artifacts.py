@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.engine import Engine
 from starlette.concurrency import run_in_threadpool
@@ -36,7 +36,12 @@ from packages.database.imports import (
     record_attempt,
     record_import,
 )
-from packages.database.redactions import create_redaction, restricted_preview
+from packages.database.redactions import (
+    EvidenceEntry,
+    create_redaction,
+    list_evidence,
+    restricted_preview,
+)
 from packages.domain.identity import (
     ArtifactId,
     ArtifactSource,
@@ -129,6 +134,35 @@ class ArtifactSummary(BaseModel):
     def of(cls, record: ArtifactRecord) -> "ArtifactSummary":
         fields = {name: getattr(record, name) for name in cls.model_fields}
         return cls.model_validate(fields)
+
+
+class RedactionStatus(BaseModel):
+    """Counts only. The report never carries masked values."""
+
+    redacted_id: UUID
+    masked: int
+    flagged: int
+    ambiguous: bool
+
+
+class EvidenceItem(ArtifactSummary):
+    """An original in the evidence library with its current redacted copy, if any."""
+
+    redaction: RedactionStatus | None
+
+    @classmethod
+    def entry(cls, entry: EvidenceEntry) -> "EvidenceItem":
+        summary = ArtifactSummary.of(entry.artifact).model_dump()
+        redaction = None
+        if entry.redacted_id is not None:
+            report = entry.report or {}
+            redaction = RedactionStatus(
+                redacted_id=entry.redacted_id,
+                masked=int(report.get("masked", 0)),
+                flagged=int(report.get("flagged", 0)),
+                ambiguous=bool(report.get("ambiguous")),
+            )
+        return cls.model_validate({**summary, "redaction": redaction})
 
 
 def artifacts_router(
@@ -539,6 +573,25 @@ def artifacts_router(
                 "X-Artifact-Media-Type": artifact.media_type,
             },
         )
+
+    @router.get("/v1/engagements/{engagement_id}/artifacts")
+    def library(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        org_id: OrgHeader,
+        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+        offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    ) -> list[EvidenceItem]:
+        """Originals with their redaction status. Content is reached only by preview."""
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_ARTIFACT
+        ) as (connection, _, _):
+            entries = list_evidence(
+                connection, engagement_id, limit=limit, offset=offset
+            )
+        return [EvidenceItem.entry(entry) for entry in entries]
 
     @router.get("/v1/artifacts/{artifact_id}")
     def metadata(

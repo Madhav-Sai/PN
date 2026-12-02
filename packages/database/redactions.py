@@ -4,18 +4,20 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.engine import Connection
 
 from packages.database.artifacts import (
+    FIELDS,
+    ArtifactRecord,
     ArtifactUnavailable,
     get_artifact,
     read_artifact,
     store_derivative,
 )
 from packages.database.audit import Outcome, record_event
-from packages.database.models import ArtifactDerivative
-from packages.domain.identity import ArtifactId, ArtifactSource, UserId
+from packages.database.models import Artifact, ArtifactDerivative
+from packages.domain.identity import ArtifactId, ArtifactSource, EngagementId, UserId
 from packages.domain.redaction import HIGH_ENTROPY, REDACTOR, VERSION, redact
 from packages.storage.objects import ObjectStore
 
@@ -122,3 +124,58 @@ def restricted_preview(
         bool(existing.details.get("ambiguous")),
         existing.details,
     )
+
+
+@dataclass(frozen=True)
+class EvidenceEntry:
+    """An original artifact and its current redacted copy, if any. No object key."""
+
+    artifact: ArtifactRecord
+    redacted_id: UUID | None
+    report: dict[str, Any] | None
+
+
+def list_evidence(
+    connection: Connection,
+    engagement_id: EngagementId,
+    *,
+    limit: int,
+    offset: int,
+) -> list[EvidenceEntry]:
+    """Originals only, newest first. Visibility is the artifact row under RLS.
+
+    A redaction by an older redactor version does not count: the preview would not
+    serve it either, so the library shows the original as not yet redacted.
+    """
+    current = (
+        select(ArtifactDerivative.derived_artifact_id, ArtifactDerivative.details)
+        .where(
+            ArtifactDerivative.original_artifact_id == Artifact.id,
+            ArtifactDerivative.reason == "redaction",
+            ArtifactDerivative.tool == REDACTOR,
+            ArtifactDerivative.tool_version == VERSION,
+        )
+        .order_by(ArtifactDerivative.created_at.desc())
+        .limit(1)
+        .lateral("current_redaction")
+    )
+    rows = connection.execute(
+        select(*FIELDS, current.c.derived_artifact_id, current.c.details)
+        .outerjoin(current, true())
+        .where(
+            Artifact.engagement_id == engagement_id,
+            Artifact.source != ArtifactSource.DERIVED,
+        )
+        .order_by(Artifact.received_at.desc(), Artifact.id)
+        .limit(limit)
+        .offset(offset)
+    ).mappings()
+    entries = []
+    for row in rows:
+        fields = {name: row[name] for name in ArtifactRecord.__dataclass_fields__}
+        entries.append(
+            EvidenceEntry(
+                ArtifactRecord(**fields), row["derived_artifact_id"], row["details"]
+            )
+        )
+    return entries

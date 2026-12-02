@@ -10950,3 +10950,82 @@ def test_approval_inbox_shows_the_exact_scope_input_and_expiry(client, organizat
             ).scalar_one()
             == 0
         )
+
+
+# --- M6-05 evidence library -----------------------------------------------------
+
+
+def test_evidence_library_lists_originals_with_redaction_status_only(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    from packages.database.redactions import list_evidence
+    from tests.test_redaction import GITHUB
+
+    engagement, _, headers = approved_scope(upload_client, organizations, "library")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    route = f"/v1/engagements/{engagement}/artifacts"
+    secret = upload_client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"title": "tokens", "text": f"token: {GITHUB}\nseen on 192.0.2.10"},
+        headers=plain,
+    ).json()
+    plainnote = upload_client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"text": "Gateway banner only"},
+        headers=plain,
+    ).json()
+
+    listed = upload_client.get(route, headers=plain)
+    assert listed.status_code == 200, listed.text
+    assert listed.headers["cache-control"] == "no-store"
+    items = listed.json()
+    assert {item["id"] for item in items} == {secret["id"], plainnote["id"]}
+    assert all(item["redaction"] is None for item in items)
+    assert "object_key" not in listed.text and GITHUB not in listed.text
+
+    redacted = upload_client.post(
+        f"/v1/artifacts/{secret['id']}/redactions", headers=plain
+    ).json()
+    items = {
+        item["id"]: item for item in upload_client.get(route, headers=plain).json()
+    }
+    # The redacted copy is an artifact too, but the library lists originals only.
+    assert set(items) == {secret["id"], plainnote["id"]}
+    assert items[secret["id"]]["redaction"] == {
+        "redacted_id": redacted["derived_id"],
+        "masked": 1,
+        "flagged": 0,
+        "ambiguous": False,
+    }
+    assert items[plainnote["id"]]["redaction"] is None
+    assert GITHUB not in upload_client.get(route, headers=plain).text
+
+    # Paging and bounds.
+    first = upload_client.get(route + "?limit=1", headers=plain).json()
+    second = upload_client.get(route + "?limit=1&offset=1", headers=plain).json()
+    assert len(first) == 1 and len(second) == 1 and first[0]["id"] != second[0]["id"]
+    for bad in ("limit=0", "limit=201", "offset=-1"):
+        assert upload_client.get(f"{route}?{bad}", headers=plain).status_code == 422
+
+    # A redaction by an older redactor is not the current copy, as for the preview.
+    monkeypatch.setattr("packages.database.redactions.VERSION", "older")
+    stale = upload_client.get(route, headers=plain).json()
+    assert all(item["redaction"] is None for item in stale)
+    monkeypatch.undo()
+
+    # Reviewers read the library; analysts and other tenants do not.
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        seen = upload_client.get(route, headers=reviewer)
+        assert seen.status_code == 200 and len(seen.json()) == 2
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert upload_client.get(route, headers=analyst).status_code == 403
+    other_org = {**plain, "X-Organization-ID": str(organizations.unrelated)}
+    assert upload_client.get(route, headers=other_org).status_code in (403, 404)
+    assert (
+        upload_client.get(f"/v1/engagements/{uuid4()}/artifacts", headers=plain).json()
+        == []
+    )
+    with tenant_transaction(
+        organizations.runtime, organizations.foreign, organizations.unrelated
+    ) as (connection, _):
+        assert list_evidence(connection, engagement, limit=10, offset=0) == []
