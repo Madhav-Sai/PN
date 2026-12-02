@@ -292,9 +292,11 @@ def test_a_secret_keyword_no_rule_understood_is_flagged():
     result = redact_text("the password is in the vault\nnothing here\n")
     assert result.ambiguous
     assert [(h.kind, h.line) for h in result.hits] == [("unmasked_secret_keyword", 1)]
-    # A masked line is not flagged again, and our own exact mask is left alone.
+    # A masked value is not flagged. Input that merely looks like a mask is not
+    # trusted as one: it is masked again (harmless) rather than skipped.
     masked = redact_text("password: [REDACTED:assigned_secret]\n")
-    assert masked.hits == () and not masked.ambiguous
+    assert [h.kind for h in masked.hits] == ["assigned_secret"]
+    assert not masked.ambiguous
 
 
 def test_masking_keeps_the_rest_of_a_json_line():
@@ -320,3 +322,97 @@ def test_the_version_changes_with_any_rule_change():
     source = Path(module.__file__).read_bytes()
     assert module.VERSION == "r-" + hashlib.sha256(source).hexdigest()[:16]
     assert len(module.VERSION) <= 32  # artifact_derivatives.tool_version
+
+
+AZURE = filler("azure", 44, MIXED)
+
+
+@pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        (
+            f"SMB 192.0.2.10 445 DC01 [+] corp.local\\admin:{PASSWORD} (Pwn3d!)",
+            PASSWORD,
+        ),
+        (f"CORP\\svc_backup:{PASSWORD}", PASSWORD),
+        (f"CORP\\admin  {PASSWORD}", PASSWORD),
+        (f"[+] VALID LOGIN:  admin@corp.local:{PASSWORD}", PASSWORD),
+        (f"net user helpdesk {PASSWORD} /add /domain", PASSWORD),
+        (f"docker login -u admin -p {PASSWORD} registry.example", PASSWORD),
+        (
+            f"ipmitool -I lanplus -H 192.0.2.10 -U admin -P {PASSWORD} chassis status",
+            PASSWORD,
+        ),
+        (f"mongo -u admin -p {PASSWORD} --authenticationDatabase admin", PASSWORD),
+        (f"ldapsearch -x -D cn=admin -w{PASSWORD} -b dc=corp", PASSWORD),
+        (f"curl -uadmin:{PASSWORD} https://192.0.2.10/", PASSWORD),
+        (f"keytool -list -keystore k.jks -storepass {PASSWORD}", PASSWORD),
+        (f"vncviewer -passwd {PASSWORD} 192.0.2.10", PASSWORD),
+        (f"$s = ConvertTo-SecureString '{PASSWORD}' -AsPlainText -Force", PASSWORD),
+        (f"PASS {PASSWORD}", PASSWORD),
+        (f"AUTH {PASSWORD}", PASSWORD),
+        (f"crypto isakmp key {PASSWORD} address 0.0.0.0", PASSWORD),
+        (f" pre-shared-key ascii-text {PASSWORD}", PASSWORD),
+        (f" ip ospf message-digest-key 1 md5 {PASSWORD}", PASSWORD),
+        (f"ntp authentication-key 1 md5 {PASSWORD} 7", PASSWORD),
+        (f" wpa-psk ascii 0 {PASSWORD}", PASSWORD),
+        (f"set snmp community {PASSWORD} authorization read-only", PASSWORD),
+        (f"    set password ENC {PASSWORD}", PASSWORD),
+        (f'set system root-authentication encrypted-password "{PASSWORD}"', PASSWORD),
+        (f"root:$y$j9T${PASSWORD}:19000:0:99999:7:::", PASSWORD),
+        (f"DefaultEndpointsProtocol=https;AccountName=a;AccountKey={AZURE};", AZURE),
+        (f"https://a.blob.example/c?sv=2022&sig={PASSWORD}", PASSWORD),
+        (f"db.example:5432:app:svc:{PASSWORD}", PASSWORD),
+        (f"psk={PASSWORD}", PASSWORD),
+        (f"define( 'AUTH_KEY', '{PASSWORD}' );", PASSWORD),
+        (f"SECRET_KEY = '{PASSWORD}'", PASSWORD),
+        (f'{{"password": "a\\"{PASSWORD}"}}', PASSWORD),
+        (f"machine h login admin password {PASSWORD}", PASSWORD),
+        (f"htpasswd -b .htpasswd admin {PASSWORD}", PASSWORD),
+        (f"|     admin:{PASSWORD} - Valid credentials", PASSWORD),
+        (f"192.0.2.10 [{PASSWORD}] Cisco IOS Software", PASSWORD),
+        (f"https://h/login?user=admin&pw={PASSWORD}", PASSWORD),
+        (f"passwort: {PASSWORD}", PASSWORD),
+        (f"-----BEGIN RSA PRIVATE KEY-----\n{KEY_BODY}\n{KEY_BODY}", KEY_BODY),
+    ],
+)
+def test_seventh_review_formats_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"net user admin {PASSWORD} /add & rem password [REDACTED:x]",
+        f"[REDACTED:x] sshpass_password_file {PASSWORD}",
+        f"sqlcmd -S db -U sa -P {PASSWORD}; hidden password follows",
+        f"pass\u200bword: {PASSWORD}",
+        f"\uff50assword: {PASSWORD}",
+    ],
+)
+def test_forged_masks_and_hidden_keywords_cannot_suppress_review(line):
+    result = redact_text(line + "\n")
+    assert PASSWORD not in result.text or result.ambiguous, line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Password last set: 2026-01-01",
+        "Password complexity is disabled on DC01",
+        "Secret management is weak",
+        "auth sha256 fingerprint ok",
+        "nmap -p 22,80,443 192.0.2.10",
+        "docker run -p 8080:80 image",
+        "mkdir -p /tmp/evidence",
+    ],
+)
+def test_ordinary_prose_and_commands_are_not_masked(line):
+    assert "[REDACTED" not in redact_text(line + "\n").text, line
+
+
+def test_truncated_private_keys_are_masked_and_flagged():
+    result = redact_text(f"-----BEGIN RSA PRIVATE KEY-----\n{KEY_BODY}\nAb12\n")
+    assert KEY_BODY not in result.text and "Ab12" not in result.text
+    assert {h.kind for h in result.hits} >= {"private_key", "unterminated_private_key"}

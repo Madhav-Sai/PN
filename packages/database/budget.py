@@ -93,7 +93,12 @@ def reserve(
                 },
             ).scalar_one()
     except DBAPIError as error:
-        for reason in ("budget_exhausted", "invalid_amount", "invalid_lifetime"):
+        for reason in (
+            "budget_exhausted",
+            "invalid_amount",
+            "invalid_lifetime",
+            "not_a_member",
+        ):
             if reason in str(error.orig):
                 raise BudgetRefused(reason) from None
         raise

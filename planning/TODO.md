@@ -263,10 +263,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Restricted/unauthorized inputs never leave approved boundary.
   - Status: Verified, awaiting review
 
-- [ ] **M4-07 — Create provider budget ledger and reservations**
+- [x] **M4-07 — Create provider budget ledger and reservations**
   - Dependency: M4-06
   - Acceptance: Concurrent reservation test prevents overspend.
-  - Status: Verified, awaiting review
 
 - [ ] **M4-08 — Implement usage and pricing metadata**
   - Dependency: M4-07
@@ -333,10 +332,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Scoped applicable review tasks only.
   - Status: Verified, awaiting review
 
-- [ ] **M5-06 — Add bounded AI planner**
+- [x] **M5-06 — Add bounded AI planner**
   - Dependency: M5-05
   - Acceptance: Structured suggestions, dedup and prerequisite checks.
-  - Status: Verified, awaiting review
 
 - [x] **M5-07 — Build LangGraph coordinator and persistent checkpoint**
   - Dependency: M5-06
@@ -383,6 +381,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-01 — Build application shell and organization selector**
   - Dependency: M5-16
   - Acceptance: Responsive accessible navigation and permission-aware routes.
+  - Status: In progress
 
 - [ ] **M6-02 — Build dashboard and engagement wizard**
   - Dependency: M6-01

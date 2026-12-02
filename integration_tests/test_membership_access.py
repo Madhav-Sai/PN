@@ -6680,6 +6680,27 @@ def test_model_suggestions_cite_only_scoped_evidence_and_stay_drafts(
             actor=lead,
             suggestion=result.suggestion,
         )
+        # Model text reaches analysts only after control and bidi characters go.
+        hostile = record_suggestion(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=lead,
+            suggestion=result.suggestion.model_copy(
+                update={
+                    "title": "Legacy\x1b[2J TLS\u202e enabled",
+                    "description": "Line one\u200b\x07\nLine two",
+                    "recommendation": "Disable\u202e it",
+                }
+            ),
+        )
+        stored = connection.execute(
+            select(Finding.title, Finding.summary).where(Finding.id == hostile)
+        ).one()
+        for value in stored:
+            assert not set(value) & {"\x1b", "\x07", "\u202e", "\u200b"}, value
+        assert stored.title == "Legacy [2J TLS enabled"
+        assert stored.summary.startswith("Line one\nLine two")
         outside_asset = connection.scalar(
             select(ObservationRow.asset_id).where(ObservationRow.id == out_of_scope[0])
         )
@@ -9615,6 +9636,64 @@ def test_a_slow_model_never_delays_a_global_stop_and_planning_rechecks_after(
             connection.scalar(select(func.count()).where(ModelUsage.run_id == run)) == 1
         )  # the call was still accounted
         assert not connection.scalar(select(func.count()).where(Task.run_id == run))
+
+
+def test_a_scope_approved_during_the_model_call_refuses_the_stale_proposal(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "scope-mid-call", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    with organizations.admin.begin() as connection:
+        evidence = connection.execute(
+            select(ObservationRow.id, ObservationRow.asset_id)
+            .join(Asset, Asset.id == ObservationRow.asset_id)
+            .where(
+                ObservationRow.engagement_id == engagement,
+                Asset.canonical_identifier == "192.0.2.10",
+            )
+            .limit(1)
+        ).one()
+    run = new_run(organizations, engagement)
+    decided = {}
+
+    class ScopeChangesMidCall(MockProvider):
+        def complete(self, request):
+            started = time.monotonic()
+            decided["status"] = decide(
+                upload_client, headers, revise(2), "approval"
+            ).status_code
+            decided["took"] = time.monotonic() - started
+            return super().complete(request)
+
+    reply = {
+        "task_type": "review_configuration_evidence",
+        "engagement_id": str(engagement),
+        "scope_revision": 1,
+        "asset_ids": [str(evidence.asset_id)],
+        "evidence_ids": [str(evidence.id)],
+        "summary": "Review the service banner.",
+        "uncertainty": "medium",
+    }
+    with as_member(organizations, "lead") as (connection, _):
+        result = plan_with_model(
+            connection,
+            ModelRouter(ScopeChangesMidCall([json.dumps(reply)])),
+            org_id=organizations.org,
+            engagement_id=engagement,
+            run_id=run,
+            actor=organizations.people["lead"],
+            observation_ids=[evidence.id],
+        )
+    # The scope decision did not wait for the model, and the proposal made against
+    # revision 1 is not filed under revision 2.
+    assert decided["status"] == 200 and decided["took"] < 3
+    assert result.outcome is PlanOutcome.REFUSED and result.task_id is None
+    assert result.problems == ("scope_changed",)
 
 
 # --- M5-13 cancellation and emergency stop ----------------------------------------

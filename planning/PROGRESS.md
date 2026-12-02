@@ -1567,3 +1567,57 @@ The reviewer accepted M5-15 with notes and requested changes on 3d6b357. Now fix
 - Adversarial timing: at most about 2.3 s/MB.
 
 **Next.** Independent re-review of M2-13, M4-07 and M5-06, then M6-01.
+
+## Review 7 (re-review of M2-13, M4-07, M5-06) and fixes (2026-12-02)
+
+**Verdicts** (independent reviewer, at 8acb9aa; suites reproduced, mutation checks run):
+- **M4-07:** Accepted with notes, now Done.
+- **M5-06:** Accepted with notes, now Done.
+- **M2-13:** Changes requested again.
+
+**M2-13 fixes.**
+- **Finding 1 (major), more credential forms.** Generic password flags of any tool (`-p/-P/-w/--password/-storepass/-passwd…`), skipping port lists and paths. New or extended rules:
+  - nxc/cme `[+] DOMAIN\user:pw`, kerbrute `VALID LOGIN`, secretsdump/lsassy `DOMAIN\user` lines;
+  - `net user`, `ConvertTo-SecureString`, `PASS`/`AUTH` transcripts;
+  - IOS/Juniper/FortiGate key forms (isakmp, pre-shared, OSPF/NTP md5, wpa-psk, snmp community, `set password ENC`);
+  - yescrypt/argon2 crypt;
+  - Azure AccountKey, SAS `sig`, `psk`, `.pgpass`, WordPress constants, `SECRET_KEY`-style suffixes, escaped quotes in JSON;
+  - netrc, `htpasswd -b`, Nmap brute output, onesixtyone;
+  - non-English password keywords.
+- **Finding 2 (major), spoofable safety net.** While rules run, masks are private per-run markers. A keyword is flagged unless a mask follows it on its line. Text cannot forge a marker, and one masked secret no longer hides another on the same line.
+- **Evasion.** Zero-width, bidi and full-width characters are flagged `obfuscated_text`.
+- **Truncated keys.** A private key with no END marker is masked and flagged.
+- **Finding 3, over-masking.** Bare `password|secret` is masked only when the value ends the line. SNMPv3 keys need `v3` context. Prose such as "Password last set" stays intact.
+- **Finding 4, request time.** Inline cap lowered to 2 MB. Worst measured case is about 3.4 s/MB, so at most about 7 s per request.
+- **Reviewer probe (about 140 cases):**
+  - 1 unflagged leak remains: a bare function argument such as `login(user, '…')`, with nothing marking it as a password. This is a known limit of pattern-based redaction.
+  - 4 cases are flagged for human review.
+- **Tests:**
+  - `test_seventh_review_formats_are_masked` (38 cases);
+  - forged-mask and hidden-keyword cases;
+  - over-masking cases;
+  - truncated key.
+- **Mutations:** the old spoofable check and removing the generic flag rule are both detected.
+
+**M5-06 findings 9 and 10 fixed.**
+- New test: a scope approved during the model call is refused as `scope_changed`; the decision did not wait.
+- New test: hostile `record_suggestion` text is stored cleaned.
+- Both are mutation-checked.
+
+**M4-07 note fixed.** `not_a_member` maps to BudgetRefused.
+
+**Still open, M4-07:**
+- record late actuals instead of releasing them, or enforce provider timeout < reservation lifetime, before any paid provider;
+- the definer does not check that the engagement belongs to the organization;
+- the month boundary follows the session TimeZone.
+
+**Still open, M5-06:**
+- the transaction is held across the model call; bound it with timeouts in H;
+- `PlanResult.problems` is not sanitized for future API consumers.
+
+**Commands.**
+- `scripts/check.sh`: 659 passed.
+- `scripts/check-db.sh -q -rf`: 185 passed.
+- `scripts/check-web-ui.sh`: PASS.
+
+**Next.** Third independent review of M2-13; finish M6-01 (shell end-to-end test).
