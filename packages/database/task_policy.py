@@ -3,8 +3,10 @@ the database: see migration 0041).
 
 A task's action is its type. Its targets are the assets its input references,
 resolved in this tenant and engagement; an unknown asset denies. Each evaluation is
-recorded in `task_policy_decisions`, and the database refuses `queued` unless an
-`allow` decision for the pinned scope revision was recorded in the same transaction.
+recorded in `task_policy_decisions` through `sentinel.record_task_decision()`, which
+re-checks a floor of the policy in SQL before it records an `allow` (migration 0043).
+The database refuses `queued` unless such an `allow` for the pinned scope revision and
+this task version was recorded in the same transaction.
 """
 
 from collections.abc import Iterable
@@ -13,7 +15,7 @@ from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, select, text
 from sqlalchemy.engine import Connection, Row
 
 from packages.database.approvals import (
@@ -24,7 +26,7 @@ from packages.database.approvals import (
     request_approval,
 )
 from packages.database.controls import global_stop_active
-from packages.database.models import Asset, Task, TaskPolicyDecision
+from packages.database.models import Asset, Membership, Task
 from packages.database.runs import TransitionRejected, move_task
 from packages.database.scope_authorization import (
     AuthorizedScope,
@@ -96,6 +98,29 @@ def _asset_ids(task_input: dict[str, object]) -> list[UUID]:
     return ids
 
 
+def current_role(
+    connection: Connection,
+    org_id: OrganizationId,
+    actor: UserId,
+    claimed: MembershipRole,
+) -> MembershipRole:
+    """The actor's role as stored now. The actor must be the transaction's user, and a
+    caller cannot raise its own role."""
+    session_user = connection.execute(
+        text("SELECT NULLIF(current_setting('sentinel.user_id', true), '')")
+    ).scalar_one()
+    if session_user != str(actor):
+        raise TransitionRejected("role_not_current")
+    stored = connection.execute(
+        select(Membership.role).where(
+            Membership.org_id == org_id, Membership.user_id == actor
+        )
+    ).scalar_one_or_none()
+    if stored is None or MembershipRole(stored) != claimed:
+        raise TransitionRejected("role_not_current")
+    return MembershipRole(stored)
+
+
 def _evaluate(
     connection: Connection,
     *,
@@ -154,19 +179,23 @@ def _record(
     scope_revision: int | None,
     actor: UserId,
 ) -> None:
+    # The database re-checks a floor of the policy for an allow (migration 0043) and
+    # records the decision; the runtime role cannot insert decisions itself.
+    del actor  # Recorded from the tenant transaction's user, not from the caller.
     connection.execute(
-        insert(TaskPolicyDecision).values(
-            org_id=task.org_id,
-            engagement_id=task.engagement_id,
-            task_id=task.id,
-            task_version=task_version,
-            stage=stage,
-            outcome=outcome.value,
-            reasons=list(reasons),
-            policy_version=policy_version,
-            scope_revision=scope_revision if outcome is Outcome.ALLOW else None,
-            decided_by=actor,
-        )
+        text(
+            "SELECT sentinel.record_task_decision("
+            ":task, :version, :stage, :outcome, :reasons, :policy, :revision)"
+        ),
+        {
+            "task": task.id,
+            "version": task_version,
+            "stage": stage,
+            "outcome": outcome.value,
+            "reasons": list(reasons),
+            "policy": policy_version,
+            "revision": scope_revision if outcome is Outcome.ALLOW else None,
+        },
     )
 
 
@@ -180,6 +209,7 @@ def _decide(
     allowed_from: frozenset[TaskState],
     stage: str,
 ) -> TaskDecision:
+    role = current_role(connection, org_id, actor, role)
     task = cast(
         "Row[Any] | None",
         connection.execute(
@@ -333,6 +363,7 @@ def resume_after_approval(
     Pending: no change. Rejected: rejected. Expired: expired. Granted but the scope,
     stop state or input changed: blocked or rejected, and the approval stays unused.
     """
+    role = current_role(connection, org_id, actor, role)
     task = cast(
         "Row[Any] | None",
         connection.execute(

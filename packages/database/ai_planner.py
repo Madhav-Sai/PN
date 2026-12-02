@@ -23,7 +23,12 @@ from packages.ai.router import ModelRouter
 from packages.ai.triage import EvidenceItem, TriageContext, TriageResult, triage
 from packages.database.audit import Outcome, record_event
 from packages.database.models import Finding, MethodologyCheck, Task
-from packages.database.planner import covered_hashes, require_open_run
+from packages.database.planner import (
+    covered_hashes,
+    lock_planning,
+    require_open_run,
+    require_planner,
+)
 from packages.database.runs import propose_task, task_input_hash
 from packages.database.scope_authorization import authorized_scope
 from packages.database.suggestions import evidence_context
@@ -98,6 +103,7 @@ def plan_with_model(
     actor: UserId,
     observation_ids: list[UUID],
 ) -> PlanResult:
+    require_planner(connection, org_id, actor)
     require_open_run(connection, engagement_id, run_id)
     scope = authorized_scope(connection, engagement_id, lock=True)
     offered = evidence_context(connection, engagement_id, observation_ids)
@@ -136,6 +142,9 @@ def plan_with_model(
         )
         return finish(outcome, list(result.problems))
     proposal = result.proposal
+    # Taken after the model call so a slow model does not hold other planners; the
+    # cap and duplicate checks below then see every committed proposal.
+    lock_planning(connection, engagement_id)
     state = _state(
         connection,
         engagement_id,

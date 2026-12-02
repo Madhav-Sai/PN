@@ -18,6 +18,7 @@ from typing import Any
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import select
@@ -25,7 +26,11 @@ from sqlalchemy.engine import Connection, Engine
 
 from packages.agent.state import MAX_TASK_REFS, GraphState, checked
 from packages.database.models import Run, Task
-from packages.database.planner import generate_review_tasks, require_open_run
+from packages.database.planner import (
+    PLANNERS,
+    generate_review_tasks,
+    require_open_run,
+)
 from packages.database.runs import TransitionRejected, move_run
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.task_policy import check_task_policy, resume_after_approval
@@ -36,7 +41,6 @@ from packages.domain.identity import (
     OrganizationId,
     OrganizationUUID,
     UserId,
-    UserUUID,
 )
 from packages.domain.methodology import LoadedCatalog, load_catalog
 from packages.domain.runs import RunState
@@ -65,20 +69,28 @@ def thread_id(org_id: UUID, run_id: UUID) -> str:
     return f"{org_id}:{run_id}"
 
 
-def _ids(state: GraphState) -> tuple[OrganizationId, UserId, EngagementId, UUID]:
-    return (
-        OrganizationUUID(UUID(state["org_id"])),
-        UserUUID(UUID(state["actor_id"])),
-        EngagementUUID(UUID(state["engagement_id"])),
-        UUID(state["run_id"]),
-    )
+class CallerRefused(PermissionError):
+    """The caller may not drive this run."""
 
 
 def build(
     engine: Engine,
     catalog: Callable[[], LoadedCatalog] = load_catalog,
     max_steps: int = MAX_STEPS,
+    *,
+    caller: UserId,
 ) -> StateGraph[GraphState]:
+    """Every step runs as `caller`, the user driving the graph now, with that user's
+    current role; never as the user who started the run (`actor_id` in the state)."""
+
+    def _ids(state: GraphState) -> tuple[OrganizationId, UserId, EngagementId, UUID]:
+        return (
+            OrganizationUUID(UUID(state["org_id"])),
+            caller,
+            EngagementUUID(UUID(state["engagement_id"])),
+            UUID(state["run_id"]),
+        )
+
     def guarded(step: Callable[[GraphState], dict[str, Any]]) -> Callable[..., Any]:
         def run(state: GraphState) -> GraphState:
             state = checked(state)
@@ -131,7 +143,17 @@ def build(
                 loaded=loaded,
                 limit=BATCH,
             )
-        task_ids = [*state.get("task_ids", []), *(str(t) for t in result.created)]
+            # From the database, so a replayed step (whose tasks already exist)
+            # still reports every task of the run.
+            task_ids = [
+                str(task)
+                for task in connection.execute(
+                    select(Task.id)
+                    .where(Task.run_id == run)
+                    .order_by(Task.created_at, Task.id)
+                    .limit(MAX_TASK_REFS + 1)
+                ).scalars()
+            ]
         if len(task_ids) > MAX_TASK_REFS:
             return {"stop_reason": "task_limit"}
         if result.truncated:
@@ -230,9 +252,16 @@ def coordinate(
 ) -> GraphState:
     """Start the run's graph, or continue it from its last checkpoint.
 
-    A run paused for approvals stays paused (its state is returned with phase
-    `awaiting_approval`) until called with `resume_approvals=True`."""
+    The caller must be a current member allowed to plan in this organization, and the
+    run must belong to the engagement named; the checkpoint is read only after that.
+    Every step then runs as the caller. A run paused for approvals stays paused (its
+    state is returned with phase `awaiting_approval`) until called with
+    `resume_approvals=True`."""
     refuse_external_tracing()
+    with tenant_transaction(engine, actor, org_id) as (tenant, member):
+        if member.role not in PLANNERS:
+            raise CallerRefused("role_not_permitted")
+        require_open_run(tenant, engagement_id, run_id)
     config: Any = {
         "configurable": {"thread_id": thread_id(org_id, run_id)},
         "recursion_limit": max_steps + 5,
@@ -248,9 +277,19 @@ def coordinate(
             "SELECT set_config('sentinel.org_id', %s, false)", (str(org_id),)
         )
         connection.execute("SET search_path TO sentinel_graph")
-        saver = PostgresSaver(connection)
-        app = build(engine, catalog, max_steps).compile(checkpointer=saver)
+        # Only LangGraph's own and plain types are decoded from stored checkpoints.
+        saver = PostgresSaver(
+            connection, serde=JsonPlusSerializer(allowed_msgpack_modules=None)
+        )
+        app = build(engine, catalog, max_steps, caller=actor).compile(
+            checkpointer=saver
+        )
         snapshot = app.get_state(config)
+        if snapshot.values and (
+            snapshot.values.get("engagement_id") != str(engagement_id)
+            or snapshot.values.get("org_id") != str(org_id)
+        ):
+            raise CallerRefused("run_mismatch")
         if not snapshot.values:
             start = checked(
                 {

@@ -11,7 +11,8 @@ from sqlalchemy.engine import Connection
 
 DEFAULT_TTL = 120
 
-Outcome = Literal["evidence_collected", "failed_retryable", "failed_final"]
+# Success is reported only by submit_result, together with the result.
+Outcome = Literal["failed_retryable", "failed_final"]
 
 
 @dataclass(frozen=True)

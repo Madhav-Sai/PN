@@ -14,7 +14,8 @@ a run was interrupted, `unaccounted.txt`. This parser reads only those files:
 * the import is complete only if: outcome logs exist; every report parsed and
   recorded a successful end; no target's latest outcome is `failed`; every target
   whose latest outcome is completed or skipped has its report; every target in
-  `tab-manifest.txt` has an outcome; and `unaccounted.txt` lists no target that
+  `tab-manifest.txt` has an outcome; every report belongs to a logged or listed
+  target; and `unaccounted.txt` lists no target that
   lacks a later completed or skipped outcome (ScanRunner never clears that file).
 
 NetExec tables, inventories, HTML and console logs are ignored. The archive is
@@ -266,6 +267,10 @@ def parse(data: bytes) -> object:
         if outcome in ("completed", "skipped") and _report_name(target) not in present
     )
     unlogged = sorted(target for target in planned if target not in outcomes)
+    # A report whose target has no outcome line and is not in the manifest cannot be
+    # tied to the run's bookkeeping (for example a log line was lost).
+    known = {_report_name(target) for target in (*outcomes, *planned)}
+    orphaned = sorted(name for name in present if name not in known)
     # unaccounted.txt only grows; a target later completed or skipped is accounted for.
     open_targets = sorted(
         target
@@ -287,6 +292,7 @@ def parse(data: bytes) -> object:
         and not failed
         and not missing
         and not unlogged
+        and not orphaned
         and not open_targets,
         "input_sha256": hashlib.sha256(data).hexdigest(),
         "run": {
@@ -300,6 +306,7 @@ def parse(data: bytes) -> object:
             "unaccounted_targets": open_targets[:500],
             "missing_reports": missing[:500],
             "unlogged_targets": unlogged[:500],
+            "unlogged_reports": orphaned[:500],
             "invalid_reports": sorted(broken)[:500],
             "outcome_logs_present": bool(outcomes),
             "report_sha256": {

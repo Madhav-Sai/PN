@@ -30,7 +30,7 @@ import packages.agent.coordinator as coordinator_module
 from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
 from apps.parser.sandbox import Limits, run_parser
-from packages.agent.coordinator import TracingEnabled, coordinate
+from packages.agent.coordinator import CallerRefused, TracingEnabled, coordinate
 from packages.ai.contracts import (
     FinishReason,
     Message,
@@ -6598,10 +6598,12 @@ def plain_engagement(organizations, key):
     return engagement
 
 
-def approve_plain_scope(organizations, engagement, revision, *, status="approved"):
+def approve_plain_scope(
+    organizations, engagement, revision, *, status="approved", exclusions=()
+):
     rules = {
         "targets": ["192.0.2.0/24"],
-        "exclusions": [],
+        "exclusions": list(exclusions),
         "allowed_activities": ["local_analysis", "draft_report"],
         "classification": "confidential",
     }
@@ -7191,7 +7193,7 @@ def test_worker_leases_are_single_fenced_and_recoverable(organizations, workers)
     assert "task_not_queued" in lease_error(beta, lambda c: leases.acquire(c, idle))
     assert "lease_lost" in lease_error(beta, lambda c: leases.heartbeat(c, lease))
     assert "lease_lost" in lease_error(
-        beta, lambda c: leases.finish(c, lease, "evidence_collected", "stolen")
+        beta, lambda c: leases.finish(c, lease, "failed_final", "stolen")
     )
     assert "unregistered_worker" in lease_error(
         workers["unregistered"], lambda c: leases.acquire(c, task)
@@ -7212,7 +7214,7 @@ def test_worker_leases_are_single_fenced_and_recoverable(organizations, workers)
     with beta.begin() as connection:
         assert leases.recover_expired(connection) >= 1
     assert "lease_lost" in lease_error(
-        alpha, lambda c: leases.finish(c, lease, "evidence_collected", "late result")
+        alpha, lambda c: leases.finish(c, lease, "failed_final", "late result")
     )
     with as_member(organizations, "lead") as (connection, _):
         state, version = connection.execute(
@@ -7230,13 +7232,25 @@ def test_worker_leases_are_single_fenced_and_recoverable(organizations, workers)
         assert lease_rows == ["expired"]
     with beta.begin() as connection:
         second = leases.acquire(connection, task, ttl=60)
-        leases.finish(connection, second, "evidence_collected", "inventory reviewed")
+        leases.submit_result(
+            connection, second, {"reviewed": True}, "inventory reviewed"
+        )
     assert "lease_lost" in lease_error(
         beta, lambda c: leases.finish(c, second, "failed_final", "twice")
     )
     assert "invalid_lease_outcome" in lease_error(
         beta, lambda c: leases.finish(c, second, "completed", "skip review")
     )
+    # Success is reported only with a stored result (submit_result), never by finish.
+    with as_member(organizations, "lead") as (connection, _):
+        other, _ = queued_task(connection, organizations, engagement, run, "lease-3")
+    with beta.begin() as connection:
+        third = leases.acquire(connection, other, ttl=60)
+    assert "invalid_lease_outcome" in lease_error(
+        beta, lambda c: leases.finish(c, third, "evidence_collected", "no result")
+    )
+    with beta.begin() as connection:
+        leases.finish(connection, third, "failed_final", "abandoned")
     with as_member(organizations, "lead") as (connection, _):
         assert connection.execute(
             select(Task.state).where(Task.id == task)
@@ -7424,7 +7438,6 @@ def test_stops_and_cancellation_reach_held_leases(organizations, workers):
         for call in (
             lambda c: leases.heartbeat(c, held[1]),
             lambda c: leases.leased_task(c, held[1]),
-            lambda c: leases.finish(c, held[1], "evidence_collected", "after stop"),
             lambda c: leases.submit_result(c, held[1], {"a": 1}, "after stop"),
         ):
             assert "stopped" in lease_error(alpha, call)
@@ -7454,7 +7467,6 @@ def test_stops_and_cancellation_reach_held_leases(organizations, workers):
     for call in (
         lambda c: leases.heartbeat(c, held[2]),
         lambda c: leases.submit_result(c, held[2], {"a": 1}, "after stop"),
-        lambda c: leases.finish(c, held[2], "evidence_collected", "after stop"),
     ):
         assert "stopped" in lease_error(alpha, call)
     with as_member(organizations, "lead") as (connection, _):
@@ -7495,6 +7507,69 @@ def new_run(organizations, engagement, purpose="generate"):
             actor=organizations.people["lead"],
             purpose=purpose,
         )
+
+
+def test_concurrent_planning_is_serialized_per_engagement(
+    upload_client, organizations, artifact_store
+):
+    """Two planners on the same run at once: the second waits for the first to commit
+    and then sees its tasks, so nothing is planned twice. Non-planners are refused."""
+    engagement, plain = checks_engagement(upload_client, organizations, "gen-race")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    first_holds = threading.Event()
+    release_first = threading.Event()
+    results = {}
+
+    def first():
+        with as_member(organizations, "lead") as (connection, _):
+            results["first"] = generate_review_tasks(
+                connection,
+                org_id=organizations.org,
+                engagement_id=UUID(str(engagement)),
+                run_id=run,
+                actor=organizations.people["lead"],
+                loaded=load_catalog(),
+            )
+            first_holds.set()
+            release_first.wait(30)
+
+    def second():
+        first_holds.wait(30)
+        results["second"] = generate(organizations, engagement, run)
+        results["second_done"] = time.monotonic()
+
+    threads = [threading.Thread(target=first), threading.Thread(target=second)]
+    for thread in threads:
+        thread.start()
+    first_holds.wait(30)
+    time.sleep(1.0)
+    # The second planner is still waiting on the first one's transaction.
+    assert "second" not in results
+    released = time.monotonic()
+    release_first.set()
+    for thread in threads:
+        thread.join(60)
+    assert results["second_done"] >= released
+    assert len(results["first"].created) == 12
+    assert results["second"].created == ()
+    with as_member(organizations, "lead") as (connection, _):
+        hashes = connection.execute(
+            select(Task.input_hash).where(Task.run_id == run)
+        ).scalars()
+        hashes = list(hashes)
+    assert len(hashes) == len(set(hashes)) == 12
+    # A role that may not plan is refused before anything is read.
+    with as_member(organizations, "reviewer") as (connection, _):
+        with pytest.raises(TransitionRejected, match="role_not_permitted"):
+            generate_review_tasks(
+                connection,
+                org_id=organizations.org,
+                engagement_id=UUID(str(engagement)),
+                run_id=run,
+                actor=organizations.people["reviewer"],
+                loaded=load_catalog(),
+            )
 
 
 def test_methodology_tasks_are_scoped_applicable_deterministic_and_deduplicated(
@@ -7953,6 +8028,128 @@ c.coordinate(create_engine(os.environ["PN_RUNTIME_URL"]), org_id=org, actor=acto
     assert started == 1  # `load` was not replayed
 
 
+def test_coordinator_replayed_step_still_reports_every_task(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    """The process dies after a batch of tasks committed but before its checkpoint was
+    written; the replayed step creates nothing new, yet the state lists every task."""
+    engagement, plain = checks_engagement(upload_client, organizations, "graph-replay")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    monkeypatch.setattr("packages.agent.coordinator.BATCH", 5)
+    script = """
+import os, sys
+from uuid import UUID
+from sqlalchemy import create_engine
+import packages.agent.coordinator as c
+from langgraph.checkpoint.postgres import PostgresSaver
+real = PostgresSaver.put
+def put(self, config, checkpoint, *args, **kwargs):
+    # The first checkpoint that would record tasks: the generate step has committed.
+    if checkpoint["channel_values"].get("task_ids"):
+        os._exit(4)
+    return real(self, config, checkpoint, *args, **kwargs)
+PostgresSaver.put = put
+c.BATCH = 5
+org, actor, engagement, run = (UUID(v) for v in sys.argv[1:5])
+c.coordinate(create_engine(os.environ["PN_RUNTIME_URL"]), org_id=org, actor=actor,
+             engagement_id=engagement, run_id=run)
+"""
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(organizations.org),
+            str(organizations.people["lead"]),
+            str(engagement),
+            str(run),
+        ],
+        env={
+            **os.environ,
+            "PN_RUNTIME_URL": organizations.runtime.url.render_as_string(
+                hide_password=False
+            ),
+        },
+        capture_output=True,
+        timeout=120,
+    )
+    assert child.returncode == 4, child.stderr.decode()[-2000:]
+    with as_member(organizations, "lead") as (connection, _):
+        assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 5
+    final = coordinate_run(organizations, engagement, run)
+    assert final["stop_reason"] == "admitted"
+    with as_member(organizations, "lead") as (connection, _):
+        stored = {
+            str(t)
+            for t in connection.execute(
+                select(Task.id).where(Task.run_id == run)
+            ).scalars()
+        }
+    assert len(stored) == 12 and set(final["task_ids"]) == stored
+
+
+def test_coordinator_runs_only_as_a_permitted_caller_with_strict_decoding(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "graph-caller")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    serdes = []
+    real = coordinator_module.PostgresSaver
+
+    def saver(connection, **kwargs):
+        serdes.append(kwargs.get("serde"))
+        return real(connection, **kwargs)
+
+    monkeypatch.setattr(coordinator_module, "PostgresSaver", saver)
+    monkeypatch.setattr("packages.agent.coordinator.BATCH", 5)
+    monkeypatch.setattr("packages.agent.coordinator.MAX_STEPS", 2)
+    partial = coordinate_run(organizations, engagement, run, max_steps=2)
+    assert partial["stop_reason"] == "step_limit"
+    # Checkpoints decode only LangGraph's own and plain types.
+    assert serdes and all(
+        serde is not None and serde._allowed_msgpack_modules is None for serde in serdes
+    )
+
+    def as_person(person):
+        return coordinate(
+            organizations.runtime,
+            org_id=organizations.org,
+            actor=person,
+            engagement_id=UUID(str(engagement)),
+            run_id=run,
+        )
+
+    before = checkpoint_dump(organizations, run)
+    # Another lead of the organization cannot drive (or resume) this lead's run.
+    with pytest.raises(TransitionRejected, match="run_unavailable"):
+        as_person(second_lead(organizations))
+    # A reviewer may not plan at all, whatever the checkpoint says.
+    with pytest.raises(CallerRefused, match="role_not_permitted"):
+        as_person(organizations.people["reviewer"])
+    # Another organization's user is not a member here.
+    with pytest.raises(OrganizationUnavailable):
+        coordinate(
+            organizations.runtime,
+            org_id=organizations.org,
+            actor=organizations.foreign,
+            engagement_id=UUID(str(engagement)),
+            run_id=run,
+        )
+    # A run named under the wrong engagement is refused before its checkpoint is read.
+    other, _ = checks_engagement(upload_client, organizations, "graph-caller-2")
+    with pytest.raises(TransitionRejected, match="run_unavailable"):
+        coordinate(
+            organizations.runtime,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            engagement_id=UUID(str(other)),
+            run_id=run,
+        )
+    assert checkpoint_dump(organizations, run) == before
+
+
 def test_coordinator_stops_on_scope_change_and_step_limit(
     upload_client, organizations, artifact_store, monkeypatch
 ):
@@ -8004,6 +8201,42 @@ def propose(
         task_input=task_input,
         reason="rule",
     )
+
+
+def record_allow(connection, task, task_version, scope_revision):
+    """Try to record an `allow` without the Python policy. The runtime cannot insert
+    decisions itself; the definer function re-checks the policy floor. Returns None
+    when recorded, otherwise the database's refusal."""
+    with pytest.raises(DBAPIError), connection.begin_nested():
+        connection.execute(
+            insert(TaskPolicyDecision).values(
+                org_id=connection.scalar(select(Task.org_id).where(Task.id == task)),
+                engagement_id=connection.scalar(
+                    select(Task.engagement_id).where(Task.id == task)
+                ),
+                task_id=task,
+                task_version=task_version,
+                stage="queue",
+                outcome="allow",
+                policy_version="forged",
+                scope_revision=scope_revision,
+                decided_by=connection.scalar(
+                    text("SELECT current_setting('sentinel.user_id')::uuid")
+                ),
+            )
+        )
+    try:
+        with connection.begin_nested():
+            connection.execute(
+                text(
+                    "SELECT sentinel.record_task_decision("
+                    ":task, :version, 'queue', 'allow', '{}', 'forged', :revision)"
+                ),
+                {"task": task, "version": task_version, "revision": scope_revision},
+            )
+    except DBAPIError as error:
+        return str(error.orig)
+    return None
 
 
 def policy(connection, organizations, task, role=MembershipRole.LEAD):
@@ -8062,12 +8295,12 @@ def test_policy_decides_at_proposal_and_the_database_refuses_unchecked_queueing(
         )
         assert "unknown_asset" in policy(connection, organizations, unknown).reasons
         reviewer = propose(connection, organizations, engagement, run, {"k": "role"})
-        refused = policy(connection, organizations, reviewer, MembershipRole.REVIEWER)
-        assert refused.state is TaskState.BLOCKED
-        assert refused.reasons == ("role_not_permitted",)
+        # A caller cannot claim a role it does not hold.
+        with pytest.raises(TransitionRejected, match="role_not_current"):
+            policy(connection, organizations, reviewer, MembershipRole.REVIEWER)
         states = dict(
             connection.execute(
-                select(Task.id, Task.state).where(Task.id.in_([out, unknown, reviewer]))
+                select(Task.id, Task.state).where(Task.id.in_([out, unknown]))
             ).all()
         )
         assert set(states.values()) == {"blocked"}
@@ -8076,7 +8309,7 @@ def test_policy_decides_at_proposal_and_the_database_refuses_unchecked_queueing(
                 TaskPolicyDecision.task_id.in_([allowed, out, unknown, reviewer])
             )
         ).all()
-        assert sorted(o for _, o in decisions) == ["allow", "deny", "deny", "deny"]
+        assert sorted(o for _, o in decisions) == ["allow", "deny", "deny"]
 
         # Skipping policy cannot queue: not directly, not with a forged decision for
         # another version, not with a decision naming a stale scope revision.
@@ -8092,19 +8325,7 @@ def test_policy_decides_at_proposal_and_the_database_refuses_unchecked_queueing(
         )
 
         def forge(task_version, scope_revision):
-            connection.execute(
-                insert(TaskPolicyDecision).values(
-                    org_id=organizations.org,
-                    engagement_id=engagement,
-                    task_id=bypass,
-                    task_version=task_version,
-                    stage="proposal",
-                    outcome="allow",
-                    policy_version="forged",
-                    scope_revision=scope_revision,
-                    decided_by=organizations.people["lead"],
-                )
-            )
+            return record_allow(connection, bypass, task_version, scope_revision)
 
         def try_queue(scope_revision):
             with pytest.raises(TransitionRejected):
@@ -8120,12 +8341,12 @@ def test_policy_decides_at_proposal_and_the_database_refuses_unchecked_queueing(
                 )
 
         try_queue(1)
-        forge(version - 1, 1)
+        assert "stale_task_version" in forge(version - 1, 1)
         try_queue(1)
-        forge(version, 7)
+        assert "no_authorized_scope" in forge(version, 7)
         try_queue(7)
         # Even a matching decision counts only in the transaction that recorded it.
-        forge(version, 1)
+        assert forge(version, 1) is None
     with as_member(organizations, "lead") as (connection, _):
         with pytest.raises(TransitionRejected):
             move_task(
@@ -8302,19 +8523,7 @@ def test_approval_gated_tasks_resume_only_with_exact_scope_and_input(
     with as_member(organizations, "lead") as (connection, _):
         # A granted approval alone is not enough: it must be consumed by the resume.
         version = connection.scalar(select(Task.version).where(Task.id == tasks["ok"]))
-        connection.execute(
-            insert(TaskPolicyDecision).values(
-                org_id=organizations.org,
-                engagement_id=engagement,
-                task_id=tasks["ok"],
-                task_version=version,
-                stage="queue",
-                outcome="allow",
-                policy_version="forged",
-                scope_revision=1,
-                decided_by=organizations.people["lead"],
-            )
-        )
+        assert record_allow(connection, tasks["ok"], version, 1) is None
         with pytest.raises(TransitionRejected):
             move_task(
                 connection,
@@ -8326,8 +8535,8 @@ def test_approval_gated_tasks_resume_only_with_exact_scope_and_input(
                 expected_version=version,
                 scope_revision=1,
             )
-        # Only the requester resumes.
-        with pytest.raises(TransitionRejected, match="approval_wrong_requester"):
+        # Only the requester resumes, and a caller cannot act as someone else.
+        with pytest.raises(TransitionRejected, match="role_not_current"):
             resume(connection, organizations, tasks["ok"], "analyst")
     with as_member(organizations, "lead") as (connection, _):
         resumed = resume(connection, organizations, tasks["ok"])
@@ -8376,19 +8585,7 @@ def test_approval_gated_tasks_resume_only_with_exact_scope_and_input(
             .where(Approval.id == approvals["stale"])
             .values(status="consumed", consumed_at=func.now())
         )
-        connection.execute(
-            insert(TaskPolicyDecision).values(
-                org_id=organizations.org,
-                engagement_id=engagement,
-                task_id=tasks["stale"],
-                task_version=version,
-                stage="queue",
-                outcome="allow",
-                policy_version="forged",
-                scope_revision=2,
-                decided_by=organizations.people["lead"],
-            )
-        )
+        assert record_allow(connection, tasks["stale"], version, 2) is None
         with pytest.raises(TransitionRejected):
             move_task(
                 connection,
@@ -8521,3 +8718,102 @@ def test_coordinator_resume_with_pending_approvals_stays_paused(
             ).scalars()
         )
     assert states == {"blocked"}
+
+
+def test_database_policy_floor_refuses_out_of_scope_allows(organizations):
+    """Finding 1 of review 2: code that skips the Python policy still cannot record an
+    allow for work outside the approved scope; the SQL floor agrees with the policy."""
+    engagement = plain_engagement(organizations, "policy-floor")
+    approve_plain_scope(
+        organizations,
+        engagement,
+        2,
+        exclusions=["192.0.2.128/25", "https://192.0.2.7/admin"],
+    )
+    with organizations.admin.begin() as connection:
+        assets = {
+            address: connection.scalar(
+                insert(Asset)
+                .values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    asset_type="ip",
+                    canonical_identifier=address,
+                )
+                .returning(Asset.id)
+            )
+            for address in ("192.0.2.5", "192.0.2.200", "192.0.2.7", "198.51.100.5")
+        }
+    expected = {
+        "192.0.2.5": None,
+        "192.0.2.200": "target_excluded",
+        "192.0.2.7": "target_excluded",
+        "198.51.100.5": "target_out_of_scope",
+    }
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="floor",
+        )
+
+        def unchecked(task_input, task_type="review_inventory"):
+            task = propose(
+                connection, organizations, engagement, run, task_input, task_type
+            )
+            version = move_task(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                task_id=task,
+                to=TaskState.POLICY_CHECK,
+                reason="skip the python policy",
+                expected_version=1,
+            )
+            return task, version
+
+        tried = []
+        for address, problem in expected.items():
+            task, version = unchecked({"asset_ids": [str(assets[address])]})
+            tried.append(task)
+            refusal = record_allow(connection, task, version, 2)
+            if problem is None:
+                assert refusal is None
+            else:
+                assert f"policy_floor:{problem}" in refusal
+            # The Python policy reaches the same verdict.
+            python = propose(
+                connection,
+                organizations,
+                engagement,
+                run,
+                {"asset_id": str(assets[address]), "k": "py"},
+            )
+            verdict = policy(connection, organizations, python)
+            if problem is None:
+                assert verdict.state is TaskState.QUEUED
+            else:
+                assert problem in verdict.reasons
+        for task_input, problem in (
+            ({"asset_id": str(uuid4())}, "unknown_asset"),
+            ({"asset_ids": ["not-a-uuid"]}, "unknown_asset"),
+            ({"asset_ids": [str(assets["192.0.2.5"]), str(uuid4())]}, "unknown_asset"),
+        ):
+            task, version = unchecked(task_input)
+            assert f"policy_floor:{problem}" in record_allow(
+                connection, task, version, 2
+            )
+        # The scope check is for definer functions only (it could reveal another
+        # tenant's scope state).
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                text("SELECT sentinel.task_scope_valid(:org, :engagement, 1)"),
+                {"org": organizations.org, "engagement": engagement},
+            )
+    # Outside the caller's tenant the function finds nothing.
+    with tenant_transaction(
+        organizations.runtime, organizations.foreign, organizations.unrelated
+    ) as (connection, _):
+        assert "task_unavailable" in record_allow(connection, tried[0], 2, 2)

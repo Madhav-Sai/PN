@@ -1080,3 +1080,30 @@ The task waits in `awaiting_approval`, with `approval_id` and the revision pinne
 8. Role was trusted from the caller.
 9. Lock order between worker calls and cancellation.
 10. Minor: FORCE row security on `task_results`, an incomplete `task_ids` after a replay, and terminal `scope_changed` runs.
+
+## Review-2 fixes for M5-04, M2-08, M5-07, M5-08 — Verified, awaiting review (2026-12-02)
+
+Migration `0043_review_fixes` plus code changes. Each finding and its fix:
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | The runtime could forge an `allow` decision | `INSERT` on `task_policy_decisions` revoked from the runtime; decisions go only through the definer `sentinel.record_task_decision()`. For an `allow` it requires the current task version and re-checks a SQL floor of the policy: caller's stored role, action enabled, approval-gated actions only from `awaiting_approval`, no global or engagement stop, the pinned revision is in force and allows the activity and confidential data, every referenced asset exists in the engagement, lies inside an approved target and touches no exclusion (CIDR or URL host). `tests/test_policy_floor.py` fails if the SQL rule copy drifts from `RULES`. An integration test shows the floor and the Python policy agree on in-scope, excluded (CIDR and URL), out-of-scope and unknown assets. |
+| 2 | Coordinator resume ran as the stored actor | `coordinate()` checks the caller first (member, lead or analyst, run belongs to the named engagement) before reading the checkpoint; every step runs as the caller. Tested: another lead, a reviewer, a foreign user and a wrong engagement are refused and the checkpoint is unchanged. |
+| 3 | ScanRunner report with no outcome line passed as complete | Such a report (not in the manifest either) makes the import incomplete and is listed in `run.unlogged_reports`. |
+| 4 | `task_scope_valid` executable by PUBLIC | Revoked, also on `guard_task_queue`. Tested from the runtime role. |
+| 5 | `finish_lease(evidence_collected)` without a result | `finish_lease` accepts `failed_*` only; success comes only from `submit_result`. |
+| 6 | Permissive checkpoint decoding | `JsonPlusSerializer(allowed_msgpack_modules=None)`. |
+| 7 | Cap and dedup races | Per-engagement advisory lock in task generation and model planning (taken after the model call). A threaded test shows the second planner waits and creates nothing twice. |
+| 8 | Role trusted from caller | Task policy uses the stored membership role (and the actor must be the session user); generate and plan require a stored lead or analyst role. |
+| 9 | Lock order | Worker calls lock the task before the lease (cancellation's order). The fenced `version`/`state` predicate is restored on `finish` and `submit`. |
+| 10 | Minor | Row security forced on `task_results`. `task_ids` is read from the database (a kill-after-commit test shows a replayed step still lists all 12 tasks). `scope_changed` stays terminal by design: a run is bound to its scope revision; start a new run after rescoping. |
+
+**Mutation checks: 14 tried, 12 detected.** The 2 survivors are equivalent because a second independent layer still holds:
+- Removing the runtime `INSERT` revoke: row security (no insert policy) still refuses the insert.
+- Removing the session-user check in the role lookup: row security on memberships still hides other users' rows.
+
+**Not covered by a test:** the lock-order change (finding 9) is not exercised deterministically. The floor's role and action checks are not reachable from the API today, because only lead-role members see engagements and only review task types exist. They stay as defence in depth and are covered by the drift test.
+
+**Known limitation (unchanged):** test migrations run as a superuser, so the owner-only policies added for the definer functions (`TO CURRENT_USER`) are not exercised under a non-superuser owner. This must be verified in the H hardening gate.
+
+**Commands.** `scripts/check.sh` 566 passed; `scripts/check-db.sh -q` 157 passed.

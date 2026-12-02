@@ -11,14 +11,25 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.engine import Connection, Row
 
 from packages.database.audit import record_event
 from packages.database.checks import CheckStatus, in_scope_facts
-from packages.database.models import Engagement, MethodologyCheck, Run, Task
+from packages.database.models import (
+    Engagement,
+    Membership,
+    MethodologyCheck,
+    Run,
+    Task,
+)
 from packages.database.runs import TransitionRejected, propose_task, task_input_hash
-from packages.domain.identity import EngagementId, OrganizationId, UserId
+from packages.domain.identity import (
+    EngagementId,
+    MembershipRole,
+    OrganizationId,
+    UserId,
+)
 from packages.domain.methodology import LoadedCatalog, plan, review_task_type
 from packages.domain.runs import TERMINAL_TASK_STATES, RunState
 
@@ -26,6 +37,32 @@ MAX_TASKS = 200
 OPEN_RUN_STATES = frozenset({RunState.CREATED, RunState.RUNNING})
 # A task in these states no longer covers its check, so the check may be planned again.
 RETIRED = frozenset(TERMINAL_TASK_STATES - {"completed"})
+# Roles that may plan work (the policy's analyst-work roles).
+PLANNERS = frozenset({MembershipRole.LEAD, MembershipRole.ANALYST})
+
+
+def require_planner(
+    connection: Connection, org_id: OrganizationId, actor: UserId
+) -> MembershipRole:
+    """The actor's stored role, which must allow planning. Never trusted from the
+    caller; the membership row is visible only for the transaction's own user."""
+    stored = connection.execute(
+        select(Membership.role).where(
+            Membership.org_id == org_id, Membership.user_id == actor
+        )
+    ).scalar_one_or_none()
+    if stored is None or MembershipRole(stored) not in PLANNERS:
+        raise TransitionRejected("role_not_permitted")
+    return MembershipRole(stored)
+
+
+def lock_planning(connection: Connection, engagement_id: EngagementId) -> None:
+    """Serialize planning per engagement until the transaction ends, so concurrent
+    calls cannot both pass the duplicate check or the per-run model cap."""
+    connection.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"sentinel.plan:{engagement_id}"},
+    )
 
 
 @dataclass(frozen=True)
@@ -95,6 +132,8 @@ def generate_review_tasks(
 ) -> Generated:
     if not 1 <= limit <= MAX_TASKS:
         raise ValueError("limit must be between 1 and MAX_TASKS")
+    require_planner(connection, org_id, actor)
+    lock_planning(connection, engagement_id)
     require_open_run(connection, engagement_id, run_id)
 
     # Applicability is recomputed from facts in scope *now*, not trusted from when

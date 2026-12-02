@@ -29,6 +29,7 @@ The import is **complete** only when all of these hold:
 - no target's latest outcome is `failed`;
 - every target whose latest outcome is completed or skipped has its report (`sanitize_filename(target).xml`, with `:` and `/` replaced by `_`);
 - every target in `tab-manifest.txt` has an outcome;
+- every report belongs to a target that has an outcome line or is listed in `tab-manifest.txt` (otherwise it is listed under `unlogged_reports`);
 - `unaccounted.txt` lists no target that is still open.
 
 A report that ends early or is not well-formed XML, such as an Nmap killed by ScanRunner's skip key, is excluded and listed under `invalid_reports`. Hostile XML constructs and size limits still refuse the whole archive. In every incomplete case, assets are still recorded but the import is marked incomplete, so a partial run cannot pass as a full assessment. A host that appears in several reports keeps its most recent observation. Observation locators name the report file and the XML path, for example `192.0.2.10.xml/nmaprun/host[1]/ports/port[1]`.

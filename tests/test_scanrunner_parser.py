@@ -229,3 +229,22 @@ def test_manifest_targets_with_outcomes_and_ipv6_report_names():
     assert output["complete"] is True and output["run"]["unlogged_targets"] == []
     assert scanrunner._report_name("2001:db8::1") == "2001_db8__1.xml"
     assert scanrunner._report_name("198.51.100.0/30") == "198.51.100.0_30.xml"
+
+
+def test_report_without_an_outcome_line_or_manifest_entry_is_incomplete():
+    """A report the run's logs never mention (a lost log line, or a stray file) cannot
+    pass as part of a complete run, but its hosts are still recorded."""
+    report = (RESULTS / "192.0.2.10.xml").read_bytes()
+    output = scanrunner.parse(bundle(files(**{"192.0.2.77.xml": report})))
+    assert output["complete"] is False
+    assert output["run"]["unlogged_reports"] == ["192.0.2.77.xml"]
+    assert output["hosts"]
+    listed = b"tab_1\t/x\t192.0.2.77\n"
+    with_manifest = scanrunner.parse(
+        bundle(files(**{"192.0.2.77.xml": report, "tab-manifest.txt": listed}))
+    )
+    # Listed in the manifest but without an outcome: still incomplete, for that reason.
+    assert with_manifest["run"]["unlogged_reports"] == []
+    assert with_manifest["run"]["unlogged_targets"] == ["192.0.2.77"]
+    assert with_manifest["complete"] is False
+    assert scanrunner.parse(BUNDLE)["run"]["unlogged_reports"] == []
