@@ -156,3 +156,22 @@ def test_planning_is_deterministic():
     catalog = load_catalog().catalog
     facts = facts_from("nmap_xml", "fixtures/nmap/v1/imports/nmap-scan.xml")
     assert plan(catalog, facts) == plan(catalog, list(reversed(facts)))
+
+
+def test_every_check_maps_to_a_registered_review_task():
+    from packages.domain.methodology import review_task_type
+    from packages.domain.runs import TASK_TYPES
+
+    catalog = load_catalog().catalog
+    mapping = {check.id: review_task_type(check) for check in catalog.checks}
+    assert set(mapping.values()) <= TASK_TYPES
+    assert mapping == {
+        "NET-INV-001": "review_inventory",
+        "NET-EXP-001": "review_inventory",
+        "NET-MGMT-001": "review_inventory",
+        "NET-ENC-001": "review_inventory",
+        "NET-TLS-001": "review_configuration_evidence",
+        "NET-PATCH-001": "review_advisory_applicability",
+        "NET-AUTH-001": "review_configuration_evidence",
+        "NET-SEG-001": "request_analyst_evidence",
+    }

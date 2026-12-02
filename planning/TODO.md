@@ -342,6 +342,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-05 — Build deterministic methodology task generator**
   - Dependency: M5-04
   - Acceptance: Scoped applicable review tasks only.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-06 — Add bounded AI planner**
   - Dependency: M5-05

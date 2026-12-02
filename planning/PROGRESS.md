@@ -885,3 +885,28 @@ A separate review agent worked on a snapshot of d6b8348 and did not edit the rep
 - Commands: `scripts/check.sh` 536 passed; `scripts/check-db.sh -q` 142 passed.
 - Not verified: that the XML an Nmap leaves after SIGTERM is exactly the truncated form tested here. It is handled either way: unclosed XML is excluded, and a cleanly closed XML without a success end is marked incomplete.
 - Next: M5-05.
+
+## M5-05 Deterministic methodology task generator — Verified, awaiting review (2026-12-02)
+
+- `packages/database/planner.py` `generate_review_tasks(run, loaded catalog, limit≤200)` proposes one registered review task for each check that meets all of these:
+  - it is still `pending`;
+  - it belongs to the loaded, hash-pinned catalog;
+  - it is applicable to the engagement's facts in scope **now**. Applicability is recomputed; it is not trusted from when the check row was created.
+- **Task type** is fixed by the check's required evidence (`review_task_type`): version → advisory applicability; configuration → configuration evidence; analyst-only evidence → request analyst evidence; otherwise inventory review.
+- **Task input** holds only references: check row, check ID and version, catalog hash, asset and service IDs.
+- **Dedup and limits:**
+  - A check is skipped if it is covered by a live task anywhere in the engagement, or by any task in the same run.
+  - A cancelled task frees its check for a later run.
+  - Output is in a fixed order and capped per call, with a `truncated` flag.
+- **Refusals:** a run of another engagement, a closed or cancelled run, and a stopped engagement are all refused. Each call is audited as `run.tasks_generated`.
+- **Tests:**
+  - A host whose authorization lapsed after its checks were created gets no tasks.
+  - Repeat calls, in the same run or a new one, add nothing.
+  - Cancel then replan works only in another run.
+  - Decided checks and an old-catalog check row are skipped.
+  - The limit and truncation work, and the run and engagement guards hold.
+  - A unit test pins the mapping for all 8 catalog checks.
+- **Mutation checks:** all 9 rules (scope recheck, pending only, dedup, same-run dedup, live-only dedup, engagement stop, run state, truncation flag, catalog filter) fail a test when removed.
+- **Commands:** `scripts/check.sh` 537 passed; `scripts/check-db.sh -q` 144 passed.
+- **Limitation:** there is no API endpoint yet; the coordinator in M5-07 calls this.
+- **Next:** M5-06.

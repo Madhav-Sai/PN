@@ -119,6 +119,7 @@ from packages.database.models import (
 )
 from packages.database.models import Observation as ObservationRow
 from packages.database.outbox import claim_jobs
+from packages.database.planner import generate_review_tasks
 from packages.database.retrieval import (
     MOCK_MODEL_VERSION,
     mock_embedding,
@@ -147,6 +148,7 @@ from packages.domain.identity import (
     OrganizationStatus,
 )
 from packages.domain.knowledge import ManifestError, load_manifest
+from packages.domain.methodology import load_catalog, review_task_type
 from packages.domain.policy import (
     Action,
     PolicyRequest,
@@ -7420,3 +7422,206 @@ def test_stops_and_cancellation_reach_held_leases(organizations, workers):
         }
         stored = select(func.count()).where(TaskResult.task_id.in_(tasks))
         assert connection.scalar(stored) == 0
+
+
+# --- M5-05 deterministic methodology task generation --------------------------
+
+
+def generate(organizations, engagement, run, **options):
+    with as_member(organizations, "lead") as (connection, _):
+        return generate_review_tasks(
+            connection,
+            org_id=organizations.org,
+            engagement_id=UUID(str(engagement)),
+            run_id=run,
+            actor=organizations.people["lead"],
+            loaded=load_catalog(),
+            **options,
+        )
+
+
+def new_run(organizations, engagement, purpose="generate"):
+    with as_member(organizations, "lead") as (connection, _):
+        return create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=UUID(str(engagement)),
+            actor=organizations.people["lead"],
+            purpose=purpose,
+        )
+
+
+def test_methodology_tasks_are_scoped_applicable_deterministic_and_deduplicated(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "gen-scope")
+    assert (
+        upload_client.post(
+            f"/v1/engagements/{engagement}/checks/sync", headers=plain
+        ).json()["created"]
+        == 12
+    )
+    # The IPv6 host's authorization lapses after its checks were created.
+    with organizations.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(
+            update(Asset)
+            .where(
+                Asset.engagement_id == UUID(str(engagement)),
+                Asset.canonical_identifier == "2001:db8::20",
+            )
+            .values(scope_valid_until=func.now() - timedelta(minutes=1))
+        )
+    first_run = new_run(organizations, engagement)
+    result = generate(organizations, engagement, first_run)
+    assert not result.truncated and result.skipped_existing == 0
+    with as_member(organizations, "lead") as (connection, _):
+        rows = connection.execute(
+            select(Task.id, Task.task_type, Task.input, Task.state).where(
+                Task.run_id == first_run
+            )
+        ).all()
+        v4 = connection.scalar(
+            select(Asset.id).where(
+                Asset.engagement_id == UUID(str(engagement)),
+                Asset.canonical_identifier == "192.0.2.10",
+            )
+        )
+        checks = {
+            str(row.id): row
+            for row in connection.execute(
+                select(MethodologyCheck).where(
+                    MethodologyCheck.engagement_id == UUID(str(engagement))
+                )
+            )
+        }
+    assert [row.id for row in rows] and {row.id for row in rows} == set(result.created)
+    assert {row.state for row in rows} == {"proposed"}
+    # Only the in-scope host and the engagement-level check; never the lapsed host.
+    assert {row.input["asset_id"] for row in rows} == {str(v4), None}
+    for row in rows:
+        check = checks[row.input["methodology_check"]]
+        assert check.check_id == row.input["check_id"]
+        assert row.input["catalog_sha256"] == load_catalog().sha256
+        assert row.task_type == review_task_type(
+            load_catalog().catalog.check(check.check_id)
+        )
+    by_check = {row.input["check_id"]: row.task_type for row in rows}
+    assert by_check["NET-SEG-001"] == "request_analyst_evidence"
+    assert by_check["NET-INV-001"] == "review_inventory"
+
+    # Running again, in this run or a new one, adds nothing.
+    again = generate(organizations, engagement, first_run)
+    assert again.created == () and again.skipped_existing == len(rows)
+    second_run = new_run(organizations, engagement)
+    assert generate(organizations, engagement, second_run).created == ()
+
+    # A cancelled task frees its check for a later run, but not for the same run.
+    cancelled = rows[0]
+    with as_member(organizations, "lead") as (connection, _):
+        move_task(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            task_id=cancelled.id,
+            to=TaskState.CANCELLED,
+            reason="analyst cancelled",
+            expected_version=1,
+        )
+    assert generate(organizations, engagement, first_run).created == ()
+    replanned = generate(organizations, engagement, second_run)
+    assert len(replanned.created) == 1
+    with as_member(organizations, "lead") as (connection, _):
+        assert (
+            connection.scalar(select(Task.input).where(Task.id == replanned.created[0]))
+            == cancelled.input
+        )
+    with organizations.admin.begin() as connection:
+        assert (
+            connection.scalar(
+                text(
+                    "SELECT count(*) FROM sentinel.audit_events "
+                    "WHERE action = 'run.tasks_generated' AND object_id = :run"
+                ),
+                {"run": str(first_run)},
+            )
+            == 3
+        )
+
+
+def test_methodology_generation_respects_status_limits_and_run_state(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "gen-limit")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    checks = list_checks(upload_client, plain, engagement)
+    decided = upload_client.post(
+        f"/v1/checks/{checks[0]['id']}/status",
+        json={
+            "status": "blocked",
+            "version": 1,
+            "rationale": "Host was offline during the window",
+        },
+        headers=plain,
+    )
+    assert decided.status_code == 200, decided.text
+
+    # A check row from another catalog snapshot is never planned from this one.
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            insert(MethodologyCheck).values(
+                org_id=organizations.org,
+                engagement_id=UUID(str(engagement)),
+                catalog_name="older-review",
+                catalog_version="0.9.0",
+                catalog_sha256="0" * 64,
+                check_id="NET-SEG-001",
+                check_version="0.9.0",
+            )
+        )
+    run = new_run(organizations, engagement)
+    first = generate(organizations, engagement, run, limit=4)
+    assert len(first.created) == 4 and first.truncated
+    rest = generate(organizations, engagement, run)
+    assert len(rest.created) == 7 and not rest.truncated  # 12 checks, one decided.
+    with as_member(organizations, "lead") as (connection, _):
+        planned = {
+            row
+            for row in connection.execute(
+                select(Task.input["methodology_check"].astext).where(Task.run_id == run)
+            ).scalars()
+        }
+    assert checks[0]["id"] not in planned and len(planned) == 11
+    with pytest.raises(ValueError):
+        generate(organizations, engagement, run, limit=0)
+
+    other = plain_engagement(organizations, "gen-other")
+    with pytest.raises(TransitionRejected, match="run_unavailable"):
+        generate(organizations, str(other), run)
+    with as_member(organizations, "lead") as (connection, _):
+        move_run(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            run_id=run,
+            to=RunState.CANCELLED,
+            reason="analyst cancelled",
+            expected_version=1,
+        )
+    with pytest.raises(TransitionRejected, match="run_not_open"):
+        generate(organizations, engagement, run)
+    stopped_run = new_run(organizations, engagement)
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(Engagement)
+            .where(Engagement.id == UUID(str(engagement)))
+            .values(
+                status="stopped",
+                stop_flag=True,
+                stopped_by=organizations.people["lead"],
+                stop_reason="client request",
+                version=Engagement.version + 1,
+            )
+        )
+    with pytest.raises(TransitionRejected, match="engagement_stopped"):
+        generate(organizations, engagement, stopped_run)

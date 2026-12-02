@@ -185,3 +185,20 @@ def plan(catalog: Catalog, assets: list[AssetFacts]) -> list[PlannedCheck]:
         planned,
         key=lambda p: (p.check_id, p.asset or "", p.protocol or "", p.port or -1),
     )
+
+
+ANALYST_SUPPLIED = frozenset(
+    {EvidenceKind.SEGMENTATION_EVIDENCE, EvidenceKind.ANALYST_NOTE}
+)
+
+
+def review_task_type(check: Check) -> str:
+    """The registered review task for a check, decided by its evidence, never a model."""
+    needed = set(check.required_evidence)
+    if EvidenceKind.VERSION_OBSERVATION in needed:
+        return "review_advisory_applicability"
+    if EvidenceKind.CONFIGURATION_OBSERVATION in needed:
+        return "review_configuration_evidence"
+    if needed <= ANALYST_SUPPLIED:
+        return "request_analyst_evidence"
+    return "review_inventory"
