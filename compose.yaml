@@ -2,7 +2,8 @@ name: pn-sentinel-dev
 
 services:
   db:
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    # PostgreSQL 17 with the pgvector extension, pinned by digest.
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     environment:
       POSTGRES_DB: pn_sentinel
       POSTGRES_USER: pn_dev

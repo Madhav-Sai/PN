@@ -98,6 +98,12 @@ from packages.database.models import (
     User,
 )
 from packages.database.models import Observation as ObservationRow
+from packages.database.retrieval import (
+    MOCK_MODEL_VERSION,
+    mock_embedding,
+    retrieve,
+    store_embedding,
+)
 from packages.database.roles import restricted_engine
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
@@ -6076,3 +6082,203 @@ def test_curated_reference_ingest_is_allowlisted_idempotent_and_visible(organiza
             )
         )
         assert status == "approved"
+
+
+# --- M4-11 retrieval --------------------------------------------------------------
+
+
+def add_knowledge(connection, *, org, owner, name, classification, body, approve=True):
+    """Insert one single-chunk document with a mock embedding; returns the chunk id."""
+    document = connection.execute(
+        insert(KnowledgeDocument)
+        .values(
+            **knowledge_values(
+                namespace="tenant" if org else "curated",
+                org_id=org,
+                source_name=name,
+                classification=classification,
+                created_by=owner if org else None,
+            )
+        )
+        .returning(KnowledgeDocument.id)
+    ).scalar_one()
+    chunk = connection.execute(
+        insert(KnowledgeChunk)
+        .values(
+            document_id=document,
+            chunk_index=0,
+            anchor="part-0",
+            text=body,
+            text_sha256=hashlib.sha256(body.encode()).hexdigest(),
+        )
+        .returning(KnowledgeChunk.id)
+    ).scalar_one()
+    store_embedding(connection, chunk, MOCK_MODEL_VERSION, mock_embedding(body))
+    if approve:
+        connection.execute(
+            update(KnowledgeDocument)
+            .where(KnowledgeDocument.id == document)
+            .values(status="approved", approved_by=owner)
+        )
+    return document, chunk
+
+
+def test_retrieval_filters_tenant_status_and_classification_before_ranking(
+    organizations,
+):
+    owner = organizations.people["owner"]
+    attacker = foreign_lead(organizations)
+    term = "quokkafrobnication"
+    with as_member(organizations, "owner") as (connection, _):
+        tenant = organizations.org
+        _, internal = add_knowledge(
+            connection,
+            org=tenant,
+            owner=owner,
+            name="ret-internal",
+            classification="internal",
+            body=f"{term} internal runbook guidance",
+        )
+        _, secret = add_knowledge(
+            connection,
+            org=tenant,
+            owner=owner,
+            name="ret-restricted",
+            classification="restricted",
+            body=f"{term} restricted crown jewels",
+        )
+        _, draft = add_knowledge(
+            connection,
+            org=tenant,
+            owner=owner,
+            name="ret-draft",
+            classification="internal",
+            body=f"{term} unreviewed draft",
+            approve=False,
+        )
+        # The owner can read its own draft, but retrieval still leaves it out.
+        assert draft in set(connection.scalars(select(KnowledgeChunk.id)))
+        assert draft not in {
+            p.chunk_id
+            for p in retrieve(connection, term, ceiling=Classification.RESTRICTED)
+        }
+    with organizations.admin.begin() as connection:
+        _, foreign = add_knowledge(
+            connection,
+            org=organizations.unrelated,
+            owner=attacker,
+            name="ret-foreign",
+            classification="public",
+            body=f"{term} other tenant secret",
+        )
+        _, public = add_knowledge(
+            connection,
+            org=None,
+            owner=owner,
+            name="ret-curated",
+            classification="public",
+            body=f"{term} curated public reference",
+        )
+        retired_document, retired = add_knowledge(
+            connection,
+            org=None,
+            owner=owner,
+            name="ret-retired",
+            classification="public",
+            body=f"{term} retired curated reference",
+        )
+        connection.execute(
+            update(KnowledgeDocument)
+            .where(KnowledgeDocument.id == retired_document)
+            .values(status="retired")
+        )
+
+    def found(connection, **options):
+        return {p.chunk_id for p in retrieve(connection, term, limit=20, **options)}
+
+    with as_member(organizations, "lead") as (connection, _):
+        assert found(connection, ceiling=Classification.CONFIDENTIAL) == {
+            internal,
+            public,
+        }
+        assert found(connection, ceiling=Classification.RESTRICTED) == {
+            internal,
+            secret,
+            public,
+        }
+        assert found(connection, ceiling=Classification.PUBLIC) == {public}
+        assert found(
+            connection, ceiling=Classification.RESTRICTED, include_tenant=False
+        ) == {public}
+        closest = mock_embedding(f"{term} restricted crown jewels")
+        nearest = retrieve(
+            connection,
+            "zzzunmatchable",
+            ceiling=Classification.INTERNAL,
+            limit=20,
+            embedding=closest,
+            model_version=MOCK_MODEL_VERSION,
+        )
+        # The nearest vector is above the ceiling, so it never reaches ranking.
+        assert {p.chunk_id for p in nearest} == {internal, public}
+        exact = retrieve(
+            connection,
+            "zzzunmatchable",
+            ceiling=Classification.INTERNAL,
+            embedding=mock_embedding(f"{term} curated public reference"),
+            model_version=MOCK_MODEL_VERSION,
+        )
+        assert exact[0].chunk_id == public and exact[0].text.endswith("reference")
+        assert (
+            retrieve(
+                connection,
+                "zzzunmatchable",
+                ceiling=Classification.RESTRICTED,
+                embedding=closest,
+                model_version="other-model:1",
+            )
+            == []
+        )
+        passage = retrieve(connection, term, ceiling=Classification.PUBLIC)[0]
+        assert (passage.namespace, passage.anchor) == ("curated", "part-0")
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (connection, _):
+        assert found(connection, ceiling=Classification.RESTRICTED) == {
+            foreign,
+            public,
+        }
+        assert found(
+            connection,
+            ceiling=Classification.RESTRICTED,
+            embedding=mock_embedding(f"{term} internal runbook guidance"),
+            model_version=MOCK_MODEL_VERSION,
+        ) == {foreign, public}
+
+
+def test_embeddings_are_append_only_and_tenant_bound(organizations):
+    owner = organizations.people["owner"]
+    with organizations.admin.begin() as connection:
+        _, chunk = add_knowledge(
+            connection,
+            org=None,
+            owner=owner,
+            name="ret-append-only",
+            classification="public",
+            body="append only embedding",
+        )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                text(
+                    "UPDATE sentinel.knowledge_embeddings SET model_version = 'x' "
+                    "WHERE chunk_id = :id"
+                ),
+                {"id": chunk},
+            )
+    with as_member(organizations, "owner") as (connection, _):
+        # Runtime may embed only its own tenant drafts, never curated chunks.
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            store_embedding(connection, chunk, "forged:1", mock_embedding("x"))
+    with pytest.raises(ValueError):
+        mock_vector = mock_embedding("x")[:-1]
+        store_embedding(None, chunk, "bad:1", mock_vector)

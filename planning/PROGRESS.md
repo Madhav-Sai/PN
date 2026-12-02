@@ -730,3 +730,11 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - `python -m packages.database.knowledge MANIFEST --approved-by UUID` is the operator path, using the administrative database login. It inserts each curated document with its chunks, then approves it. Re-ingesting identical content is a no-op, and changed content under the same version is refused ("bump the version").
 - Tests: `tests/test_knowledge.py` (4): anchors, stability when a section is added elsewhere, HTML stripping, duplicate and long sections, tamper, path escape and URL-only refusals. Database: ingest, idempotent re-ingest, refused change, and a lead sees the approved chunks with stable anchors. `scripts/check.sh` exited 0, and `scripts/check-db.sh` passed 128.
 - Next task: M4-11 pgvector and lexical retrieval.
+
+## M4-11 pgvector and lexical retrieval — Verified, awaiting review (2026-12-02)
+
+- Database image switched to `pgvector/pgvector:pg17` pinned by digest; migration `0033_retrieval` adds a generated English `tsvector` with a GIN index on `knowledge_chunks` and an append-only `knowledge_embeddings` table keyed by (chunk, model_version), visible only when the chunk is visible; runtime may embed only its own tenant drafts.
+- `packages/database/retrieval.py`: `retrieve()` applies approved status, namespace (curated, or own tenant), classification ceiling and embedding model version in the SQL WHERE clause before ranking; lexical and vector ranks are fused by reciprocal rank. `mock_embedding` is a deterministic hashed vector for CI only.
+- Tests: other tenant, drafts, retired documents, classification ceiling and mismatched embedding model are never returned; embeddings append-only; runtime cannot embed curated chunks. Removing each of the four filters makes a test fail.
+- Commands: `scripts/check.sh` pass; `scripts/check-db.sh -q` 130 passed.
+- Limitation: exact (unindexed) vector scan, chosen so filtering always happens before ranking; an approximate index is deferred until corpus size needs it. Next: M4-12.

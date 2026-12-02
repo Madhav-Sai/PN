@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     Enum,
@@ -26,8 +27,9 @@ from sqlalchemy import (
     false,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from packages.domain.identity import (
     ApprovalStatus,
@@ -1107,6 +1109,11 @@ class KnowledgeChunk(Base):
     __table_args__ = (
         UniqueConstraint("document_id", "chunk_index", name="uq_knowledge_chunk_index"),
         UniqueConstraint("document_id", "anchor", name="uq_knowledge_chunk_anchor"),
+        Index(
+            "ix_sentinel_knowledge_chunks_search",
+            "search",
+            postgresql_using="gin",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
@@ -1117,3 +1124,31 @@ class KnowledgeChunk(Base):
     anchor: Mapped[str] = mapped_column(String(200))
     text: Mapped[str] = mapped_column(String(8000))
     text_sha256: Mapped[str] = mapped_column(String(64))
+    search: Mapped[str] = mapped_column(
+        TSVECTOR(), Computed("to_tsvector('english', text)", persisted=True)
+    )
+
+
+class Vector(UserDefinedType[list[float]]):
+    """pgvector column type; values are bound as text literals and cast in SQL."""
+
+    cache_ok = True
+
+    def __init__(self, dimensions: int) -> None:
+        self.dimensions = dimensions
+
+    def get_col_spec(self, **_: object) -> str:
+        return f"vector({self.dimensions})"
+
+
+class KnowledgeEmbedding(Base):
+    __tablename__ = "knowledge_embeddings"
+
+    chunk_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.knowledge_chunks.id"), primary_key=True
+    )
+    model_version: Mapped[str] = mapped_column(String(80), primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector(384))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

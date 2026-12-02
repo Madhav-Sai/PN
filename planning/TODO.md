@@ -296,6 +296,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-11 — Implement pgvector and lexical retrieval**
   - Dependency: M4-10
   - Acceptance: Tenant/classification filters before retrieval; leakage tests pass.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-12 — Implement embedding version migration plan**
   - Dependency: M4-11
