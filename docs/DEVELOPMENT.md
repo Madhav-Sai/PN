@@ -24,7 +24,7 @@ The verifier checks the archived blueprint. `scripts/check.sh` checks the live b
 
 ## Database migrations
 
-On the intended private PostgreSQL instance, have the database administrator run `infra/postgres/bootstrap-roles.sql` with `psql`. It provisions the `sentinel_auth` and `sentinel_runtime` role groups. Use separate login roles for these groups and dedicated credentials for migrations. The application pools check that their login belongs to the intended group and lacks elevated privileges and schema ownership.
+On the intended private PostgreSQL instance, have the database administrator run `infra/postgres/bootstrap-roles.sql` with `psql`. It provisions the `sentinel_auth`, `sentinel_runtime` and `sentinel_worker` role groups. Each analysis worker gets its own login in `sentinel_worker`, registered by the operator in `sentinel.workers` (`INSERT INTO sentinel.workers (name, login) VALUES ('worker-1', '<login>')`); workers act only through the lease functions and cannot read tenant tables. Use separate login roles for these groups and dedicated credentials for migrations. The application pools check that their login belongs to the intended group and lacks elevated privileges and schema ownership.
 
 Set `DATABASE_URL_FILE` to a restricted file containing the migration `postgresql+psycopg` URL while running `uv run --locked alembic upgrade head` from the repository root. Check the applied revision with `uv run --locked alembic current`. Validate any downgrade in the disposable test database before operating on a database with retained data.
 

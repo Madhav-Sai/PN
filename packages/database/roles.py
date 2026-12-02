@@ -6,13 +6,17 @@ import psycopg
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import URL, Engine
 
-DatabaseRole = Literal["sentinel_auth", "sentinel_runtime"]
+DatabaseRole = Literal["sentinel_auth", "sentinel_runtime", "sentinel_worker"]
+ROLES: tuple[DatabaseRole, ...] = (
+    "sentinel_auth",
+    "sentinel_runtime",
+    "sentinel_worker",
+)
 
 
 def restricted_engine(url: URL, required: DatabaseRole) -> Engine:
-    forbidden = (
-        "sentinel_auth" if required == "sentinel_runtime" else "sentinel_runtime"
-    )
+    # A login may belong to exactly one application group.
+    forbidden = [role for role in ROLES if role != required]
     engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
     @event.listens_for(engine, "connect")
@@ -23,7 +27,10 @@ def restricted_engine(url: URL, required: DatabaseRole) -> Engine:
                     """
                     SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
                            AND pg_has_role(current_user, %(required)s::name, 'USAGE')
-                           AND NOT pg_has_role(current_user, %(forbidden)s::name, 'MEMBER')
+                           AND NOT EXISTS (
+                               SELECT 1 FROM unnest(%(forbidden)s::name[]) AS other
+                               WHERE pg_has_role(current_user, other, 'MEMBER')
+                           )
                            AND NOT EXISTS (
                                SELECT 1 FROM pg_roles AS elevated
                                WHERE (elevated.rolsuper OR elevated.rolbypassrls

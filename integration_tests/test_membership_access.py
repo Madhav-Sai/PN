@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from sqlalchemy import create_engine, delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
 
 from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
@@ -41,6 +41,7 @@ from packages.ai.suggestions import Outcome as SuggestionOutcome
 from packages.ai.suggestions import suggest
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
+from packages.database import leases
 from packages.database.approvals import (
     ApprovalConflict,
     ApprovalRejected,
@@ -110,8 +111,10 @@ from packages.database.models import (
     ScopeRevision,
     Service,
     Task,
+    TaskLease,
     TaskTransitionRule,
     User,
+    Worker,
 )
 from packages.database.models import Observation as ObservationRow
 from packages.database.outbox import claim_jobs
@@ -7048,3 +7051,198 @@ def test_dispatchers_claim_each_intent_once(organizations):
             connection.execute(delete(JobOutbox).where(JobOutbox.task_id.in_(tasks)))
     with pytest.raises(ValueError):
         claim_jobs(None, 0)
+
+
+# --- M5-03 worker identity and fenced leases ---------------------------------------
+
+
+@pytest.fixture(scope="module")
+def workers(organizations):
+    engines = {}
+    with organizations.admin.begin() as connection:
+        for name in ("alpha", "beta", "unregistered"):
+            login = f"pn_test_worker_{name}"
+            exists = connection.scalar(
+                text("SELECT 1 FROM pg_roles WHERE rolname = :login"), {"login": login}
+            )
+            if exists:
+                connection.execute(text(f'DROP ROLE "{login}"'))
+    for name in ("alpha", "beta", "unregistered"):
+        engines[name] = role_engine(
+            organizations.admin, "sentinel_worker", f"pn_test_worker_{name}"
+        )
+    with organizations.admin.begin() as connection:
+        for name in ("alpha", "beta"):
+            connection.execute(
+                insert(Worker).values(
+                    name=f"worker-{name}", login=f"pn_test_worker_{name}"
+                )
+            )
+    try:
+        yield engines
+    finally:
+        for engine in engines.values():
+            engine.dispose()
+
+
+def lease_error(engine, call):
+    with pytest.raises(DBAPIError) as error:
+        with engine.begin() as connection:
+            call(connection)
+    return str(error.value.orig).split("\n")[0]
+
+
+def test_worker_leases_are_single_fenced_and_recoverable(organizations, workers):
+    engagement = plain_engagement(organizations, "leases")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="l"
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "lease")
+        idle = propose_task(
+            connection,
+            org_id=org,
+            engagement_id=engagement,
+            run_id=run,
+            actor=lead,
+            task_type="review_coverage",
+            task_input={},
+            reason="not queued",
+        )
+    alpha, beta = workers["alpha"], workers["beta"]
+    with alpha.begin() as connection:
+        lease = leases.acquire(connection, task, ttl=60)
+        leased = leases.leased_task(connection, lease)
+        assert (leased.task_type, leased.input) == (
+            "review_inventory",
+            {"key": "lease"},
+        )
+        # Workers cannot read tenant tables directly.
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(select(Task.id)).all()
+    assert "task_not_queued" in lease_error(beta, lambda c: leases.acquire(c, task))
+    assert "task_not_queued" in lease_error(beta, lambda c: leases.acquire(c, idle))
+    assert "lease_lost" in lease_error(beta, lambda c: leases.heartbeat(c, lease))
+    assert "lease_lost" in lease_error(
+        beta, lambda c: leases.finish(c, lease, "evidence_collected", "stolen")
+    )
+    assert "unregistered_worker" in lease_error(
+        workers["unregistered"], lambda c: leases.acquire(c, task)
+    )
+    assert "invalid_lease_ttl" in lease_error(
+        alpha, lambda c: leases.heartbeat(c, lease, 1)
+    )
+    with alpha.begin() as connection:
+        leases.heartbeat(connection, lease, ttl=60)
+
+    # Simulate a stalled worker: its lease runs out and another worker recovers the task.
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(TaskLease)
+            .where(TaskLease.id == lease)
+            .values(expires_at=func.now() - timedelta(seconds=1))
+        )
+    with beta.begin() as connection:
+        assert leases.recover_expired(connection) >= 1
+    assert "lease_lost" in lease_error(
+        alpha, lambda c: leases.finish(c, lease, "evidence_collected", "late result")
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        state, version = connection.execute(
+            select(Task.state, Task.version).where(Task.id == task)
+        ).one()
+        assert state == "failed_retryable"
+        move_task(
+            connection,
+            org_id=org,
+            actor=lead,
+            task_id=task,
+            to=TaskState.QUEUED,
+            reason="retry",
+            expected_version=version,
+        )
+        lease_rows = (
+            connection.execute(
+                select(TaskLease.outcome).where(TaskLease.task_id == task)
+            )
+            .scalars()
+            .all()
+        )
+        assert lease_rows == ["expired"]
+    with beta.begin() as connection:
+        second = leases.acquire(connection, task, ttl=60)
+        leases.finish(connection, second, "evidence_collected", "inventory reviewed")
+    assert "lease_lost" in lease_error(
+        beta, lambda c: leases.finish(c, second, "failed_final", "twice")
+    )
+    assert "invalid_lease_outcome" in lease_error(
+        beta, lambda c: leases.finish(c, second, "completed", "skip review")
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        assert connection.execute(
+            select(Task.state).where(Task.id == task)
+        ).scalar_one() == ("evidence_collected")
+        # The API role cannot call worker functions.
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            leases.acquire(connection, idle)
+    # The database allows only one active lease per task.
+    with organizations.admin.begin() as connection:
+        worker_id = connection.scalar(select(Worker.id).limit(1))
+
+        def raw_lease():
+            connection.execute(
+                insert(TaskLease).values(
+                    id=uuid4(),
+                    task_id=task,
+                    org_id=org,
+                    engagement_id=engagement,
+                    worker_id=worker_id,
+                    task_version=1,
+                    expires_at=func.now() + timedelta(minutes=1),
+                )
+            )
+
+        with connection.begin_nested() as savepoint:
+            raw_lease()
+            with pytest.raises(IntegrityError), connection.begin_nested():
+                raw_lease()
+            savepoint.rollback()
+
+
+def test_stops_block_new_leases(organizations, workers):
+    engagement = plain_engagement(organizations, "lease-stop")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="s"
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "stop")
+    with organizations.admin.begin() as connection:
+        set_global_stop(
+            connection, stopped=True, operator="operator", reason="incident drill"
+        )
+    try:
+        assert "global_stop" in lease_error(
+            workers["alpha"], lambda c: leases.acquire(c, task)
+        )
+    finally:
+        with organizations.admin.begin() as connection:
+            set_global_stop(
+                connection, stopped=False, operator="operator", reason="drill over"
+            )
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(Engagement)
+            .where(Engagement.id == engagement)
+            .values(
+                status="stopped",
+                stop_flag=True,
+                stopped_by=lead,
+                stop_reason="client request",
+                version=Engagement.version + 1,
+            )
+        )
+    assert "engagement_stopped" in lease_error(
+        workers["alpha"], lambda c: leases.acquire(c, task)
+    )

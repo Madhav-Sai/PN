@@ -1321,3 +1321,53 @@ class JobOutbox(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Worker(Base):
+    __tablename__ = "workers"
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    login: Mapped[str] = mapped_column(String(63), unique=True)
+    disabled: Mapped[bool] = mapped_column(Boolean(), server_default=false())
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TaskLease(Base):
+    __tablename__ = "task_leases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "task_id"],
+            [
+                "sentinel.tasks.org_id",
+                "sentinel.tasks.engagement_id",
+                "sentinel.tasks.id",
+            ],
+            name="fk_task_lease_task",
+        ),
+        Index(
+            "uq_task_lease_active",
+            "task_id",
+            unique=True,
+            postgresql_where="released_at IS NULL",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(Uuid())
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    worker_id: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.workers.id"))
+    task_version: Mapped[int] = mapped_column(Integer())
+    acquired_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(String(20))

@@ -3,7 +3,7 @@ DO $$
 DECLARE
     group_name text;
 BEGIN
-    FOREACH group_name IN ARRAY ARRAY['sentinel_auth', 'sentinel_runtime'] LOOP
+    FOREACH group_name IN ARRAY ARRAY['sentinel_auth', 'sentinel_runtime', 'sentinel_worker'] LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = group_name) THEN
             EXECUTE format(
                 'CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',

@@ -338,6 +338,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-03 — Implement worker lease/heartbeat and service identity**
   - Dependency: M5-02
   - Acceptance: Single active lease; expired lease safe recovery.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-04 — Implement job idempotency and attempt history**
   - Dependency: M5-03
