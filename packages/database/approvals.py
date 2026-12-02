@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from uuid import UUID
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -103,8 +104,10 @@ def request_approval(
     summary: str,
     lifetime: timedelta,
     idempotency_key: str,
+    task_id: UUID | None = None,
 ) -> ApprovalRecord:
-    """Record a pending request. Expiry never outlives the scope or MAX_LIFETIME."""
+    """Record a pending request. Expiry never outlives the scope or MAX_LIFETIME.
+    A task approval names its task (`task_id`), which the database binds."""
     if not timedelta(0) < lifetime <= MAX_LIFETIME:
         raise ValueError("approval lifetime must be positive and at most 7 days")
     # Recheck at the boundary: a stop or newer scope since the caller loaded it wins.
@@ -127,6 +130,7 @@ def request_approval(
                 requested_by=requester,
                 expires_at=expires_at,
                 idempotency_key=idempotency_key,
+                task_id=task_id,
             )
             .on_conflict_do_nothing(constraint="uq_approval_request_key")
             .returning(*FIELDS)

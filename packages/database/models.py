@@ -261,6 +261,16 @@ class Approval(Base):
                 "sentinel.scope_revisions.id",
             ],
         ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "task_id"],
+            [
+                "sentinel.tasks.org_id",
+                "sentinel.tasks.engagement_id",
+                "sentinel.tasks.id",
+            ],
+            name="fk_approval_task",
+            use_alter=True,
+        ),
         UniqueConstraint(
             "org_id", "requested_by", "idempotency_key", name="uq_approval_request_key"
         ),
@@ -297,6 +307,8 @@ class Approval(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str | None] = mapped_column(String(1000))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The task this approval was requested for (task approvals only); immutable.
+    task_id: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 class AuditChainHead(Base):

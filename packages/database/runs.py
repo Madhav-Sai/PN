@@ -202,11 +202,8 @@ def move_task(
     expected_version: int,
     superseded_by: UUID | None = None,
     scope_revision: int | None = None,
-    approval_id: UUID | None = None,
 ) -> int:
     extra: dict[str, object] = {}
-    if approval_id is not None:
-        extra["approval_id"] = approval_id
     if superseded_by:
         extra["superseded_by"] = superseded_by
     if scope_revision is not None:

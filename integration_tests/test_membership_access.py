@@ -6627,12 +6627,18 @@ def plain_engagement(organizations, key):
 
 
 def approve_plain_scope(
-    organizations, engagement, revision, *, status="approved", exclusions=()
+    organizations,
+    engagement,
+    revision,
+    *,
+    status="approved",
+    exclusions=(),
+    activities=("local_analysis", "draft_report"),
 ):
     rules = {
         "targets": ["192.0.2.0/24"],
         "exclusions": list(exclusions),
-        "allowed_activities": ["local_analysis", "draft_report"],
+        "allowed_activities": list(activities),
         "classification": "confidential",
     }
     with organizations.admin.begin() as connection:
@@ -8684,10 +8690,30 @@ def test_coordinator_pauses_durably_for_approvals_and_rechecks_on_resume(
     # The pause is in the checkpoint as references only.
     assert "192.0.2.10" not in repr(checkpoint_dump(organizations, run))
 
-    rejected, *granted = waiting
+    # Polling a paused run while approvals are pending never spends its step budget.
+    for _ in range(30):
+        polled = coordinate_run(organizations, engagement, run, resume_approvals=True)
+        assert polled["phase"] == "awaiting_approval" and polled["stop_reason"] is None
+    assert polled["steps"] == paused["steps"]
+
+    assert len(waiting) >= 3
+    rejected, cancelled, *granted = waiting
     assert decide_as(organizations, "reviewer", approvals[rejected], False)
-    for task in granted:
+    for task in (cancelled, *granted):
         assert decide_as(organizations, "reviewer", approvals[task], True)
+    # A task cancelled while the run waits does not stop the others (review 3, A2).
+    with as_member(organizations, "lead") as (connection, _):
+        move_task(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            task_id=cancelled,
+            to=TaskState.CANCELLED,
+            reason="analyst cancelled",
+            expected_version=connection.scalar(
+                select(Task.version).where(Task.id == cancelled)
+            ),
+        )
     # A fresh call (as after a restart) resumes from the durable interrupt.
     final = coordinate_run(organizations, engagement, run, resume_approvals=True)
     assert final["stop_reason"] == "admitted" and final["awaiting"] == []
@@ -8697,7 +8723,7 @@ def test_coordinator_pauses_durably_for_approvals_and_rechecks_on_resume(
                 select(Task.id, Task.state).where(Task.id.in_(waiting))
             ).all()
         )
-    assert after[rejected] == "rejected"
+    assert after[rejected] == "rejected" and after[cancelled] == "cancelled"
     assert {after[t] for t in granted} == {"queued"}
 
 
@@ -8736,7 +8762,8 @@ def test_coordinator_resume_with_pending_approvals_stays_paused(
         decide(upload_client, headers, revision.json(), "approval").status_code == 200
     )
     final = coordinate_run(organizations, engagement, run, resume_approvals=True)
-    assert final["stop_reason"] == "admitted"
+    # Blocked by the scope change: reported, not passed off as admitted (A4).
+    assert final["stop_reason"] == "scope_changed"
     with as_member(organizations, "lead") as (connection, _):
         states = set(
             connection.execute(
@@ -8833,6 +8860,9 @@ def test_database_policy_floor_refuses_out_of_scope_allows(organizations):
             assert f"policy_floor:{problem}" in record_allow(
                 connection, task, version, 2
             )
+        # A falsy asset reference is denied by the policy, not an error (B3).
+        zero = propose(connection, organizations, engagement, run, {"asset_id": 0})
+        assert "unknown_asset" in policy(connection, organizations, zero).reasons
         # The scope check is for definer functions only (it could reveal another
         # tenant's scope state).
         with pytest.raises(ProgrammingError), connection.begin_nested():
@@ -8845,6 +8875,35 @@ def test_database_policy_floor_refuses_out_of_scope_allows(organizations):
         organizations.runtime, organizations.foreign, organizations.unrelated
     ) as (connection, _):
         assert "task_unavailable" in record_allow(connection, tried[0], 2, 2)
+    # A reviewer may not allow analyst work, even calling the function directly.
+    with as_member(organizations, "reviewer") as (connection, _):
+        assert "policy_floor:role_not_permitted" in record_allow(
+            connection, tried[0], 2, 2
+        )
+    # A scope that does not allow local analysis refuses review work.
+    approve_plain_scope(organizations, engagement, 3, activities=("evidence_import",))
+    with as_member(organizations, "lead") as (connection, _):
+        assert "policy_floor:activity_not_allowed" in record_allow(
+            connection, tried[0], 2, 3
+        )
+    approve_plain_scope(organizations, engagement, 4)
+    # A stopped engagement refuses everything.
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(Engagement)
+            .where(Engagement.id == engagement)
+            .values(
+                status="stopped",
+                stop_flag=True,
+                stopped_by=organizations.people["lead"],
+                stop_reason="client request",
+                version=Engagement.version + 1,
+            )
+        )
+    with as_member(organizations, "lead") as (connection, _):
+        assert "policy_floor:engagement_stopped" in record_allow(
+            connection, tried[0], 2, 4
+        )
 
 
 # --- M5-10 analysis job handlers ----------------------------------------------
@@ -8947,3 +9006,77 @@ def test_workers_handle_registered_tasks_from_scoped_evidence_only(
         )
     assert states[broken.id] == "failed_retryable"
     assert {states[t] for t in outcomes} == {"evidence_collected"}
+
+
+def test_one_tasks_approval_can_never_queue_another(
+    organizations, report_needs_approval
+):
+    """Review 3, A1: approvals are bound to their task in the database."""
+    engagement = plain_engagement(organizations, "approval-binding")
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="binding",
+        )
+        x, y = (
+            propose(
+                connection, organizations, engagement, run, {"k": k}, "draft_report"
+            )
+            for k in ("x", "y")
+        )
+        for task in (x, y):
+            assert policy(connection, organizations, task).state is (
+                TaskState.AWAITING_APPROVAL
+            )
+        approval_x, approval_y = approval_of(connection, x), approval_of(connection, y)
+        assert (
+            connection.scalar(select(Approval.task_id).where(Approval.id == approval_x))
+            == x
+        )
+    assert decide_as(organizations, "reviewer", approval_x, True)
+    with as_member(organizations, "lead") as (connection, _):
+        # The runtime cannot point a task at another approval...
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                update(Task).where(Task.id == y).values(approval_id=approval_x)
+            )
+        # ...nor bind one through the function, nor change an approval's task.
+        with pytest.raises(DBAPIError, match="task_not_in_policy_check"):
+            with connection.begin_nested():
+                connection.execute(
+                    text("SELECT sentinel.await_task_approval(:t, :a, 1, 1, 'x')"),
+                    {"t": y, "a": approval_x},
+                )
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(
+                update(Approval).where(Approval.id == approval_x).values(task_id=y)
+            )
+        # Consuming X's approval and forging an allow for Y does not queue Y.
+        connection.execute(
+            update(Approval)
+            .where(Approval.id == approval_x)
+            .values(status="consumed", consumed_at=func.now())
+        )
+        version = connection.scalar(select(Task.version).where(Task.id == y))
+        assert record_allow(connection, y, version, 1) is None
+        with pytest.raises(TransitionRejected):
+            move_task(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                task_id=y,
+                to=TaskState.QUEUED,
+                reason="borrow another task's approval",
+                expected_version=version,
+                scope_revision=1,
+            )
+        states = dict(
+            connection.execute(
+                select(Task.id, Task.state).where(Task.id.in_([x, y]))
+            ).all()
+        )
+        assert states == {x: "awaiting_approval", y: "awaiting_approval"}
+        assert approval_of(connection, y) == approval_y

@@ -25,6 +25,7 @@ from packages.database.approvals import (
     get_approval,
     request_approval,
 )
+from packages.database.audit import record_event
 from packages.database.controls import global_stop_active
 from packages.database.models import Asset, Membership, Task
 from packages.database.runs import TransitionRejected, move_task
@@ -84,7 +85,9 @@ class TaskDecision:
 
 def _asset_ids(task_input: dict[str, object]) -> list[UUID]:
     values: list[object] = []
-    if task_input.get("asset_id"):
+    # Any value present counts as a reference (an invalid one denies as unknown),
+    # matching the database floor, which never ignores a non-null asset_id.
+    if task_input.get("asset_id") is not None:
         values.append(task_input["asset_id"])
     listed = task_input.get("asset_ids")
     if isinstance(listed, list):
@@ -288,21 +291,48 @@ def _decide(
             summary=f"{task.task_type} task {task.id}",
             lifetime=APPROVAL_LIFETIME,
             idempotency_key=f"task:{task.id}:{version}",
+            task_id=task.id,
         ).id
+    reason = (
+        (f"policy {outcome.value}: " + ", ".join(reasons))[:500]
+        if reasons
+        else f"policy {outcome.value}"
+    )
+    if approval_id is not None:
+        # Only this definer function may set tasks.approval_id, as part of this
+        # transition and only with an approval requested for this task (0045).
+        connection.execute(
+            text(
+                "SELECT sentinel.await_task_approval("
+                ":task, :approval, :version, :revision, :reason)"
+            ),
+            {
+                "task": task.id,
+                "approval": approval_id,
+                "version": version,
+                "revision": revision,
+                "reason": reason,
+            },
+        )
+        record_event(
+            connection,
+            org_id=org_id,
+            actor=actor,
+            action=f"task.{TaskState.AWAITING_APPROVAL.value}",
+            object_type="task",
+            object_id=task.id,
+            object_revision=version + 1,
+        )
+        return TaskDecision(target, outcome, reasons, revision)
     move_task(
         connection,
         org_id=org_id,
         actor=actor,
         task_id=task_id,
         to=target,
-        reason=(f"policy {outcome.value}: " + ", ".join(reasons))[:500]
-        if reasons
-        else f"policy {outcome.value}",
+        reason=reason,
         expected_version=version,
-        scope_revision=revision
-        if target in (TaskState.QUEUED, TaskState.AWAITING_APPROVAL)
-        else None,
-        approval_id=approval_id,
+        scope_revision=revision if target is TaskState.QUEUED else None,
     )
     return TaskDecision(target, outcome, reasons, revision)
 

@@ -43,7 +43,7 @@ from packages.domain.identity import (
     UserId,
 )
 from packages.domain.methodology import LoadedCatalog, load_catalog
-from packages.domain.runs import RunState
+from packages.domain.runs import RunState, TaskState
 
 MAX_STEPS = 25
 BATCH = 50
@@ -91,17 +91,23 @@ def build(
             UUID(state["run_id"]),
         )
 
-    def guarded(step: Callable[[GraphState], dict[str, Any]]) -> Callable[..., Any]:
+    def guarded(
+        step: Callable[[GraphState], dict[str, Any]], *, counted: bool = True
+    ) -> Callable[..., Any]:
+        """`counted=False` for the approval step: it runs only when a person resumes
+        the run, so polling a paused run never spends the run's step budget."""
+
         def run(state: GraphState) -> GraphState:
             state = checked(state)
-            if state.get("steps", 0) >= max_steps:
+            if counted and state.get("steps", 0) >= max_steps:
                 return checked({**state, "stop_reason": "step_limit"})
             try:
                 changes = step(state)
             except (TransitionRejected, ScopeDenied) as error:
                 reason = getattr(error, "reason", None) or str(error.args[0])
                 changes = {"stop_reason": str(getattr(reason, "value", reason))}
-            return checked({**state, **changes, "steps": state.get("steps", 0) + 1})
+            steps = state.get("steps", 0) + (1 if counted else 0)
+            return checked({**state, **changes, "steps": steps})
 
         return run
 
@@ -199,17 +205,29 @@ def build(
         # before this line runs again on resume, so it must stay side-effect free.
         interrupt({"awaiting": list(state.get("awaiting", []))})
         org, actor, engagement, run = _ids(state)
+        blocked = False
         with tenant_transaction(engine, actor, org) as (connection, member):
             require_open_run(connection, engagement, run)
-            for task in state.get("awaiting", []):
-                resume_after_approval(
-                    connection,
-                    org_id=org,
-                    actor=actor,
-                    role=member.role,
-                    task_id=UUID(task),
-                )
+            # The tasks awaiting approval *now*: one cancelled or decided elsewhere
+            # meanwhile is simply no longer listed.
+            for task in awaiting(connection, run):
+                try:
+                    with connection.begin_nested():
+                        decision = resume_after_approval(
+                            connection,
+                            org_id=org,
+                            actor=actor,
+                            role=member.role,
+                            task_id=UUID(task),
+                        )
+                except TransitionRejected:
+                    continue  # e.g. another requester's task: it keeps waiting
+                blocked = blocked or decision.state is TaskState.BLOCKED
             waiting = awaiting(connection, run)
+        if blocked:
+            # The scope changed while waiting: those tasks need a new policy check
+            # (and approval) under the new revision; this run is bound to the old one.
+            return {"awaiting": waiting, "stop_reason": "scope_changed"}
         if waiting:
             return {"awaiting": waiting}
         return {"awaiting": [], "phase": "admitted", "stop_reason": "admitted"}
@@ -226,7 +244,7 @@ def build(
     graph.add_node("load", guarded(load))
     graph.add_node("generate", guarded(generate))
     graph.add_node("admit", guarded(admit))
-    graph.add_node("approval", guarded(approval))
+    graph.add_node("approval", guarded(approval, counted=False))
     graph.set_entry_point("load")
     targets: dict[Hashable, str] = {
         "generate": "generate",
@@ -305,7 +323,12 @@ def coordinate(
             if not resume_approvals:
                 return checked(snapshot.values)
             result = app.invoke(Command(resume=True), config, durability="sync")
-        elif snapshot.next:
+        elif snapshot.next or not snapshot.values.get("stop_reason"):
+            if not snapshot.next:
+                # A crash between a step's commit and its checkpoint can leave a thread
+                # with no next node and no stop reason. Route from the saved state
+                # again (every step is idempotent) instead of reporting it as final.
+                app.update_state(config, None, as_node="load")
             result = app.invoke(None, config, durability="sync")
         else:
             result = snapshot.values

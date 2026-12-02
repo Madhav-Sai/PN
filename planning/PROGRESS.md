@@ -1175,3 +1175,21 @@ Migration `0043_review_fixes` plus code changes. Each finding and its fix:
 - **A4 (LOW):** tasks blocked by a scope change are never re-admitted.
 
 Fixes follow.
+
+## Review-3 fixes for M5-09, M5-07, M5-08 — Verified, awaiting review (2026-12-02)
+
+| Finding | Fix | Evidence |
+|---|---|---|
+| A1: approval not bound to its task | Migration `0045_task_approval_binding`: `approvals.task_id` is part of the immutable binding. The runtime's `UPDATE (approval_id)` on tasks is revoked. Only the definer `sentinel.await_task_approval()` sets it, during policy_check → awaiting_approval, and only with a pending approval the caller requested for this task, engagement and action. The queue guard also requires the approval to name the task. | New test: a direct update is refused; binding another task's approval is refused; consuming X's approval plus a forged allow for Y does not queue Y. Removing the revoke is detected. The guard's `task_id` check is a redundant second layer (equivalent mutation). |
+| A2: one non-awaiting task ended the run | The approval step reads the awaiting tasks from the database and resumes each one in a savepoint. | A task cancelled while the run waits leaves the others queued. Reverting to the state list is detected. |
+| A3: polling spent the step budget | The approval step is not counted. | 30 polls leave `steps` unchanged; detected. |
+| A4: scope-blocked tasks reported as admitted | The run ends with `stop_reason = scope_changed`. | Test updated. |
+| B1: stuck thread after a crash at the checkpoint boundary | A thread with no next node and no stop reason is re-routed from its saved state; every step is idempotent. | The crash and replay tests passed 8 of 8 repeated runs; the reviewer saw about 1 failure in 4–6 before. **Not deterministically reproducible, so not proven.** |
+| B2: floor checks without tests | Deny tests added for a reviewer calling the function directly, a scope without the activity, and a stopped engagement. | All three mutations are now detected. |
+| B3: falsy `asset_id` raised instead of denying | Python treats any non-null `asset_id` as a reference. | `{"asset_id": 0}` gives a policy deny (`unknown_asset`). |
+
+**Still open:**
+- B4: the floor understands IP assets only, which matches `ck_asset_canonical_ip` today. Hostname or URL assets would need floor support.
+- B5: the owner policies are untested under a non-superuser owner (H gate), and a dead branch remains in `finish_lease`.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 159 passed.
