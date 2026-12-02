@@ -382,6 +382,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-13 — Implement cancellation and emergency stop**
   - Dependency: M5-12
   - Acceptance: No new leases after stop; active cancellation verified.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-14 — Implement pause/resume after scope validation**
   - Dependency: M5-13

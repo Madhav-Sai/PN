@@ -126,9 +126,12 @@ def build(
                 reason = getattr(error, "reason", None) or str(error.args[0])
                 changes = {"stop_reason": str(getattr(reason, "value", reason))}
             except DBAPIError as error:
-                if not is_job_limit(error):
+                if is_job_limit(error):
+                    changes = {"stop_reason": "job_limit"}
+                elif "run_not_open" in str(error.orig):
+                    changes = {"stop_reason": "run_not_open"}  # halted meanwhile
+                else:
                     raise
-                changes = {"stop_reason": "job_limit"}
             steps = state.get("steps", 0) + (1 if counted else 0)
             result = checked({**state, **changes, "steps": steps})
             if result.get("stop_reason") in LIMITS:

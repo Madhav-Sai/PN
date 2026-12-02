@@ -21,6 +21,8 @@ from packages.database import leases
 from packages.database.outbox import claim_jobs
 from packages.worker.handlers import Evidence, HandlerRefused, Work, handle
 
+HALTED = "55000"  # lease_lost / stopped / run_not_open
+
 
 class Processed(StrEnum):
     STORED = "stored"
@@ -28,6 +30,7 @@ class Processed(StrEnum):
     BLOCKED = "blocked"  # authorization changed after queueing; no lease was given
     FAILED_FINAL = "failed_final"
     FAILED_RETRYABLE = "failed_retryable"
+    STOPPED = "stopped"  # the lease was revoked or halted (cancel or stop) mid-task
 
 
 def _evidence(connection: Connection, lease: UUID) -> list[Evidence]:
@@ -47,8 +50,10 @@ def process(engine: Engine, task_id: UUID, ttl: int = leases.DEFAULT_TTL) -> Pro
             task = leases.leased_task(connection, lease)
             evidence = _evidence(connection, lease)
     except DBAPIError as error:
+        if _sqlstate(error) == HALTED:
+            return Processed.STOPPED
         if _sqlstate(error) != "42501":
-            raise  # lease lost or stopped: lease recovery handles the task
+            raise
         with engine.begin() as connection:
             leases.finish(connection, lease, "failed_final", "permission_denied")
         return Processed.FAILED_FINAL
@@ -70,13 +75,18 @@ def process(engine: Engine, task_id: UUID, ttl: int = leases.DEFAULT_TTL) -> Pro
         return Processed.FAILED_RETRYABLE
     reason = f"{task.task_type} evidence organised"
     try:
-        with engine.begin() as connection:
-            status = leases.submit_result(connection, lease, result, reason)
-    except OperationalError:
-        # Outcome unknown (for example the connection dropped around the commit):
-        # re-send once; 'duplicate' means the first attempt was stored.
-        with engine.begin() as connection:
-            status = leases.submit_result(connection, lease, result, reason)
+        try:
+            with engine.begin() as connection:
+                status = leases.submit_result(connection, lease, result, reason)
+        except OperationalError:
+            # Outcome unknown (for example the connection dropped around the commit):
+            # re-send once; 'duplicate' means the first attempt was stored.
+            with engine.begin() as connection:
+                status = leases.submit_result(connection, lease, result, reason)
+    except DBAPIError as error:
+        if _sqlstate(error) == HALTED:
+            return Processed.STOPPED  # cancelled or stopped meanwhile: nothing stored
+        raise
     return Processed(status)
 
 

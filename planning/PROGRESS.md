@@ -1253,3 +1253,42 @@ Every limit now ends work with an explicit reason code. When the coordinator sto
 - The limits are constants, not per-engagement settings.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 165 passed.
+
+## M5-13 Cancellation and emergency stop — Verified, awaiting review (2026-12-02)
+
+**Run halt.** `packages/database/cancellation.halt_run(run, reason, to=cancelled|stopped)` does the following in one transaction:
+1. Checks that the caller is a planner (lead).
+2. Locks the run and moves it to the target state.
+3. Locks and cancels every unfinished task: proposed, awaiting_approval, blocked, queued, running and failed_retryable.
+
+Cancelling a `running` task revokes its lease through the existing trigger, so the worker's next heartbeat, read or result gets `lease_lost`.
+
+**Database guard (migration 0047).** `task_run_open` refuses with `run_not_open` (SQLSTATE 55000) when:
+- a task is inserted into a run that is not `created`/`running`, or
+- a task is moved into policy_check, awaiting_approval, queued or running in such a run.
+
+Leasing moves a task to running, so a paused, stopped, cancelled, failed or completed run gets no new lease, whichever code path asks. The run row is read without a lock, which avoids a lock cycle with cancellation (run then tasks) and leasing (task only).
+
+**Worker and coordinator.**
+- The worker reports `Processed.STOPPED` when its lease is halted mid-task; nothing is stored.
+- A coordinator step that hits `run_not_open` stops with that reason.
+
+**Emergency stops** (already existed and are tested in M5-04/M5-08):
+- engagement stop (API);
+- the operator's global stop (CLI).
+
+Both halt every live lease at its next call and refuse new ones.
+
+**Tests.**
+- A worker mid-task when the run is cancelled ends `stopped`. A second held lease is refused on heartbeat, read and submit. Leases are marked `revoked`, no results are stored, and all tasks are cancelled.
+- After the cancel, no new lease, task or coordinator step is allowed, a reviewer cannot halt, and a second halt is refused.
+- A paused run refuses leases and forced queue-bound updates, even from the admin login.
+
+**Mutation checks.** 5 of 6 detected: guard off, paused counted as open, no task cancel, running tasks skipped, worker STOPPED mapping. Removing the Python role check survives because row-level security already hides runs from non-lead roles, so that check is equivalent today.
+
+**Limitations.**
+- There is no HTTP endpoint for run cancel yet (the runs API arrives with the M7 UI).
+- The coordinator's `run_not_open` mapping for a step that races a cancel has no dedicated test.
+- Evidence already collected stays for analyst review by design.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 167 passed.

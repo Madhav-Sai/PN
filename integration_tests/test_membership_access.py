@@ -9397,3 +9397,136 @@ def test_model_planning_stops_at_the_runs_token_budget(
     assert stopped.outcome is PlanOutcome.REFUSED
     assert stopped.problems == ("token_limit",) and stopped.triage is None
     assert len(provider.requests) == calls  # the model was not called
+
+
+# --- M5-13 cancellation and emergency stop ----------------------------------------
+
+
+def test_cancelling_a_run_revokes_active_work_and_refuses_new_leases(
+    upload_client, organizations, artifact_store, workers, monkeypatch
+):
+    from packages.database.cancellation import halt_run
+
+    engagement, plain = checks_engagement(upload_client, organizations, "cancel-run")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    with as_member(organizations, "lead") as (connection, _):
+        queued = list(
+            connection.execute(
+                select(Task.id)
+                .where(Task.run_id == run, Task.state == "queued")
+                .order_by(Task.id)
+            ).scalars()
+        )
+    assert len(queued) >= 3
+    in_flight, held, *rest = queued
+    alpha = workers["alpha"]
+    with alpha.begin() as connection:
+        held_lease = leases.acquire(connection, held)
+    assert held_lease is not None
+
+    def halt(reason, to=RunState.CANCELLED, role="lead"):
+        with as_member(organizations, role) as (connection, _):
+            return halt_run(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people[role],
+                run_id=run,
+                reason=reason,
+                to=to,
+            )
+
+    # Only planners may halt a run.
+    with pytest.raises(TransitionRejected):
+        halt("not mine", role="reviewer")
+    real = worker_runner.handle
+    halted = []
+
+    def handle_then_cancel(work):
+        result = real(work)
+        halted.append(halt("analyst cancelled the run"))  # while the worker holds it
+        return result
+
+    monkeypatch.setattr(worker_runner, "handle", handle_then_cancel)
+    assert worker_runner.process(alpha, in_flight) is worker_runner.Processed.STOPPED
+    monkeypatch.setattr(worker_runner, "handle", real)
+    (report,) = halted
+    assert set(report.cancelled) == set(queued) and report.leases_revoked == 2
+
+    # The held lease is dead for every call; nothing was stored for either task.
+    for call in (
+        lambda c: leases.heartbeat(c, held_lease),
+        lambda c: leases.leased_task(c, held_lease),
+        lambda c: leases.submit_result(c, held_lease, {"x": 1}, "late"),
+    ):
+        assert "lease_lost" in lease_error(alpha, call)
+    with organizations.admin.begin() as connection:
+        outcomes = set(
+            connection.execute(
+                select(TaskLease.outcome).where(
+                    TaskLease.task_id.in_([in_flight, held])
+                )
+            ).scalars()
+        )
+        stored = connection.scalar(
+            select(func.count()).where(TaskResult.task_id.in_(queued))
+        )
+        run_state = connection.scalar(select(Run.state).where(Run.id == run))
+        states = set(
+            connection.execute(select(Task.state).where(Task.run_id == run)).scalars()
+        )
+    assert outcomes == {"revoked"} and stored == 0 and run_state == "cancelled"
+    assert "queued" not in states and "running" not in states
+    # No new lease, task, queueing or coordinator step in the halted run.
+    for task in rest[:1]:
+        assert "task_not_queued" in lease_error(
+            alpha, lambda c, task=task: leases.acquire(c, task)
+        )
+    with pytest.raises(DBAPIError, match="run_not_open"):
+        with as_member(organizations, "lead") as (connection, _):
+            propose(connection, organizations, engagement, run, {"note": "late"})
+    with pytest.raises(TransitionRejected, match="run_not_open"):
+        coordinate_run(organizations, engagement, run)
+    # A halted run cannot be halted again.
+    with pytest.raises(TransitionRejected):
+        halt("twice", to=RunState.STOPPED)
+
+
+def test_a_paused_run_gets_no_new_leases(
+    upload_client, organizations, artifact_store, workers
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "pause-run")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    with as_member(organizations, "lead") as (connection, _):
+        task = connection.scalar(
+            select(Task.id).where(Task.run_id == run, Task.state == "queued").limit(1)
+        )
+        pending = propose(connection, organizations, engagement, run, {"note": "p"})
+        version = connection.scalar(select(Run.version).where(Run.id == run))
+        move_run(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            run_id=run,
+            to=RunState.PAUSED,
+            reason="analyst paused",
+            expected_version=version,
+        )
+    assert "run_not_open" in lease_error(
+        workers["alpha"], lambda c: leases.acquire(c, task)
+    )
+    # Nor does any task move towards the queue, whoever writes it.
+    with organizations.admin.begin() as connection:
+        with pytest.raises(DBAPIError, match="run_not_open"):
+            connection.execute(
+                update(Task)
+                .where(Task.id == pending)
+                .values(
+                    state="policy_check",
+                    state_reason="forced",
+                    version=Task.version + 1,
+                )
+            )
