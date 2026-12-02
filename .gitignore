@@ -19,3 +19,6 @@ node_modules/
 
 # Generated Next.js type declarations
 /apps/web/next-env.d.ts
+
+# Scratch checkouts made by coding-agent reviewers
+/.claude/worktrees/
