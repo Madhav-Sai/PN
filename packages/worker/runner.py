@@ -3,7 +3,11 @@
 acquire a fenced lease -> read the task and its evidence through the definer functions
 -> run the registered handler -> store the result (`submit_result`). Each step is its own
 short transaction. A handler that refuses the task ends it as failed_final; any other
-handler error as failed_retryable (M5-11 adds bounded retries and dead letters).
+handler error as failed_retryable. A permission error while reading is reported as
+`permission_denied` (dead-lettered, never retried, see packages/database/retries.py).
+If the connection drops while the result is being stored, the worker cannot know
+whether it was: it re-sends the same result on the same lease, which the database
+acknowledges as `duplicate` if the first attempt committed.
 """
 
 from enum import StrEnum
@@ -11,7 +15,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from packages.database import leases
 from packages.database.outbox import claim_jobs
@@ -38,9 +42,16 @@ def process(engine: Engine, task_id: UUID, ttl: int = leases.DEFAULT_TTL) -> Pro
         lease = leases.acquire(connection, task_id, ttl)
     if lease is None:
         return Processed.BLOCKED
-    with engine.begin() as connection:
-        task = leases.leased_task(connection, lease)
-        evidence = _evidence(connection, lease)
+    try:
+        with engine.begin() as connection:
+            task = leases.leased_task(connection, lease)
+            evidence = _evidence(connection, lease)
+    except DBAPIError as error:
+        if _sqlstate(error) != "42501":
+            raise  # lease lost or stopped: lease recovery handles the task
+        with engine.begin() as connection:
+            leases.finish(connection, lease, "failed_final", "permission_denied")
+        return Processed.FAILED_FINAL
     work = Work(task.task_id, task.task_type, task.input, tuple(evidence))
     try:
         result = handle(work)
@@ -57,11 +68,20 @@ def process(engine: Engine, task_id: UUID, ttl: int = leases.DEFAULT_TTL) -> Pro
                 f"handler_error:{type(error).__name__}",
             )
         return Processed.FAILED_RETRYABLE
-    with engine.begin() as connection:
-        status = leases.submit_result(
-            connection, lease, result, f"{task.task_type} evidence organised"
-        )
+    reason = f"{task.task_type} evidence organised"
+    try:
+        with engine.begin() as connection:
+            status = leases.submit_result(connection, lease, result, reason)
+    except OperationalError:
+        # Outcome unknown (for example the connection dropped around the commit):
+        # re-send once; 'duplicate' means the first attempt was stored.
+        with engine.begin() as connection:
+            status = leases.submit_result(connection, lease, result, reason)
     return Processed(status)
+
+
+def _sqlstate(error: DBAPIError) -> str | None:
+    return getattr(error.orig, "sqlstate", None)
 
 
 def drain(engine: Engine, limit: int = 10) -> dict[UUID, Processed]:

@@ -24,7 +24,12 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from sqlalchemy import create_engine, delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
+from sqlalchemy.exc import (
+    DBAPIError,
+    IntegrityError,
+    OperationalError,
+    ProgrammingError,
+)
 
 import packages.agent.coordinator as coordinator_module
 from apps.api.auth import SESSION_COOKIE
@@ -130,6 +135,7 @@ from packages.database.models import (
 from packages.database.models import Observation as ObservationRow
 from packages.database.outbox import claim_jobs
 from packages.database.planner import generate_review_tasks
+from packages.database.retries import MAX_ATTEMPTS, retry_failed
 from packages.database.retrieval import (
     MOCK_MODEL_VERSION,
     mock_embedding,
@@ -181,6 +187,7 @@ from packages.domain.scope import Classification
 from packages.storage.objects import IntegrityFailure, LocalObjectStore, ObjectTooLarge
 from packages.storage.parse_jobs import ParseJobError
 from packages.worker import runner as worker_runner
+from packages.worker.runner import Processed
 
 ORIGIN = "https://sentinel.example.test"
 ISSUER = "https://identity.example.test"
@@ -9080,3 +9087,173 @@ def test_one_tasks_approval_can_never_queue_another(
         )
         assert states == {x: "awaiting_approval", y: "awaiting_approval"}
         assert approval_of(connection, y) == approval_y
+
+
+# --- M5-11 retries, timeouts and dead letters -----------------------------------
+
+
+def retry(organizations, run):
+    with as_member(organizations, "lead") as (connection, _):
+        return retry_failed(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            role=MembershipRole.LEAD,
+            run_id=run,
+        )
+
+
+def end_backoff(organizations, task):
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(TaskLease)
+            .where(TaskLease.task_id == task)
+            .values(released_at=TaskLease.released_at - timedelta(hours=1))
+        )
+
+
+def task_state(organizations, task):
+    with as_member(organizations, "lead") as (connection, _):
+        return connection.execute(
+            select(Task.state, Task.state_reason).where(Task.id == task)
+        ).one()
+
+
+def test_retries_back_off_dead_letter_and_never_retry_permission_failures(
+    organizations, workers, monkeypatch
+):
+    engagement = plain_engagement(organizations, "retries")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="r"
+        )
+        flaky, denied, slow, revoked = (
+            queued_task(connection, organizations, engagement, run, key)[0]
+            for key in ("flaky", "denied", "slow", "revoked")
+        )
+    alpha = workers["alpha"]
+
+    def explode(work):
+        raise RuntimeError("transient")
+
+    # A transient handler fault: retried after back-off, then dead-lettered after
+    # MAX_ATTEMPTS leases.
+    monkeypatch.setattr(worker_runner, "handle", explode)
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        assert worker_runner.process(alpha, flaky) is Processed.FAILED_RETRYABLE
+        report = retry(organizations, run)
+        if attempt == MAX_ATTEMPTS:
+            assert flaky in report.dead_lettered
+            break
+        assert flaky in report.waiting  # inside the back-off window
+        end_backoff(organizations, flaky)
+        assert flaky in retry(organizations, run).requeued
+    monkeypatch.undo()
+    state, reason = task_state(organizations, flaky)
+    assert (
+        state == "failed_final"
+        and reason == f"dead_letter: {MAX_ATTEMPTS} attempts exhausted"
+    )
+
+    # A permission failure is dead-lettered at once and never requeued.
+    with alpha.begin() as connection:
+        lease = leases.acquire(connection, denied, ttl=60)
+        leases.finish(connection, lease, "failed_retryable", "permission_denied: x")
+    end_backoff(organizations, denied)
+    assert denied in retry(organizations, run).dead_lettered
+    assert task_state(organizations, denied)[0] == "failed_final"
+
+    # A worker that outlives its lease (the task timeout) is recovered as retryable
+    # and the task is retried through the policy check.
+    with alpha.begin() as connection:
+        stalled = leases.acquire(connection, slow, ttl=60)
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(TaskLease)
+            .where(TaskLease.id == stalled)
+            .values(expires_at=func.now() - timedelta(seconds=1))
+        )
+    with workers["beta"].begin() as connection:
+        assert leases.recover_expired(connection) >= 1
+    assert task_state(organizations, slow) == ("failed_retryable", "lease expired")
+    end_backoff(organizations, slow)
+    assert slow in retry(organizations, run).requeued
+
+    # After the scope is revoked, a retry is refused by policy, not requeued.
+    with alpha.begin() as connection:
+        lease = leases.acquire(connection, revoked, ttl=60)
+        leases.finish(connection, lease, "failed_retryable", "worker restarted")
+    end_backoff(organizations, revoked)
+    approve_plain_scope(organizations, engagement, 2, status="revoked")
+    report = retry(organizations, run)
+    assert revoked in report.refused and revoked not in report.requeued
+    assert task_state(organizations, revoked)[0] == "failed_final"
+
+    with organizations.admin.begin() as connection:
+        lettered = set(
+            connection.execute(
+                text(
+                    "SELECT object_id FROM sentinel.audit_events "
+                    "WHERE action = 'task.dead_lettered'"
+                )
+            ).scalars()
+        )
+    assert {str(flaky), str(denied)} <= {str(t) for t in lettered}
+
+
+def test_uncertain_result_delivery_is_reconciled_to_one_result(
+    organizations, workers, monkeypatch
+):
+    engagement = plain_engagement(organizations, "reconcile")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="u"
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "uncertain")
+    real = leases.submit_result
+    calls = []
+
+    def commit_then_drop(connection, lease, result, reason):
+        calls.append(lease)
+        if len(calls) == 1:
+            # The result commits on another connection, then this one "drops".
+            with workers["alpha"].begin() as other:
+                real(other, lease, result, reason)
+            raise OperationalError("SELECT 1", {}, Exception("connection lost"))
+        return real(connection, lease, result, reason)
+
+    monkeypatch.setattr(worker_runner.leases, "submit_result", commit_then_drop)
+    assert worker_runner.process(workers["alpha"], task) is Processed.DUPLICATE
+    assert len(calls) == 2
+    with as_member(organizations, "lead") as (connection, _):
+        assert (
+            connection.scalar(select(func.count()).where(TaskResult.task_id == task))
+            == 1
+        )
+        assert connection.scalar(select(Task.state).where(Task.id == task)) == (
+            "evidence_collected"
+        )
+
+
+def test_permission_errors_while_reading_end_the_task_without_retry(
+    organizations, workers, monkeypatch
+):
+    engagement = plain_engagement(organizations, "permission")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="p"
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "perm")
+
+    class Denied(Exception):
+        sqlstate = "42501"
+
+    def refuse(connection, lease):
+        raise ProgrammingError("SELECT", {}, Denied())
+
+    monkeypatch.setattr(worker_runner, "_evidence", refuse)
+    assert worker_runner.process(workers["alpha"], task) is Processed.FAILED_FINAL
+    assert task_state(organizations, task) == ("failed_final", "permission_denied")

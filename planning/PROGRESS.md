@@ -1193,3 +1193,29 @@ Fixes follow.
 - B5: the owner policies are untested under a non-superuser owner (H gate), and a dead branch remains in `finish_lease`.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 159 passed.
+
+## M5-11 Retry, timeout and dead-letter handling — Verified, awaiting review (2026-12-02)
+
+**Retry decision** (`packages/database/retries.py`). `retry_failed(run)` checks each `failed_retryable` task in order:
+- Permission or unregistered-type failure → dead-lettered (`failed_final`, reason `dead_letter: ...`, audited as `task.dead_lettered`). Never retried.
+- 3 leases used (`MAX_ATTEMPTS = 3`) → dead-lettered the same way.
+- Still inside its back-off window (30 s, doubling per attempt, at most 15 min) → waits for a later call.
+- Otherwise → goes back through `requeue_task`, which re-runs the policy check. A revoked scope or stop makes it `failed_final`.
+
+**Timeouts.** The lease TTL is the task timeout. An expired lease is recovered as `failed_retryable` with reason `lease expired`, then retried as above.
+
+**Worker side** (`packages/worker/runner.py`).
+- A permission error while reading the task (SQLSTATE 42501) ends it as `failed_final` with reason `permission_denied`.
+- If the connection drops while storing the result, the outcome is uncertain. The worker re-sends the same result on the same lease; the database acknowledges a stored identical result as `duplicate`, so the task keeps exactly one result.
+
+**Tests.**
+- Back-off wait → requeue → dead letter after 3 attempts.
+- A permission failure is dead-lettered immediately.
+- A lease-expiry timeout is retried.
+- A retry after the scope is revoked is refused.
+- A commit-then-drop delivery ends with one stored result and `duplicate`.
+- A read permission error ends the task.
+
+**Mutation checks.** All 5 detected: permanent check, attempt cap, back-off, reconcile, permission classification.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 162 passed.

@@ -372,6 +372,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-11 — Implement retry, timeout and dead-letter handling**
   - Dependency: M5-10
   - Acceptance: Permission failures not retried; uncertain side effect reconciled.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-12 — Implement step/time/token/job limits**
   - Dependency: M5-11
