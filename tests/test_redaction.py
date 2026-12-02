@@ -232,7 +232,9 @@ def test_unterminated_private_key_headers_stay_fast():
     hostile = "-----BEGIN RSA PRIVATE KEY-----\n" * 120_000  # About 4 MB, never closed.
     started = time.monotonic()
     redact_text(hostile)
-    assert time.monotonic() - started < 5
+    # Linear: about 1.2 s/MB here. The quadratic bug this guards against took minutes;
+    # the bound allows the documented ~3 s/MB of a slow host.
+    assert time.monotonic() - started < 12
     closed = redact_text("x\n" + PEM + "\ny\n")
     assert KEY_BODY not in closed.text and "[REDACTED:private_key]" in closed.text
     assert [(h.kind, h.line) for h in closed.hits] == [("private_key", 2)]
@@ -594,3 +596,78 @@ def test_many_short_masks_stay_fast():
 )
 def test_common_words_are_not_secret_keywords(line):
     assert not redact_text(line + "\n").ambiguous, line
+
+
+@pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        (f"psexec.py admin:{PASSWORD}@192.0.2.1", PASSWORD),
+        (f"mssqlclient.py sa:{PASSWORD}@192.0.2.1 -windows-auth", PASSWORD),
+        (f"wmiexec.py ./admin:{PASSWORD}@192.0.2.1", PASSWORD),
+        (f"getTGT.py corp.local/admin:'{PASSWORD}'", PASSWORD),
+        (f"psexec.py admin:'{PASSWORD}'@192.0.2.1", PASSWORD),
+        (
+            "| http-default-accounts: \n|   [Apache Tomcat] at /manager/html\n"
+            f"|_    tomcat:{PASSWORD}",
+            PASSWORD,
+        ),
+        (f'curl -H "Authorization: {BEARER}" http://a.example', BEARER),
+        (f"Authorization: {PASSWORD}{PASSWORD}", PASSWORD),
+        (f"X-Auth-Token: {PASSWORD}", PASSWORD),
+        (f"use Bearer {BEARER} for the call", BEARER),
+        (f"snmp-check 192.0.2.1 -c {PASSWORD}", PASSWORD),
+    ],
+)
+def test_fourth_review_formats_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, line
+
+
+def test_lone_carriage_returns_ask_for_review():
+    result = redact_text(f"USER admin\rPASS {PASSWORD}\r")
+    assert result.ambiguous
+    assert "cr_line_breaks" in {h.kind for h in result.hits}
+    assert not redact_text("a\r\nb\r\n").ambiguous
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Contact: admin@example.com",
+        "mailto:security@example.com",
+        "nmap -p 22,80 192.0.2.1",
+        "|   fe80::1 ssh",
+    ],
+)
+def test_fourth_review_rules_leave_ordinary_lines(line):
+    assert "[REDACTED" not in redact_text(line + "\n").text, line
+
+
+@pytest.mark.parametrize("unit", ["<token><![CDATA[", "/", "</a>", "|    a:b\n"])
+def test_fourth_review_hostile_shapes_stay_fast(unit):
+    import time
+
+    hostile = unit * (1024 * 1024 // len(unit))
+    started = time.monotonic()
+    redact_text(hostile)
+    assert time.monotonic() - started < 6, unit
+
+
+@pytest.mark.parametrize("unit", ["<token><![CDATA[", "/", "</a>", "[+] ", "a/b:c "])
+def test_no_single_rule_is_slow_on_hostile_shapes(unit):
+    """Per rule, so one slow rule cannot hide inside the total."""
+    import time
+
+    from packages.domain.redaction import PATTERNS, XML_SECRET_EXTRA
+
+    hostile = unit * (1024 * 1024 // len(unit))
+    for kind, pattern, _ in PATTERNS + XML_SECRET_EXTRA:
+        started = time.monotonic()
+        for _ in pattern.finditer(hostile):
+            pass
+        assert time.monotonic() - started < 1.0, (kind, unit)
+
+
+def test_a_bearer_header_is_one_mask():
+    result = redact_text(f"Authorization: Bearer {BEARER}\n")
+    assert result.text == "Authorization: Bearer [REDACTED:authorization_header]\n"

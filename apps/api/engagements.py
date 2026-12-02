@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import case, func, select, true, update
+from sqlalchemy import case, false, func, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
@@ -18,6 +18,7 @@ from packages.database.controls import global_stop_active
 from packages.database.inventory import reclassify_assets
 from packages.database.models import Engagement, ScopeRevision
 from packages.database.run_control import redispatch_queued
+from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.domain.identity import (
     AssessmentType,
     EngagementId,
@@ -80,6 +81,19 @@ class ScopeState(BaseModel):
 
 class EngagementListItem(EngagementSummary):
     scope: ScopeState
+
+
+class InForce(BaseModel):
+    revision: int
+    starts_at: datetime
+    expires_at: datetime
+
+
+class EngagementDetail(EngagementSummary):
+    """With the server's own authorization verdict (authorized_scope), not a guess."""
+
+    in_force: InForce | None
+    not_in_force_reason: str | None
 
 
 class ControlInput(BaseModel):
@@ -195,8 +209,10 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 .limit(1)
                 .lateral()
             )
+            # A global stop denies every scope, as authorized_scope() does.
             in_force = (
-                (decided.c.status == ScopeRevisionStatus.APPROVED)
+                (false() if global_stop_active(connection) else true())
+                & (decided.c.status == ScopeRevisionStatus.APPROVED)
                 & (decided.c.starts_at <= func.now())
                 & (decided.c.expires_at > func.now())
                 & (Engagement.status.not_in(("stopped", "closed")))
@@ -232,7 +248,7 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
         response: Response,
         engagement_id: EngagementId,
         org_id: OrgHeader,
-    ) -> EngagementSummary:
+    ) -> EngagementDetail:
         response.headers.update(PRIVATE_HEADERS)
         with organization_access(
             request, store, engine, org_id, Permission.READ_ENGAGEMENT_DRAFT
@@ -248,7 +264,21 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 raise HTTPException(
                     404, "engagement unavailable", headers=PRIVATE_HEADERS
                 )
-            return EngagementSummary.model_validate(row)
+            in_force: InForce | None = None
+            reason: str | None = None
+            try:
+                scope = authorized_scope(connection, engagement_id)
+            except ScopeDenied as denied:
+                reason = denied.reason.value
+            else:
+                in_force = InForce(
+                    revision=scope.revision,
+                    starts_at=scope.starts_at,
+                    expires_at=scope.expires_at,
+                )
+            return EngagementDetail(
+                **row, in_force=in_force, not_in_force_reason=reason
+            )
 
     @router.post("/{engagement_id}/stop")
     def stop(

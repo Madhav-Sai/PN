@@ -6,8 +6,25 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "../../lib/api";
 import { can, useSession } from "../../lib/session";
-import type { Engagement, ScopeRevision } from "../../lib/types";
+import type { EngagementDetail, ScopeRevision } from "../../lib/types";
 import { Notice, Status, When, withOrg } from "../../lib/ui";
+
+function notInForce(reason: string | null): string {
+  switch (reason) {
+    case "engagement_stopped":
+      return "the engagement is stopped.";
+    case "global_stop":
+      return "the operator's global stop is on.";
+    case "scope_not_yet_valid":
+      return "its window has not started.";
+    case "scope_expired":
+      return "its window has ended.";
+    case "scope_revoked":
+      return "it was revoked.";
+    default:
+      return reason ?? "unknown reason.";
+  }
+}
 
 function RevisionRules({ revision }: { revision: ScopeRevision }) {
   const rules = revision.rules;
@@ -37,7 +54,7 @@ export default function EngagementPage() {
   const { id } = useParams<{ id: string }>();
   const session = useSession();
   const org = session.state === "ready" ? session.current : null;
-  const [engagement, setEngagement] = useState<Engagement | null>(null);
+  const [engagement, setEngagement] = useState<EngagementDetail | null>(null);
   const [revisions, setRevisions] = useState<ScopeRevision[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -47,7 +64,7 @@ export default function EngagementPage() {
   const load = useCallback(() => {
     if (!org) return;
     Promise.all([
-      api<Engagement>(`/v1/engagements/${id}`, org.id),
+      api<EngagementDetail>(`/v1/engagements/${id}`, org.id),
       api<ScopeRevision[]>(`/v1/engagements/${id}/scope-revisions`, org.id),
     ])
       .then(([loaded, history]) => {
@@ -62,7 +79,11 @@ export default function EngagementPage() {
   if (error) return <Notice kind="error">{error}</Notice>;
   if (!engagement || !revisions) return <p>Loading…</p>;
   const latest = revisions[0] ?? null;
-  const approved = revisions.find((revision) => revision.status === "approved") ?? null;
+  // "In force" is the server's verdict (authorized_scope): an approved revision can be
+  // outside its window or under a stop, and then nothing is authorized.
+  const inForce = engagement.in_force;
+  const approved = inForce ? (revisions.find((revision) => revision.revision === inForce.revision) ?? null) : null;
+  const approvedIdle = inForce ? null : (revisions.find((revision) => revision.status === "approved") ?? null);
   const pending = latest?.status === "draft" ? latest : null;
 
   async function activate() {
@@ -72,7 +93,7 @@ export default function EngagementPage() {
     try {
       await api(`/v1/scope-revisions/${pending.id}/approval`, org.id, { method: "POST" });
       setConfirmed(false);
-      setMessage(`Revision ${pending.revision} approved and in force.`);
+      setMessage(`Revision ${pending.revision} approved. Whether it is in force is shown below.`);
       load();
     } catch (failure) {
       setMessage(failure instanceof ApiError ? `Not approved: ${failure.message}` : "Not approved");
@@ -91,6 +112,9 @@ export default function EngagementPage() {
         {can(org, "read_findings") && <Link href={withOrg(`/engagements/${id}/findings`, org.id)}>Findings</Link>}
         {can(org, "read_checks") && <Link href={withOrg(`/engagements/${id}/coverage`, org.id)}>Coverage</Link>}
         {can(org, "read_runs") && <Link href={withOrg(`/engagements/${id}/runs`, org.id)}>Runs</Link>}
+        {can(org, "create_scope_draft") && can(org, "create_engagement_draft") && !pending && revisions.length > 0 && (
+          <Link href={withOrg(`/engagements/new`, org.id) + `&engagement=${id}`}>Draft a new scope revision</Link>
+        )}
       </p>
       {message && <Notice kind="info">{message}</Notice>}
 
@@ -99,14 +123,21 @@ export default function EngagementPage() {
         {approved ? (
           <div className="scope scope-active" data-scope="active">
             <p>
-              <strong>In force: revision {approved.revision}</strong>, approved <When value={approved.approved_at} />.
+              <strong>In force: revision {approved.revision}</strong>, approved <When value={approved.approved_at} />, until{" "}
+              <When value={inForce?.expires_at} />.
             </p>
             <RevisionRules revision={approved} />
           </div>
         ) : (
-          <p className="scope scope-none" data-scope="none">
-            Nothing is authorized for this engagement.
-          </p>
+          <div className="scope scope-none" data-scope="none">
+            <p>Nothing is authorized for this engagement.</p>
+            {approvedIdle && (
+              <p data-testid="not-in-force">
+                Revision {approvedIdle.revision} is approved but not in force:{" "}
+                {notInForce(engagement.not_in_force_reason)}
+              </p>
+            )}
+          </div>
         )}
       </section>
 
@@ -142,7 +173,9 @@ export default function EngagementPage() {
         {revisions.length === 0 ? (
           <p>
             No scope yet.{" "}
-            {can(org, "create_scope_draft") && "Draft one with the new engagement wizard or the API."}
+            {can(org, "create_scope_draft") && can(org, "create_engagement_draft") && (
+              <Link href={withOrg(`/engagements/new`, org.id) + `&engagement=${id}`}>Draft a scope</Link>
+            )}
           </p>
         ) : (
           <div className="table-scroll">

@@ -13,13 +13,32 @@ export function Dashboard({ org }: { org: Organization }) {
   const [error, setError] = useState<string | null>(null);
   const allowed = can(org, "read_engagement_draft");
 
+  const [more, setMore] = useState(false);
+
+  // Every page is loaded (newest first, 100 at a time), so the counts cover all
+  // engagements rather than the first page.
   useEffect(() => {
     if (!allowed) return;
-    api<EngagementListItem[]>("/v1/engagements?limit=100", org.id)
-      .then(setEngagements)
-      .catch((failure) =>
-        setError(failure instanceof ApiError ? failure.message : "Could not load engagements"),
-      );
+    let active = true;
+    (async () => {
+      const all: EngagementListItem[] = [];
+      for (let page = 0; page < 50; page++) {
+        const before = all.length ? `&before=${encodeURIComponent(all[all.length - 1].created_at)}` : "";
+        const batch = await api<EngagementListItem[]>(`/v1/engagements?limit=100${before}`, org.id);
+        all.push(...batch);
+        if (batch.length < 100) {
+          if (active) setMore(false);
+          break;
+        }
+        if (page === 49 && active) setMore(true);
+      }
+      if (active) setEngagements(all);
+    })().catch((failure) => {
+      if (active) setError(failure instanceof ApiError ? failure.message : "Could not load engagements");
+    });
+    return () => {
+      active = false;
+    };
   }, [allowed, org.id]);
 
   if (!allowed) {
@@ -45,6 +64,7 @@ export function Dashboard({ org }: { org: Organization }) {
           <p data-testid="engagement-counts">
             {engagements.length} engagements: {authorized} with an authorized scope in force, {drafts} with a scope
             draft awaiting approval.
+            {more && " Only the newest 5,000 are counted."}
           </p>
           <div className="table-scroll">
             <table>

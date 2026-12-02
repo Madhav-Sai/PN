@@ -7,7 +7,7 @@
  * no duplicates and no gaps across reconnects.
  */
 
-import { ApiError } from "./api";
+import { ApiError, reportStatus } from "./api";
 import type { RunEvent } from "./types";
 
 export type EventPage = { events: RunEvent[]; retryMs: number };
@@ -42,6 +42,7 @@ export async function fetchEvents(runId: string, org: string, after: string | nu
     credentials: "same-origin",
     cache: "no-store",
   });
+  reportStatus(response.status);
   if (!response.ok) throw new ApiError(response.status, undefined, `request failed (${response.status})`);
   return parseEvents(await response.text());
 }

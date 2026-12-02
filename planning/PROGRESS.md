@@ -1829,3 +1829,57 @@ Review 8 requested changes. Fixes:
 - `scripts/check.sh`: 725 passed.
 - `scripts/check-db.sh -q -rf`: 188 passed.
 - `scripts/check-web-ui.sh`: 5 PASS.
+
+## 2026-12-02 — Independent review at fd1213f (M2-13 fourth review, M6-01, M6-02) and fixes
+
+The reviewer reproduced all suites: check.sh 725, check-db 186, web-ui 3 PASS. They also ran 7 of 7 mutations on M2-13, all detected.
+
+**M6-01: Accept with notes.** Marked Done. All three notes are fixed:
+1. Integration test: an unfiltered runtime-role read of memberships, with only the user set, returns only the caller's rows. Other members of the same organization exist and are not returned.
+2. A deep link without `?org=` now says "Choose an organization above to open this page" instead of rendering blank.
+3. A 401 from any API call or event poll now shows "Your session has ended" everywhere (event `pn:signed-out`).
+
+Both new behaviours are checked in `e2e/shell-ui.mjs`.
+
+**M6-02: Changes requested.** Fixes:
+1. **(Major)** `GET /v1/engagements/{id}` now returns `in_force` and `not_in_force_reason` from `authorized_scope` itself, with no audit noise. The engagement page shows "In force" only from that. An approved revision that is stopped, expired, not yet valid or under the global stop reads "approved but not in force: <reason>". After approval the message no longer claims "in force".
+   - The integration test covers active, draft, stopped (history still says approved), a future window, and the global stop on and off.
+   - The e2e mock returns the server verdict. A stopped engagement with an approved revision must not say "In force".
+   - Mutation detected: the old client-side "approved means in force" logic.
+2. The list now honours the global stop.
+3. The dashboard pages through every engagement (100 at a time, up to 5,000, stated if more), so the counts are not limited to the first page.
+4. "Draft a new scope revision" opens the wizard at the scope step for an existing engagement (`?engagement=`). This is tested.
+
+**M2-13: Changes requested.** Fixes:
+1. **(Major)** impacket `user:pass@host` and `./user:pass@host` without a domain are now masked.
+2. **(Major)** Quoted impacket passwords (`domain/user:'pw'`, `user:'pw'@host`) are masked.
+3. **(Major)** Indented Nmap `user:password` lines (`http-default-accounts`) are masked.
+4. **(Major)** Raw `Authorization:` tokens with no scheme are masked, as are `X-*-Auth/Token/Key/Secret` headers, bare `Bearer <token>` and `snmp-check -c`.
+5. Lone CR line breaks are flagged as `cr_line_breaks`.
+6. Speed:
+   - `ntlm_hash` is tried only at token starts: on 1 MB of `/` it now takes 0.01 s, was 2.6 s.
+   - The CDATA scan stops at the next `<![CDATA[`.
+   - The measured worst case is about 2.4 s/MB here and ~3 s/MB on the reviewer's slower host. The comment now says so.
+   - A per-rule test (<1 s per rule on 1 MB of each hostile shape) detects the old ntlm rule.
+
+Also: `mailto:` and `Contact: a@b` are not masked (tested).
+
+**Not changed, recorded:**
+- Finding 5's undecidable bare forms (`admin:<pw>`, `key = <pw>`, `<key>…</key>`): no rule can tell them from ordinary text.
+- `ro community` with a space. The earlier PROGRESS wording "ro/rw community" meant the keyword vocabulary, not a mask rule.
+- Finding 7: an unrelated mask right after a keyword.
+- Finding 9: the preview hides only high-entropy runs; a keyword-flagged short value is visible in the preview, which says `ambiguous` and needs `read_artifact`. Fix before any external sharing: P gate.
+- Finding 10: homoglyphs and JSON `\u` escapes are not normalised, and the flag rate on report prose is high.
+
+**Tests.**
+- `tests/test_redaction.py`: 226 tests, including `test_a_bearer_header_is_one_mask`. A new bare-Bearer rule had made the optional scheme mask the word "Bearer"; the integration count caught it.
+- `e2e/review-ui.mjs` now expects the shell's "Choose an organization above" message.
+- Mutations detected:
+  - CR flag removed;
+  - old `ntlm_hash` lookbehind.
+
+**Commands after the fixes.**
+- `scripts/check.sh`: 751 passed.
+- `scripts/check-db.sh -q -rf`: 188 passed.
+- `scripts/check-web-ui.sh`: 5 PASS.
+- One existing timing bound (4 MB unclosed key headers, <5 s) was raised to <12 s. It is linear at about 1.2 s/MB; the bound guards a quadratic bug that took minutes.

@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
 
-import { ApiError, api } from "../../lib/api";
+import { ApiError, UUID, api } from "../../lib/api";
 import { useSession } from "../../lib/session";
 import type { Engagement } from "../../lib/types";
 import { Notice, withOrg } from "../../lib/ui";
@@ -36,6 +36,14 @@ export default function NewEngagement() {
   const [engagement, setEngagement] = useState<Engagement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // ?engagement= drafts a new scope revision for an existing engagement (step 2 only).
+  const existing = useSearchParams().get("engagement");
+  useEffect(() => {
+    if (!org || !existing || !UUID.test(existing)) return;
+    api<Engagement>(`/v1/engagements/${existing}`, org.id)
+      .then(setEngagement)
+      .catch((failure) => setError(failure instanceof ApiError ? failure.message : "Could not load the engagement"));
+  }, [org, existing]);
   const now = new Date();
   const [form, setForm] = useState({
     name: "",
@@ -106,7 +114,7 @@ export default function NewEngagement() {
 
   return (
     <div className="page">
-      <h1>New engagement</h1>
+      <h1>{existing ? "New scope revision" : "New engagement"}</h1>
       <ol className="steps" aria-label="Steps">
         <li aria-current={engagement ? undefined : "step"}>Name the engagement</li>
         <li aria-current={engagement ? "step" : undefined}>Draft the rules of engagement</li>

@@ -86,6 +86,18 @@ try {
   check((await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Findings" }).count()) === 0,
     "analyst sees a Findings link");
 
+  // A deep link without ?org= asks for an organization instead of a blank page.
+  await page.goto(`${BASE}/engagements/${ENG}/findings`);
+  await page.getByText("Choose an organization above to open this page.").waitFor();
+
+  // A session that ends mid-use: the next API call's 401 is shown as such.
+  await page.goto(`${BASE}/engagements/${ENG}/findings?org=${LEAD_ORG}`);
+  await page.getByRole("heading", { name: "Findings" }).waitFor();
+  signedIn = false;
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Coverage" }).click();
+  await page.getByText("Your session has ended").waitFor();
+  signedIn = true;
+
   // Unknown organization and an ended session.
   await page.goto(`${BASE}/?org=${UNKNOWN_ORG}`);
   await page.getByText("not available to you").waitFor();

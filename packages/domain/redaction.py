@@ -84,7 +84,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "ntlm_hash",
         re.compile(
-            r"(?<![\w$])([^:\s]{1,256}:\d{1,10}:)([0-9A-Fa-f]{32}:[0-9A-Fa-f]{32})(:::)"
+            r"(?<!\S)([^:\s]{1,256}:\d{1,10}:)([0-9A-Fa-f]{32}:[0-9A-Fa-f]{32})(:::)"
         ),
         2,
     ),
@@ -134,7 +134,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         "tool_password",
         re.compile(
             r"(?im)\b(?:nxc|netexec|crackmapexec|cme|sshpass|ldapsearch|redis-cli|evil-winrm|"
-            r"hydra|snmpwalk|snmpget|onesixtyone|psexec(?:64)?(?:\.py|\.exe)?|paexec|winexe|"
+            r"hydra|snmpwalk|snmpbulkwalk|snmpget|snmpset|snmp-check|onesixtyone|psexec(?:64)?(?:\.py|\.exe)?|paexec|winexe|"
             r"wmiexec\.py|smbexec\.py|sqlcmd|osql|bcp|smbmap|xfreerdp|runas)\b"
             r"[^\n]{0,500}?\s(?:--password|--pass|-p|-w|-a|-c|-P)(?:\s+|=|(?=[^\s-]))"
             r"(['\"]?)([^\s'\"]{1,256})\1"
@@ -281,6 +281,54 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
             r"(['\"]?)([^\s'\"]{1,256})\1"
         ),
         2,
+    ),
+    # impacket without a domain: user:password@host, ./user:password@host
+    (
+        "impacket_credentials",
+        re.compile(
+            r"(?<![\w/.:@$-])(?!mailto:)(?:\./)?[A-Za-z_][\w.$-]{0,63}:([^\s@:'\"/]{1,256})"
+            r"@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}\b"
+        ),
+        1,
+    ),
+    # impacket with a quoted password: domain/user:'password'[@host], user:'pw'@host
+    (
+        "impacket_credentials",
+        re.compile(
+            r"(?<![\w/])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:(['\"])([^'\"\r\n]{1,256})\1"
+        ),
+        2,
+    ),
+    (
+        "impacket_credentials",
+        re.compile(
+            r"(?<![\w/.:@$-])(?:\./)?[A-Za-z_][\w.$-]{0,63}:(['\"])([^'\"\r\n]{1,256})\1@[\w.-]{1,253}"
+        ),
+        2,
+    ),
+    # Nmap script output that is only user:password on an indented line
+    # (http-default-accounts and similar).
+    (
+        "valid_credentials",
+        re.compile(
+            r"(?m)^\|[_ ]?[ \t]{3,}[A-Za-z][\w.@-]{0,63}:([^\s:]\S{0,255})[ \t]*$"
+        ),
+        1,
+    ),
+    # X-Auth-Token:, X-Api-Key: and similar custom headers.
+    (
+        "authorization_header",
+        re.compile(
+            r"(?im)\bx-[\w-]{0,40}(?:auth|token|key|secret|session|password)[\w-]{0,20}"
+            r"[ \t]*:[ \t]*([^\s\"',;][^\r\n\"']{0,4095})"
+        ),
+        1,
+    ),
+    # A bare Bearer token (case as written by HTTP tools).
+    (
+        "authorization_header",
+        re.compile(r"\bBearer[ \t]+([A-Za-z0-9._~+/=-]{8,4096})"),
+        1,
     ),
     # Metasploit login scanners: Success: 'user:password'
     (
@@ -468,7 +516,8 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         "authorization_header",
         re.compile(
             r"(?i)\b(authorization|proxy-authorization)(\s*[:=]\s*)"
-            r"(?:bearer|basic|token|digest|negotiate|ntlm)\s+([^\s\"',;]{4,4096})"
+            r"(?:(?:bearer|basic|token|digest|negotiate|ntlm)\s+)?"
+            r"(?!(?:bearer|basic|token|digest|negotiate|ntlm)\b)([^\s\"',;]{4,4096})"
         ),
         3,
     ),
@@ -582,7 +631,7 @@ XML_SECRET_EXTRA: tuple[tuple[str, re.Pattern[str], int], ...] = (
         "xml_secret_cdata",
         re.compile(
             r"(?is)<([a-z0-9_.:-]{0,64}(?:password|passwd|secret|token|credential)[a-z0-9_.:-]{0,64})"
-            r"(?:\s[^<>]{0,512})?>\s{0,64}<!\[CDATA\[(.{1,4096}?)\]\]>"
+            r"(?:\s[^<>]{0,512})?>\s{0,64}<!\[CDATA\[((?:(?!\]\]>|<!\[CDATA\[).){1,4096})\]\]>"
         ),
         2,
     ),
@@ -605,6 +654,7 @@ KEYWORD_GAP = (
     r"[ \t]{0,8}(?:(?:[:=]{1,2}>?|->|is|was|by|ENC|REG_\w{1,16}|\d|value=|,)[ \t]{0,8}){0,2}"
     r"[\"'(\[]{0,2}(?:<!\[CDATA\[|\s{0,64}<value>)?"
 )
+LONE_CR = re.compile(r"\r(?!\n)")
 MARKER = re.compile(r"\x00(\d{1,9})\x00")
 HANDLED = re.compile(rf"(?i){KEYWORD_GAP}\x00")
 # The keyword in a closing tag right after a mask: <password><mask></password>.
@@ -617,8 +667,9 @@ KEY_LINES = re.compile(r"(?:\r?\n[A-Za-z0-9+/=]{4,20000})+")
 MAX_KEY_BLOCK = 20_000
 MARKER_LENGTH = 1 + 9 + 1  # NUL, index, NUL.
 MAX_RECORDED_HITS = 10_000
-# Redaction runs inside the request at up to ~2.4 s/MB on hostile input (measured:
-# hundreds of thousands of short masks); bigger artifacts get no copy (fail closed)
+# Redaction runs inside the request: the measured worst case is about 2.4 s/MB on the
+# development host and about 3 s/MB on a slower one (many short masks; many `|  a:b`
+# lines), so up to ~6 s at this cap. Bigger artifacts get no copy (fail closed)
 # until redaction runs as a background job.
 MAX_REDACTION_BYTES = 2 * 1024 * 1024
 
@@ -770,6 +821,13 @@ def redact_text(text: str) -> Redaction:
         flagged_line = len(text) if flagged_line == -1 else flagged_line
         record(Hit("unmasked_secret_keyword", lines.at(match.start()), Action.FLAGGED))
 
+    # A lone carriage return ends a line for the person reading the file but not for
+    # the line-anchored rules above, which can then miss a value: ask for a review.
+    lone_cr = LONE_CR.search(text)
+    if lone_cr is not None:
+        record(
+            Hit("cr_line_breaks", lines_of(text).at(lone_cr.start()), Action.FLAGGED)
+        )
     hidden_text = OBFUSCATION.search(text)
     if hidden_text is not None:
         line = lines_of(text).at(hidden_text.start())

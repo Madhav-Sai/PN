@@ -14,6 +14,7 @@ const CSRF = "c".repeat(43);
 const ACTIVE = "00000000-0000-4000-8000-0000000000e1";
 const DRAFT = "00000000-0000-4000-8000-0000000000e2";
 const NEW = "00000000-0000-4000-8000-0000000000e3";
+const STOPPED = "00000000-0000-4000-8000-0000000000e4";
 const LEAD_PERMISSIONS = ["read_organization", "create_engagement_draft", "read_engagement_draft",
   "create_scope_draft", "read_scope_draft", "decide_scope", "read_findings", "read_checks"];
 
@@ -33,18 +34,29 @@ const engagement = (id, name) => ({ id, name, assessment_type: "network", status
   created_at: "2026-12-01T08:00:00Z", stopped_at: null, stop_reason: null });
 
 const state = {
-  engagements: { [ACTIVE]: engagement(ACTIVE, "Gateway review"), [DRAFT]: engagement(DRAFT, "Branch office") },
-  revisions: { [ACTIVE]: [revision(ACTIVE, 1, "approved", "SOW-1")], [DRAFT]: [revision(DRAFT, 1, "draft", "SOW-2")] },
+  engagements: { [ACTIVE]: engagement(ACTIVE, "Gateway review"), [DRAFT]: engagement(DRAFT, "Branch office"),
+    [STOPPED]: { ...engagement(STOPPED, "Paused site"), status: "stopped" } },
+  revisions: { [ACTIVE]: [revision(ACTIVE, 1, "approved", "SOW-1")], [DRAFT]: [revision(DRAFT, 1, "draft", "SOW-2")],
+    [STOPPED]: [revision(STOPPED, 1, "approved", "SOW-3")] },
 };
+// The server's verdict, as authorized_scope() gives it: a stopped engagement's approved
+// revision stays "approved" in the history but is not in force.
+function verdict(id) {
+  const approved = (state.revisions[id] ?? []).find((r) => r.status === "approved");
+  if (state.engagements[id].status === "stopped") return { in_force: null, not_in_force_reason: "engagement_stopped" };
+  if (!approved) return { in_force: null, not_in_force_reason: "scope_unapproved" };
+  return { in_force: { revision: approved.revision, starts_at: approved.rules.starts_at,
+    expires_at: approved.rules.expires_at }, not_in_force_reason: null };
+}
 const posts = [];
 
 function listItem(id) {
   const history = state.revisions[id] ?? [];
   const latest = history[history.length - 1] ?? null;
-  const approved = history.find((r) => r.status === "approved") ?? null;
+  const { in_force } = verdict(id);
   return { ...state.engagements[id], scope: {
     latest_revision: latest?.revision ?? null, latest_status: latest?.status ?? null,
-    in_force_revision: approved?.revision ?? null, in_force_until: approved ? approved.rules.expires_at : null } };
+    in_force_revision: in_force?.revision ?? null, in_force_until: in_force?.expires_at ?? null } };
 }
 
 const failures = [];
@@ -96,7 +108,7 @@ try {
       }
       if (scope) return json([...state.revisions[scope[1]]].reverse());
       const one = path.match(/^\/v1\/engagements\/([^/]+)$/);
-      if (one) return json(state.engagements[one[1]]);
+      if (one) return json({ ...state.engagements[one[1]], ...verdict(one[1]) });
       const approval = path.match(/^\/v1\/scope-revisions\/([^/]+)\/approval$/);
       if (approval) {
         const history = Object.values(state.revisions).find((h) => h.some((r) => r.id === approval[1]));
@@ -122,7 +134,7 @@ try {
   check((await draft.getAttribute("data-scope")) === "draft", "draft scope not marked");
   check((await draft.innerText()).includes("nothing is authorized"), "draft wording");
   check((await page.getByTestId("engagement-counts").innerText()).includes("1 with an authorized scope in force, 1 with a scope draft"),
-    "counts wrong");
+    `counts wrong: ${await page.getByTestId("engagement-counts").innerText()}`);
 
   // Wizard: draft, then scope draft; saving never approves.
   await page.getByRole("link", { name: "New engagement" }).click();
@@ -154,6 +166,17 @@ try {
   await page.getByText("In force: revision 1").waitFor();
   check(posts.filter((p) => p.path.endsWith("/approval")).length === 1, "approval not sent exactly once");
   check(!(await page.getByRole("heading", { name: "Scope draft awaiting approval" }).isVisible()), "draft still pending");
+
+  // An approved revision under a stop is not shown as in force (the server decides).
+  await page.goto(`${BASE}/engagements/${STOPPED}?org=${ORG}`);
+  await page.getByText("Nothing is authorized for this engagement.").waitFor();
+  check((await page.getByTestId("not-in-force").innerText()).includes("approved but not in force: the engagement is stopped"),
+    "stopped engagement shown as in force");
+  check((await page.getByText(/In force: revision/).count()) === 0, "stopped engagement says In force");
+  // A new revision for an existing engagement goes straight to the scope step.
+  await page.getByRole("link", { name: "Draft a new scope revision" }).click();
+  await page.getByRole("heading", { name: "New scope revision" }).waitFor();
+  await page.getByLabel("In scope (one per line: IP, CIDR, hostname or URL)").waitFor();
 
   // A role that may read but not decide sees no activation control.
   permissions = LEAD_PERMISSIONS.filter((p) => p !== "decide_scope");

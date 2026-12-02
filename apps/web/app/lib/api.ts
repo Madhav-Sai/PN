@@ -19,6 +19,13 @@ function csrfToken(): string | undefined {
   return match?.[1];
 }
 
+/** Any 401 means the session ended mid-use; the session provider shows it everywhere. */
+export const SIGNED_OUT_EVENT = "pn:signed-out";
+
+export function reportStatus(status: number): void {
+  if (status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+}
+
 export async function api<T>(
   path: string,
   org: string,
@@ -41,6 +48,7 @@ export async function api<T>(
   });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    reportStatus(response.status);
     const detail = (data as { detail?: unknown } | null)?.detail;
     const code =
       typeof detail === "object" && detail !== null ? (detail as { code?: string }).code : undefined;

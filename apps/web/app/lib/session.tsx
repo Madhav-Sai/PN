@@ -10,7 +10,7 @@
 import { useSearchParams } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-import { ApiError, UUID } from "./api";
+import { ApiError, SIGNED_OUT_EVENT, UUID } from "./api";
 
 export type Organization = {
   id: string;
@@ -68,8 +68,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (failure instanceof ApiError && failure.status === 401) setLoaded({ state: "signed_out" });
         else setLoaded({ state: "error", message: "Could not load your organizations." });
       });
+    const signedOut = () => setLoaded({ state: "signed_out" });
+    window.addEventListener(SIGNED_OUT_EVENT, signedOut);
     return () => {
       active = false;
+      window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
     };
   }, []);
 

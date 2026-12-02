@@ -83,6 +83,13 @@ function Content({ pathname, children }: { pathname: string; children: ReactNode
     return <Notice kind="error">This organization is not available to you. Choose another one above.</Notice>;
   }
   const needed = requiredPermission(pathname);
+  if (needed !== null && session.current === null) {
+    return (
+      <Notice kind="info">
+        Choose an organization above to open this page.
+      </Notice>
+    );
+  }
   if (needed !== null && session.current !== null && !can(session.current, needed)) {
     return (
       <Notice kind="error">

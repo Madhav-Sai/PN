@@ -73,6 +73,12 @@ export type Engagement = {
 
 export type EngagementListItem = Engagement & { scope: ScopeState };
 
+/** GET /v1/engagements/{id}: the server's authorization verdict, never computed here. */
+export type EngagementDetail = Engagement & {
+  in_force: { revision: number; starts_at: string; expires_at: string } | null;
+  not_in_force_reason: string | null;
+};
+
 export type ScopeRevision = {
   id: string;
   engagement_id: string;

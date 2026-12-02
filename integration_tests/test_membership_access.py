@@ -384,6 +384,28 @@ def test_my_organizations_lists_active_memberships_with_permissions(
     assert lead["permissions"] == sorted(lead["permissions"])
     # Listing confers nothing: each organization is still authorized per request.
     assert client.get(f"/v1/organizations/{second}/members").status_code == 403
+    # Row security itself, not only the query's own filter: with just the user set,
+    # an unfiltered read returns the caller's memberships and no one else's, though
+    # other people belong to the same organization.
+    with organizations.runtime.begin() as connection:
+        connection.execute(
+            text("SELECT set_config('sentinel.user_id', :actor, true)"),
+            {"actor": str(organizations.people["lead"])},
+        )
+        users = set(connection.scalars(select(Membership.user_id)))
+        orgs = set(connection.scalars(select(Membership.org_id)))
+    assert users == {organizations.people["lead"]}
+    assert orgs == {organizations.org, second, disabled}
+    with organizations.admin.begin() as connection:
+        others = connection.scalar(
+            select(func.count())
+            .select_from(Membership)
+            .where(
+                Membership.org_id == organizations.org,
+                Membership.user_id != organizations.people["lead"],
+            )
+        )
+    assert others > 0
 
 
 def test_runtime_isolates_both_tenants_and_clears_pooled_context(organizations):
@@ -476,6 +498,47 @@ def test_engagement_list_distinguishes_scope_drafts_from_scope_in_force(
     )
     assert scope["redraft"]["in_force_revision"] == 1
     assert scope["stopped"]["in_force_revision"] is None
+
+    # The detail carries the server's own verdict (authorized_scope), so a page never
+    # shows an approved-but-stopped, expired or future revision as in force.
+    def verdict(engagement):
+        body = client.get(f"/v1/engagements/{engagement}", headers=plain).json()
+        return (body["in_force"] or {}).get("revision"), body["not_in_force_reason"]
+
+    assert verdict(made["active"]) == (1, None)
+    assert verdict(made["draft"]) == (None, "scope_unapproved")
+    assert verdict(made["stopped"]) == (None, "engagement_stopped")
+    stopped_history = client.get(
+        f"/v1/engagements/{made['stopped']}/scope-revisions", headers=plain
+    ).json()
+    assert stopped_history[0]["status"] == "approved"  # Still approved, not in force.
+    future_route, future_revise = scoped_engagement(
+        client,
+        headers,
+        "list-future",
+        starts=datetime.now(UTC) + timedelta(days=2),
+        expires=datetime.now(UTC) + timedelta(days=3),
+    )
+    future = future_route.rsplit("/", 1)[1]
+    assert (
+        decide(client, headers, future_revise(1).json(), "approval").status_code == 200
+    )
+    assert verdict(future) == (None, "scope_not_yet_valid")
+    try:
+        with organizations.admin.begin() as connection:
+            set_global_stop(
+                connection, stopped=True, operator="synthetic-operator", reason="Drill"
+            )
+        assert verdict(made["active"]) == (None, "global_stop")
+        during = client.get("/v1/engagements", params={"limit": 100}, headers=plain)
+        row = {r["id"]: r for r in during.json()}[str(made["active"])]
+        assert row["scope"]["in_force_revision"] is None
+    finally:
+        with organizations.admin.begin() as connection:
+            set_global_stop(
+                connection, stopped=False, operator="synthetic-operator", reason="Done"
+            )
+    assert verdict(made["active"]) == (1, None)
     order = [row["id"] for row in listed.json()]
     assert order.index(str(made["stopped"])) < order.index(str(made["none"]))
     # Paging: everything strictly older than the given creation time.
@@ -557,7 +620,12 @@ def test_draft_is_inert_and_create_is_idempotent(client, organizations):
     assert draft["version"] == 1
     assert draft["assessment_type"] == "network"
     route = created.headers["location"]
-    assert client.get(route, headers=headers).json() == draft
+    detail = client.get(route, headers=headers).json()
+    assert detail == {
+        **draft,
+        "in_force": None,
+        "not_in_force_reason": "scope_unapproved",
+    }
 
     repeated = client.post("/v1/engagements", json=draft_input, headers=headers)
     assert repeated.status_code == 201

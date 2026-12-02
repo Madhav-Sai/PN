@@ -121,8 +121,8 @@ try {
   await page.goto(`${BASE}/engagements/${ENG}/coverage?org=${ORG}`);
   check((await page.getByTestId("completion").innerText()) === "18.1%", "coverage not shown");
   await page.goto(`${BASE}/findings/${FINDING}`);
-  await page.getByText("missing ?org=").waitFor({ timeout: 5000 }).catch(() => {});
-  check(await page.getByText("missing ?org=").isVisible(), "missing org not handled");
+  await page.getByText("Choose an organization above").waitFor({ timeout: 5000 }).catch(() => {});
+  check(await page.getByText("Choose an organization above").isVisible(), "missing org not handled");
   await browser.close();
 } finally {
   stopServer();
