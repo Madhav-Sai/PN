@@ -5,7 +5,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
 
 DEFAULT_TTL = 120
@@ -61,3 +62,16 @@ def recover_expired(connection: Connection) -> int:
         text("SELECT sentinel.recover_expired_leases()")
     ).scalar_one()
     return count
+
+
+def submit_result(
+    connection: Connection, lease_id: UUID, result: dict[str, object], reason: str
+) -> str:
+    """Store the task's result once. Returns 'stored', or 'duplicate' for a repeat."""
+    status: str = connection.execute(
+        text("SELECT sentinel.submit_result(:lease, :result, :reason)").bindparams(
+            bindparam("result", type_=JSONB)
+        ),
+        {"lease": lease_id, "result": result, "reason": reason},
+    ).scalar_one()
+    return status

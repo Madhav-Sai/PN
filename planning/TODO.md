@@ -128,15 +128,14 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M2-05
   - Acceptance: Text and images stored without altering originals.
 
-- [ ] **M2-07 — Add ScanRunner adapter interface**
+- [x] **M2-07 — Add ScanRunner adapter interface**
   - Dependency: M2-06
   - Acceptance: Inspect actual output and document compatibility before implementation.
-  - Status: Verified, awaiting review
 
 - [ ] **M2-08 — Implement ScanRunner import if verified**
   - Dependency: M2-07
   - Acceptance: Versioned fixture passes; otherwise explicitly mark blocked.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
 - [x] **M2-09 — Normalize scoped assets and aliases**
   - Dependency: M2-08
@@ -288,25 +287,22 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Source, version, checksum, license and approval stored.
   - Status: Verified, awaiting review
 
-- [ ] **M4-10 — Ingest approved reference fixtures**
+- [x] **M4-10 — Ingest approved reference fixtures**
   - Dependency: M4-09
   - Acceptance: No arbitrary URL ingestion; source anchors stable.
-  - Status: Verified, awaiting review
 
-- [ ] **M4-11 — Implement pgvector and lexical retrieval**
+- [x] **M4-11 — Implement pgvector and lexical retrieval**
   - Dependency: M4-10
   - Acceptance: Tenant/classification filters before retrieval; leakage tests pass.
-  - Status: Verified, awaiting review
 
 - [ ] **M4-12 — Implement embedding version migration plan**
   - Dependency: M4-11
   - Acceptance: Old and new indexes isolated; rollback tested.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
-- [ ] **M4-13 — Write triage prompt and JSON schema validation**
+- [x] **M4-13 — Write triage prompt and JSON schema validation**
   - Dependency: M4-12
   - Acceptance: Unknown actions/IDs/fields rejected; bounded repair.
-  - Status: Verified, awaiting review
 
 - [ ] **M4-14 — Implement evidence-grounded finding suggestions**
   - Dependency: M4-13
@@ -325,24 +321,23 @@ CSV is canonical. Update both via generation; record actual test evidence before
 
 ## M5
 
-- [ ] **M5-01 — Define durable run/task state machine**
+- [x] **M5-01 — Define durable run/task state machine**
   - Dependency: M4-16
   - Acceptance: Invalid transitions fail with audit reason.
-  - Status: Verified, awaiting review
 
-- [ ] **M5-02 — Implement job intents and transactional outbox**
+- [x] **M5-02 — Implement job intents and transactional outbox**
   - Dependency: M5-01
   - Acceptance: Task and event committed atomically.
-  - Status: Verified, awaiting review
 
 - [ ] **M5-03 — Implement worker lease/heartbeat and service identity**
   - Dependency: M5-02
   - Acceptance: Single active lease; expired lease safe recovery.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [ ] **M5-04 — Implement job idempotency and attempt history**
   - Dependency: M5-03
   - Acceptance: Duplicate delivery yields one logical result.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-05 — Build deterministic methodology task generator**
   - Dependency: M5-04

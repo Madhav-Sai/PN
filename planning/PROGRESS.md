@@ -813,3 +813,59 @@ Decision (ADR-016): M5 work proceeds because it does not depend on model quality
 - Migration `0037_worker_leases`: `task_leases` with a unique active lease per task; definer functions `acquire_lease` (queued tasks only, refuses during global or engagement stop, holds the global-stop lock shared, moves the task to running), `heartbeat_lease`, `leased_task` (the only way a worker reads a task), `finish_lease` (evidence_collected / failed_retryable / failed_final only, fenced by lease and task version) and `recover_expired_leases` (expired leases → task failed_retryable). Workers have no direct access to tenant tables; dispatchers on worker logins may claim outbox intents. Owner policies on `tasks`/`engagements` let the definer functions work when the owner is not a superuser.
 - Tests: single active lease (functions and raw inserts), other or unregistered workers refused, bad TTLs refused, expiry recovered by another worker, the stalled worker's late result refused, re-lease after retry, API role cannot call worker functions, global stop and engagement stop block new leases.
 - Commands: `scripts/check.sh` 530 passed; `scripts/check-db.sh -q` 140 passed. Limitation: the test database runs migrations as a superuser, so the owner-policy path is reasoned about rather than exercised. Next: M5-04.
+
+## Independent review of M2-07/08, M4-10..13, M5-01..03 (2026-12-02)
+
+A separate review agent worked on a snapshot of d6b8348 and did not edit the repository. Its verdicts:
+
+- **Accepted, now Done:** M2-07, M4-10, M4-11, M4-13, M5-01, M5-02.
+- **Changes requested:**
+  - **M5-03 (high):** stops and cancellation did not reach a worker that already held a lease. Fixed below.
+  - **M2-08 (medium):** an import with missing reports or no outcome logs still counted as complete; a truncated report rejected the whole archive; ScanRunner's cumulative `unaccounted.txt` makes a resumed run permanently incomplete.
+  - **M4-12 (low):** `retrieve` does not enforce the active embedding version, and coverage is not maintained after activation.
+- **Low findings tracked for later tasks:**
+  - M4-10: retiring a document requires the approving owner.
+  - The evidence fence escape is case-sensitive.
+  - Triage accepts non-canonical UUIDs and control characters in summaries.
+  - The owner policy `USING (true)` on tasks/engagements is broad.
+
+## M5-04 Job idempotency and attempt history — Verified, awaiting review (2026-12-02)
+
+- **Migration `0038_task_results`:**
+  - Every lease gets a per-task attempt number, unique per (task, attempt) and backfilled for existing rows, so the lease table is the attempt history.
+  - `task_results` holds at most one append-only result per task, readable only by its tenant.
+  - Workers submit results through `sentinel.submit_result(lease, result, reason)`:
+    - the first submission stores the result and moves the task to `evidence_collected`;
+    - an identical redelivery returns `duplicate` and changes nothing;
+    - a different payload is refused with `result_conflict`;
+    - another worker, or an expired or recovered lease, gets `lease_lost`;
+    - results over 64 KiB are refused.
+- **Wrapper:** `packages/database/leases.py` `submit_result`.
+- **Test** `test_duplicate_result_delivery_yields_one_logical_result` covers:
+  - a stalled first attempt that is recovered;
+  - a second attempt that stores the result;
+  - redelivery with reordered keys being acknowledged;
+  - conflicting, foreign and oversized submissions being refused;
+  - exactly one result, with attempts `[(1, expired), (2, evidence_collected)]`;
+  - the API role being unable to submit or alter results, and the owner being unable to update them;
+  - another tenant seeing nothing.
+- **Mutation checks:** making duplicates conflict, skipping the stored-result check, turning a conflict into a duplicate, and changing the attempt numbering all fail the test. An equivalent mutation (`0 + 1`) was discarded.
+
+## M5-03 review fix — held leases honour stops and cancellation (2026-12-02)
+
+- **Migration `0039_live_leases`:**
+  - `heartbeat_lease`, `leased_task`, `finish_lease` and `submit_result` now take the shared global-stop lock and require:
+    - the lease is unreleased and unexpired by the wall clock (`clock_timestamp()`);
+    - the task is still `running` at the lease's version;
+    - no global or engagement stop is active.
+  - During a stop a worker may only finish with `failed_retryable`/`failed_final`. It cannot heartbeat, read its input, record evidence or submit a result.
+  - A trigger revokes the active lease (outcome `revoked`) whenever a task leaves `running` by another path, such as an analyst cancelling it.
+  - Leases are released before the task update, so the trigger never fires on the worker's own transitions.
+  - The downgrade restores the 0037/0038 function bodies.
+- **Test** `test_stops_and_cancellation_reach_held_leases`: after cancellation, every worker call gets `lease_lost`; under a global stop and under an engagement stop, heartbeat, input, evidence and result calls are refused while failure reporting still works.
+- **Mutation checks:**
+  - Removing the global stop check, the engagement stop check, the failure-only rule or the revoke trigger fails the test.
+  - The running-state join is a second layer behind the trigger. Removing it alone is not detected; removing it together with the trigger is.
+- **Commands:** `scripts/check.sh` 530 passed; `scripts/check-db.sh -q` 142 passed.
+- **Limitation:** a stopped or paused *run* (as opposed to an engagement) does not yet halt leases. This is to be decided with the M5 kill-switch tasks.
+- **Next:** fix the M2-08 completeness findings, then M5-05.

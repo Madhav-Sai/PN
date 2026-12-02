@@ -1350,6 +1350,7 @@ class TaskLease(Base):
             ],
             name="fk_task_lease_task",
         ),
+        UniqueConstraint("task_id", "attempt", name="uq_task_lease_attempt"),
         Index(
             "uq_task_lease_active",
             "task_id",
@@ -1371,3 +1372,31 @@ class TaskLease(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome: Mapped[str | None] = mapped_column(String(20))
+    attempt: Mapped[int] = mapped_column(Integer())
+
+
+class TaskResult(Base):
+    __tablename__ = "task_results"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "task_id"],
+            [
+                "sentinel.tasks.org_id",
+                "sentinel.tasks.engagement_id",
+                "sentinel.tasks.id",
+            ],
+            name="fk_task_result_task",
+        ),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    lease_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.task_leases.id")
+    )
+    result: Mapped[dict[str, object]] = mapped_column(JSONB())
+    result_sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

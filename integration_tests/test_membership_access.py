@@ -112,6 +112,7 @@ from packages.database.models import (
     Service,
     Task,
     TaskLease,
+    TaskResult,
     TaskTransitionRule,
     User,
     Worker,
@@ -7246,3 +7247,176 @@ def test_stops_block_new_leases(organizations, workers):
     assert "engagement_stopped" in lease_error(
         workers["alpha"], lambda c: leases.acquire(c, task)
     )
+
+
+def test_duplicate_result_delivery_yields_one_logical_result(organizations, workers):
+    engagement = plain_engagement(organizations, "results")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="r"
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "result")
+    alpha, beta = workers["alpha"], workers["beta"]
+    payload = {"assets": 3, "notes": ["synthetic"]}
+
+    # Attempt 1 stalls and is recovered; attempt 2 delivers its result twice.
+    with alpha.begin() as connection:
+        first = leases.acquire(connection, task, ttl=60)
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(TaskLease)
+            .where(TaskLease.id == first)
+            .values(expires_at=func.now() - timedelta(seconds=1))
+        )
+    with beta.begin() as connection:
+        leases.recover_expired(connection)
+    assert "lease_lost" in lease_error(
+        alpha, lambda c: leases.submit_result(c, first, payload, "late")
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        version = connection.scalar(select(Task.version).where(Task.id == task))
+        move_task(
+            connection,
+            org_id=org,
+            actor=lead,
+            task_id=task,
+            to=TaskState.QUEUED,
+            reason="retry",
+            expected_version=version,
+        )
+    with beta.begin() as connection:
+        second = leases.acquire(connection, task, ttl=60)
+        assert leases.submit_result(connection, second, payload, "reviewed") == "stored"
+    with beta.begin() as connection:
+        # Redelivery of the same result (key order differs) is acknowledged, not repeated.
+        same = {"notes": ["synthetic"], "assets": 3}
+        assert leases.submit_result(connection, second, same, "reviewed") == "duplicate"
+    assert "result_conflict" in lease_error(
+        beta, lambda c: leases.submit_result(c, second, {"assets": 4}, "changed")
+    )
+    assert "lease_lost" in lease_error(
+        alpha, lambda c: leases.submit_result(c, second, payload, "not mine")
+    )
+    assert "invalid_result" in lease_error(
+        beta, lambda c: leases.submit_result(c, second, {"x": "y" * 70000}, "big")
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        state = connection.scalar(select(Task.state).where(Task.id == task))
+        assert state == "evidence_collected"
+        results = connection.execute(
+            select(TaskResult.result, TaskResult.lease_id).where(
+                TaskResult.task_id == task
+            )
+        ).all()
+        assert results == [(payload, second)]
+        attempts = connection.execute(
+            select(TaskLease.attempt, TaskLease.outcome)
+            .where(TaskLease.task_id == task)
+            .order_by(TaskLease.attempt)
+        ).all()
+        assert attempts == [(1, "expired"), (2, "evidence_collected")]
+        # The API role cannot submit results or alter them.
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            leases.submit_result(connection, second, payload, "api")
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(update(TaskResult).values(result={}))
+    with organizations.admin.begin() as connection:
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(update(TaskResult).values(result={}))
+    with tenant_transaction(
+        organizations.runtime, organizations.foreign, organizations.unrelated
+    ) as (connection, _):
+        assert connection.scalar(select(func.count()).select_from(TaskResult)) == 0
+
+
+def test_stops_and_cancellation_reach_held_leases(organizations, workers):
+    engagement = plain_engagement(organizations, "held-stop")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="h"
+        )
+        tasks = [
+            queued_task(connection, organizations, engagement, run, f"held-{n}")[0]
+            for n in range(3)
+        ]
+    alpha = workers["alpha"]
+    with alpha.begin() as connection:
+        held = [leases.acquire(connection, task, ttl=60) for task in tasks]
+
+    # Cancelling a running task revokes its lease at once.
+    with as_member(organizations, "lead") as (connection, _):
+        version = connection.scalar(select(Task.version).where(Task.id == tasks[0]))
+        move_task(
+            connection,
+            org_id=org,
+            actor=lead,
+            task_id=tasks[0],
+            to=TaskState.CANCELLED,
+            reason="analyst cancelled",
+            expected_version=version,
+        )
+        assert (
+            connection.scalar(select(TaskLease.outcome).where(TaskLease.id == held[0]))
+            == "revoked"
+        )
+    for call in (
+        lambda c: leases.heartbeat(c, held[0]),
+        lambda c: leases.leased_task(c, held[0]),
+        lambda c: leases.finish(c, held[0], "failed_final", "late"),
+        lambda c: leases.submit_result(c, held[0], {"a": 1}, "late"),
+    ):
+        assert "lease_lost" in lease_error(alpha, call)
+
+    # A global stop halts held leases: only reporting failure is still allowed.
+    with organizations.admin.begin() as connection:
+        set_global_stop(connection, stopped=True, operator="operator", reason="drill")
+    try:
+        for call in (
+            lambda c: leases.heartbeat(c, held[1]),
+            lambda c: leases.leased_task(c, held[1]),
+            lambda c: leases.finish(c, held[1], "evidence_collected", "after stop"),
+            lambda c: leases.submit_result(c, held[1], {"a": 1}, "after stop"),
+        ):
+            assert "stopped" in lease_error(alpha, call)
+        with alpha.begin() as connection:
+            leases.finish(
+                connection, held[1], "failed_retryable", "stopped by operator"
+            )
+    finally:
+        with organizations.admin.begin() as connection:
+            set_global_stop(
+                connection, stopped=False, operator="operator", reason="over"
+            )
+
+    # An engagement stop does the same for that engagement's leases.
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(Engagement)
+            .where(Engagement.id == engagement)
+            .values(
+                status="stopped",
+                stop_flag=True,
+                stopped_by=lead,
+                stop_reason="client request",
+                version=Engagement.version + 1,
+            )
+        )
+    for call in (
+        lambda c: leases.heartbeat(c, held[2]),
+        lambda c: leases.submit_result(c, held[2], {"a": 1}, "after stop"),
+        lambda c: leases.finish(c, held[2], "evidence_collected", "after stop"),
+    ):
+        assert "stopped" in lease_error(alpha, call)
+    with as_member(organizations, "lead") as (connection, _):
+        states = connection.execute(
+            select(Task.id, Task.state).where(Task.id.in_(tasks))
+        ).all()
+        assert dict(states) == {
+            tasks[0]: "cancelled",
+            tasks[1]: "failed_retryable",
+            tasks[2]: "running",
+        }
+        stored = select(func.count()).where(TaskResult.task_id.in_(tasks))
+        assert connection.scalar(stored) == 0
