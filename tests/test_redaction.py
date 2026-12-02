@@ -416,3 +416,181 @@ def test_truncated_private_keys_are_masked_and_flagged():
     result = redact_text(f"-----BEGIN RSA PRIVATE KEY-----\n{KEY_BODY}\nAb12\n")
     assert KEY_BODY not in result.text and "Ab12" not in result.text
     assert {h.kind for h in result.hits} >= {"private_key", "unterminated_private_key"}
+
+
+B64 = filler("b64", 24, MIXED) + "=="
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"the password is {PASSWORD}, key id {AWS}",
+        f"password {PASSWORD} and see https://u:x@h.example",
+        f"secret {PASSWORD} {GITHUB}",
+        f"new password {PASSWORD} -p 1234abc",
+        f"Default password {PASSWORD} (also pwd=x)",
+        f"the password is {PASSWORD} [REDACTED:x]",
+        f"# root pass {PASSWORD}",
+    ],
+)
+def test_a_mask_elsewhere_on_the_line_does_not_handle_a_keyword(line):
+    """Eighth review, finding 1 and 3: only a mask right after a keyword handles it."""
+    result = redact_text(line + "\n")
+    assert PASSWORD not in result.text or result.ambiguous, line
+    assert "unmasked_secret_keyword" in {h.kind for h in result.hits}, line
+
+
+@pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        (f"impacket-psexec corp.local/admin:{PASSWORD}", PASSWORD),
+        (f"secretsdump.py 'corp/admin:{PASSWORD}' -just-dc", PASSWORD),
+        (f"alice:{PASSWORD}:1001:1001::/home/alice:/bin/bash", PASSWORD),
+        (f"?:{PASSWORD}", PASSWORD),
+        (f"{NT}:{PASSWORD}", PASSWORD),
+        (f"[+] 192.0.2.1:22 - Success: 'root:{PASSWORD}' 'uid=0(root)'", PASSWORD),
+        (f"CREATE USER 'app'@'%' IDENTIFIED BY '{PASSWORD}';", PASSWORD),
+        (f"ALTER ROLE app WITH PASSWORD '{PASSWORD}';", PASSWORD),
+        (f"sqlplus system/{PASSWORD}@ORCL", PASSWORD),
+        (f"sqlplus scott/{PASSWORD}", PASSWORD),
+        (f"requirepass {PASSWORD}", PASSWORD),
+        (f"masterauth {PASSWORD}", PASSWORD),
+        (f"redis-cli CONFIG SET requirepass {PASSWORD}", PASSWORD),
+        (f"Rubeus.exe asktgt /user:admin /aes256:{AES} /ptt", AES),
+        (f"Rubeus.exe asktgt /user:admin /rc4:{NT}", NT),
+        (f"mimikatz # sekurlsa::pth /user:admin /ntlm:{NT}", NT),
+        (f"schtasks /create /tn x /ru admin /rp {PASSWORD} /tr c:\\x.exe", PASSWORD),
+        (f"schtasks /query /s host /u admin /p {PASSWORD}", PASSWORD),
+        (f"echo {PASSWORD} | sudo -S id", PASSWORD),
+        (f"echo '{PASSWORD}' | kinit admin@CORP", PASSWORD),
+        (f"psql -h db -U app -W {PASSWORD}", PASSWORD),
+        (f"rabbitmqctl add_user admin {PASSWORD}", PASSWORD),
+        (f"EXEC sp_addlogin 'app', '{PASSWORD}'", PASSWORD),
+        (f"bindpw {PASSWORD}", PASSWORD),
+        (f"ldap_default_authtok = {PASSWORD}", PASSWORD),
+        (f"rocommunity {PASSWORD} 192.0.2.0/24", PASSWORD),
+        (f'createUser admin SHA "{PASSWORD}" AES "{B64}"', PASSWORD),
+        (f'createUser admin SHA "{B64}" AES "{PASSWORD}"', PASSWORD),
+        (f"cache_peer 192.0.2.1 parent 3128 0 login=admin:{PASSWORD}", PASSWORD),
+        (f"KEY FOUND! [ {PASSWORD} ]", PASSWORD),
+        (f"    Key Content            : {PASSWORD}", PASSWORD),
+        (f"<auth-user-pass>\nadmin\n{PASSWORD}\n</auth-user-pass>", PASSWORD),
+        (f'<Pass encoding="base64">{B64}</Pass>', B64),
+        (f"    DefaultPassword    REG_SZ    {PASSWORD}", PASSWORD),
+        (f"openssl pkcs12 -in x.p12 -passin pass:{PASSWORD}", PASSWORD),
+    ],
+)
+def test_eighth_review_formats_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"password: {PASSWORD}",
+        f'"db_password": "{PASSWORD}", "api_token": "{PASSWORD}"',
+        f"<password>{PASSWORD}</password>",
+        f'<adminPassword type="plain">{PASSWORD}</adminPassword>',
+        f'<add key="DbPassword" value="{PASSWORD}" />',
+        f"define('DB_PASSWORD', '{PASSWORD}');",
+        f"enable secret 5 {PASSWORD}",
+        f"username admin privilege 15 password 0 {PASSWORD}",
+        f"set password ENC {PASSWORD}",
+        f"machine host login admin password {PASSWORD}",
+        f"mysql -u root --password={PASSWORD}",
+        f"CREATE USER app IDENTIFIED BY '{PASSWORD}';",
+        f"requirepass {PASSWORD}",
+    ],
+)
+def test_recognised_secrets_are_masked_without_a_review_flag(line):
+    result = redact_text(line + "\n")
+    assert PASSWORD not in result.text, line
+    assert not result.ambiguous, (line, result.hits)
+
+
+def test_no_marker_fragment_reaches_the_output():
+    """Eighth review, finding 4: a rule cutting into a mask takes the whole mask."""
+    lines = [
+        f"rc4_hmac:{NT}{NT}",
+        f"[+] corp\\admin:{PASSWORD}password={PASSWORD}",
+        f"password={PASSWORD}:{AWS}:x",
+        f"corp/admin:{GITHUB}@host",
+        f"user:{NT}:{AWS}:::",
+    ]
+    # The value runs into the mask of an earlier rule and stops at its length bound,
+    # at every offset a marker could be cut.
+    lines += ["[+] corp\\admin:" + "x" * n + "rc4_hmac:" + NT for n in range(230, 250)]
+    for line in lines:
+        result = redact_text(line + "\n")
+        assert result.text is not None and "\x00" not in result.text, line
+        assert "[REDACTED:" in result.text
+
+
+def test_hit_lines_are_input_lines_after_multi_line_masks():
+    """Eighth review, finding 5."""
+    text = (
+        f"{PEM}\n"  # Lines 1-3, one mask.
+        f"password: {PASSWORD}\n"  # Line 4.
+        "<auth-user-pass>\na\nb\n</auth-user-pass>\n"  # Lines 5-8.
+        f"token = {PASSWORD}\n"  # Line 9.
+        "the secret is elsewhere\n"  # Line 10.
+        f"{RANDOM}\n"  # Line 11.
+    )
+    result = redact_text(text)
+    lines = {(h.kind, h.line) for h in result.hits}
+    assert ("private_key", 1) in lines
+    assert ("assigned_secret", 4) in lines
+    assert ("openvpn_credentials", 5) in lines
+    assert ("assigned_secret", 9) in lines
+    assert ("unmasked_secret_keyword", 10) in lines
+    assert ("high_entropy_string", 11) in lines
+
+
+def test_the_word_redacted_does_not_exempt_a_value_from_review():
+    """Eighth review, finding 7."""
+    value = filler("a", 20, MIXED) + "REDACTED" + filler("b", 20, MIXED)
+    result = redact_text(value + "\n")
+    assert "high_entropy_string" in {h.kind for h in result.hits}
+
+
+def test_cracked_credential_scan_stays_fast():
+    """Eighth review, finding 6: many [+] markers on one line."""
+    import time
+
+    hostile = "[+] " * 500_000 + "\n" + ("[+] " + "a" * 200 + "\n") * 5_000
+    started = time.monotonic()
+    redact_text(hostile)
+    assert time.monotonic() - started < 10
+
+
+def test_text_with_nul_bytes_is_not_redacted():
+    """UTF-16 read as UTF-8 interleaves NULs that hide every keyword: fail closed."""
+    utf16 = f"password={PASSWORD}\n".encode("utf-16-le")
+    result = redact(utf16, "text/plain")
+    assert result.text is None and result.ambiguous
+    assert result.report()["unsupported"] == "nul_bytes"
+
+
+def test_many_short_masks_stay_fast():
+    import time
+
+    hostile = "a/b:c " * (1024 * 1024 // 6)  # One mask every six characters.
+    started = time.monotonic()
+    result = redact_text(hostile)
+    assert time.monotonic() - started < 6
+    assert result.text is not None and "\x00" not in result.text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "All checks pass; one is blocked.",
+        "Pass, fail, blocked and not applicable are distinct.",
+        "[PASS] 1.1.1 Ensure mounting of cramfs is disabled",
+        "Community edition 4.2 installed",
+        "Bypass of the WAF was not possible",
+    ],
+)
+def test_common_words_are_not_secret_keywords(line):
+    assert not redact_text(line + "\n").ambiguous, line

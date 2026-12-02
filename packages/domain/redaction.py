@@ -8,7 +8,6 @@ and a derived copy with any flag must not be shared without that review.
 import hashlib
 import math
 import re
-import secrets
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -62,11 +61,19 @@ class Redaction:
 SECRET_KEYS = (
     r"pass(?:word|wd|phrase)?|pwd|secret|client[_-]?secret|token|access[_-]?token"
     r"|auth[_-]?token|api[_-]?key|apikey|private[_-]?key|session[_-]?id|credentials?"
-    r"|account[_-]?key|shared[_-]?key|auth[_-]?key|psk|sig|pw"
+    r"|account[_-]?key|shared[_-]?key|auth[_-]?key|psk|sig|pw|authtok|bindpw|rootpw"
     r"|pass-word|passwort|kennwort|contrase(?:ñ|n)a|mot[ _-]de[ _-]passe|senha"
 )
 SECRET_WORDS = (
-    r"password|passwd|secret|token|api[_-]?key|apikey|credential"
+    r"password|passwd|passphrase|secret|token|api[_-]?key|apikey|credential|authtok|bindpw|rootpw"
+    # "pass" and "community" are common words ("checks pass", "community edition"):
+    # only credential-shaped uses count, such as db_pass, -pass, <Pass>, pass:,
+    # root pass, ro/rw/snmp community.
+    r"|(?<=[<\w$.-])(?<!by)(?<!com)(?<!sur)(?<!tres)(?<!over)(?<!under)pass\b"
+    r"|\bpass(?=[ \t]*[:=])|\b(?:root|admin|user|login|db|wifi|sudo|default)[ \t]+pass\b"
+    r"|pw\b|pwd(?![ \t]*(?:[;&|)]|\r?\n|$))"
+    r"|identified[ \t]+by|requirepass|masterauth|key[ \t]+content"
+    r"|(?:ro|rw|snmp[ _-]?|server[ \t]+)community|community(?=[ \t]*(?:string|name)?[ \t]*[:=])"
     r"|pass-word|passwort|kennwort|contrase(?:ñ|n)a|mot de passe|senha"
 )
 
@@ -107,11 +114,12 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         1,
     ),
-    # impacket style DOMAIN/user:password@host
+    # impacket style DOMAIN/user:password@host, or without the host
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/])[\w.-]{1,64}/[\w.$-]{1,64}:([^\s@:]{1,256})@[\w.-]{1,253}"
+            r"(?<![\w/.-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s@:'\"]{1,256})"
+            r"(?=@[\w.-]{1,253}|[\s'\"]|$)"
         ),
         1,
     ),
@@ -144,11 +152,12 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         2,
     ),
-    # nxc/cme "[+] DOMAIN\\user:password", kerbrute "VALID LOGIN: user@realm:password"
+    # nxc/cme "[+] DOMAIN\\user:password", kerbrute "VALID LOGIN: user@realm:password".
+    # The scan stops at the next "[+]", so a line of many of them stays linear.
     (
         "cracked_credentials",
         re.compile(
-            r"(?im)(?:\[\+\]|VALID LOGIN:)[^\n]{0,300}?"
+            r"(?im)(?:\[\+\]|VALID LOGIN:)(?:(?!\[\+\]|VALID LOGIN:)[^\n]){0,160}?(?<![\w.$\\-])"
             r"(?:[\w.-]{1,64}\\[\w.$-]{1,64}|[\w.$-]{1,64}@[\w.-]{1,253}):([^\s]{1,256})"
         ),
         1,
@@ -273,6 +282,170 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         2,
     ),
+    # Metasploit login scanners: Success: 'user:password'
+    (
+        "cracked_credentials",
+        re.compile(
+            r"(?i)\bSuccess:[ \t]*(['\"])[^:'\"\r\n]{0,128}:([^'\"\r\n]{1,256})\1"
+        ),
+        2,
+    ),
+    # john --show (user:password:uid:...), "?:password", hashcat --show (hash:password)
+    (
+        "cracked_credentials",
+        re.compile(r"(?m)^[^:\s]{1,64}:([^:\s]{1,256}):\d{1,10}:\d{1,10}:"),
+        1,
+    ),
+    ("cracked_credentials", re.compile(r"(?m)^\?:([^\r\n]{1,256})$"), 1),
+    (
+        "cracked_credentials",
+        re.compile(
+            r"(?im)^(?:[0-9a-f]{16,128}|\$[^\s:$]{1,32}\$[^\s:]{4,512}):([^\r\n]{1,256})$"
+        ),
+        1,
+    ),
+    # SQL: IDENTIFIED BY '...', WITH PASSWORD '...', sp_addlogin 'user', 'password'
+    (
+        "sql_password",
+        re.compile(
+            r"(?i)\b(?:identified[ \t]+(?:with[ \t]+\S{1,64}[ \t]+)?by(?:[ \t]+password)?"
+            r"|with[ \t]+(?:encrypted[ \t]+|unencrypted[ \t]+)?password)[ \t]+(['\"])"
+            r"([^'\"\r\n]{1,256})\1"
+        ),
+        2,
+    ),
+    (
+        "sql_password",
+        re.compile(
+            r"(?i)\bsp_addlogin\b[ \t]*(?:@loginame[ \t]*=[ \t]*)?N?'[^'\r\n]{1,128}'[ \t]*,"
+            r"[ \t]*(?:@passwd[ \t]*=[ \t]*)?N?'([^'\r\n]{1,256})'"
+        ),
+        1,
+    ),
+    # sqlplus user/password[@db]
+    (
+        "cli_password",
+        re.compile(
+            r"(?i)\bsqlplus\b[^\n]{0,256}?\s['\"]?[\w$#]{1,64}/([^\s@/'\"]{1,256})"
+            r"(?=@|[\s'\"]|$)"
+        ),
+        1,
+    ),
+    # psql/pg_dump given a value after -W, schtasks /p and /rp
+    (
+        "cli_password",
+        re.compile(
+            r"(?i)\b(?:psql|pg_dump|pg_dumpall|pg_restore)\b[^\n]{0,500}?\s-W[ \t]+(?!-)"
+            r"(['\"]?)([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    (
+        "cli_password",
+        re.compile(
+            r"(?i)\bschtasks\b[^\n]{0,500}?\s/r?p[ \t]+(['\"]?)([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    # echo <password> | sudo -S / kinit / chpasswd ...
+    (
+        "piped_password",
+        re.compile(
+            r"(?i)\b(?:echo|printf)[ \t]+(?:-[a-z]{1,3}[ \t]+)?(['\"]?)([^\s'\"|]{1,256})\1"
+            r"[ \t]*\|[ \t]*(?:sudo\b[^\n|]{0,64}?-S\b|kinit\b|passwd\b|chpasswd\b"
+            r"|smbpasswd\b|su\b|docker[ \t]+login\b|podman[ \t]+login\b|openssl\b|net[ \t]+use\b)"
+        ),
+        2,
+    ),
+    # openssl -passin pass:<x>
+    (
+        "cli_password",
+        re.compile(r"(?i)(?:^|\s)-pass(?:in|out)?[ \t]+pass:(\S{1,256})"),
+        1,
+    ),
+    (
+        "cli_password",
+        re.compile(
+            r"(?i)\brabbitmqctl\b[^\n]{0,128}?\b(?:add_user|change_password)[ \t]+\S{1,256}"
+            r"[ \t]+(['\"]?)([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    # Rubeus / mimikatz: /aes256:<key> /rc4:<hash> /ntlm:<hash> /password:<x>
+    (
+        "ticket_tool_secret",
+        re.compile(
+            r"(?i)(?:^|\s)/(?:aes128|aes256|rc4|ntlm|des|password|certificatepassword"
+            r"|certpass)[:=](['\"]?)([^\s'\"]{1,512})\1"
+        ),
+        2,
+    ),
+    # Redis, LDAP client and slapd configuration: requirepass <x>, bindpw <x> ...
+    (
+        "config_password",
+        re.compile(
+            r"(?im)(?:^[ \t]*|\bconfig[ \t]+set[ \t]+)(?:requirepass|masterauth|bindpw|rootpw"
+            r"|ldap_default_authtok|olcRootPW:?)[ \t]+(?![:=][ \t])(['\"]?)([^\s'\"]{1,512})\1"
+        ),
+        2,
+    ),
+    # net-snmp snmpd.conf communities and v3 users
+    (
+        "snmp_community",
+        re.compile(r"(?im)^[ \t]*r[ow]community6?[ \t]+(\S{1,256})"),
+        1,
+    ),
+    (
+        "snmp_community",
+        re.compile(
+            r"(?im)^[ \t]*com2sec6?[ \t]+(?:-Cn[ \t]+\S{1,64}[ \t]+)?\S{1,64}[ \t]+\S{1,256}[ \t]+(\S{1,256})"
+        ),
+        1,
+    ),
+    (
+        "snmpv3_key",
+        re.compile(
+            r"(?i)\bcreateUser[ \t]+(?:-e[ \t]+\S{1,64}[ \t]+)?\S{1,64}[ \t]+(?:MD5|SHA[\w-]{0,8})"
+            r"[ \t]+(['\"]?)([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    (
+        "snmpv3_key",
+        re.compile(
+            r"(?i)\bcreateUser\b[^\n]{0,512}?[ \t](?:DES|AES(?:128|192|256)?)[ \t]+"
+            r"(['\"]?)([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    # Squid cache_peer login=user:password
+    ("proxy_password", re.compile(r"(?i)\blogin=[^\s:]{1,128}:(\S{1,256})"), 1),
+    # aircrack-ng KEY FOUND! [ key ], netsh wlan Key Content : key
+    (
+        "wireless_key",
+        re.compile(r"(?i)KEY FOUND![ \t]*\[[ \t]*([^\]\r\n]{1,256}?)[ \t]*\]"),
+        1,
+    ),
+    (
+        "wireless_key",
+        re.compile(r"(?im)^[ \t]*Key Content[ \t]*:[ \t]*(\S[^\r\n]{0,255})"),
+        1,
+    ),
+    # Windows registry: DefaultPassword    REG_SZ    <x>
+    (
+        "registry_password",
+        re.compile(
+            r"(?im)^[ \t]*\w{0,64}(?:password|passwd|pass|pwd)\w{0,64}[ \t]+REG_\w{1,16}"
+            r"[ \t]+(\S[^\r\n]{0,255})"
+        ),
+        1,
+    ),
+    # OpenVPN inline credentials: <auth-user-pass> user, password </auth-user-pass>
+    (
+        "openvpn_credentials",
+        re.compile(r"(?is)<auth-user-pass>([^<]{1,1024})</auth-user-pass>"),
+        1,
+    ),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), 0),
     ("stripe_key", re.compile(r"\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,247}\b"), 0),
     ("aws_access_key_id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), 0),
@@ -375,7 +548,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "assigned_secret_quoted",
         re.compile(
-            rf"(?i)(?:{SECRET_KEYS})(?:[_.-][a-z0-9_]{{1,32}})?(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
+            rf"(?i)(?=[psctakmbr])(?:{SECRET_KEYS})(?:[_.-][a-z0-9_]{{1,32}})?(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
             r"(?:\"((?:[^\"\\\r\n]|\\[^\r\n]){1,4096})\"|'([^'\r\n]{1,4096})')"
         ),
         -1,
@@ -386,7 +559,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
             # No left boundary so dbPassword, db_password and API_TOKEN all match.
             # Unquoted values run to the end of the line: passphrases have spaces and
             # any character, so over-masking the rest of the line is the safe side.
-            rf"(?im)(?:{SECRET_KEYS})(?:[_.-][a-z0-9_]{{1,32}})?(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
+            rf"(?im)(?=[psctakmbr])(?:{SECRET_KEYS})(?:[_.-][a-z0-9_]{{1,32}})?(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
             r"([^\s\"'](?:[^\r\n]{0,4094}[^\s])?)"
         ),
         1,
@@ -421,16 +594,32 @@ XML_SECRET_EXTRA: tuple[tuple[str, re.Pattern[str], int], ...] = (
 )
 PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-SECRET_WORD = re.compile(rf"(?i)(?:{SECRET_WORDS})")
+# The lookahead on first letters only makes the scan faster.
+SECRET_WORD = re.compile(rf"(?i)(?=[pstacbrimkudwsl])(?:{SECRET_WORDS})")
+# What may stand between a secret keyword and the mask of its value: a name suffix,
+# closing quotes or brackets, XML attributes, an assignment or connecting word, an
+# encoding digit, opening quotes. Anything longer leaves the keyword unhandled.
+KEYWORD_GAP = (
+    r"[\w.-]{0,32}[\"'\]>)]{0,2}"
+    r"(?:(?:\s[\w.:-]{1,64}=(?:\"[^\"<>\n]{0,128}\"|'[^'<>\n]{0,128}')){1,8}\s{0,4}/?>)?"
+    r"[ \t]{0,8}(?:(?:[:=]{1,2}>?|->|is|was|by|ENC|REG_\w{1,16}|\d|value=|,)[ \t]{0,8}){0,2}"
+    r"[\"'(\[]{0,2}(?:<!\[CDATA\[|\s{0,64}<value>)?"
+)
+MARKER = re.compile(r"\x00(\d{1,9})\x00")
+HANDLED = re.compile(rf"(?i){KEYWORD_GAP}\x00")
+# The keyword in a closing tag right after a mask: <password><mask></password>.
+CLOSING_TAG = re.compile(r"\x00</[\w.:-]{0,64}$")
 # Invisible format characters and full-width letters can hide a keyword from every
 # rule; their presence alone asks for a human look.
 OBFUSCATION = re.compile(r"[​-‏‪-‮⁠-⁤﻿！-～]")
 # Base64 lines after a BEGIN marker whose END is missing (a truncated key).
 KEY_LINES = re.compile(r"(?:\r?\n[A-Za-z0-9+/=]{4,20000})+")
 MAX_KEY_BLOCK = 20_000
+MARKER_LENGTH = 1 + 9 + 1  # NUL, index, NUL.
 MAX_RECORDED_HITS = 10_000
-# Redaction runs inside the request at up to ~2.5 s/MB on hostile input; bigger
-# artifacts get no copy (fail closed) until redaction runs as a background job.
+# Redaction runs inside the request at up to ~2.4 s/MB on hostile input (measured:
+# hundreds of thousands of short masks); bigger artifacts get no copy (fail closed)
+# until redaction runs as a background job.
 MAX_REDACTION_BYTES = 2 * 1024 * 1024
 
 
@@ -440,31 +629,56 @@ def _entropy(value: str) -> float:
 
 
 class _Lines:
-    """Line numbers for increasing offsets in one pass over the text."""
+    """Original line numbers for increasing offsets in one pass over masked text.
 
-    def __init__(self, text: str) -> None:
+    A mask can hide line breaks (a key block, a multi-line value); `hidden` holds how
+    many each marker removed, so every hit reports the line of the input text.
+    """
+
+    def __init__(
+        self,
+        text: str,
+        marker: re.Pattern[str] | None = None,
+        hidden: list[int] | None = None,
+    ) -> None:
         self.text = text
         self.position = 0
         self.line = 1
+        self.marker = marker
+        self.hidden = hidden
 
     def at(self, index: int) -> int:
         self.line += self.text.count("\n", self.position, index)
-        self.position = index
+        if self.marker is not None and self.hidden is not None:
+            for found in self.marker.finditer(self.text, self.position, index):
+                self.line += self.hidden[int(found.group(1))]
+        self.position = max(self.position, index)
         return self.line
 
 
 def redact_text(text: str) -> Redaction:
     hits: list[Hit] = []
     overflow = 0
-    # While rules run, masks are private markers: input text cannot forge one, so it
-    # can neither pass as already redacted nor hide an unmasked keyword below.
-    nonce = secrets.token_hex(8)
+    if "\x00" in text:
+        # NUL bytes are not text (UTF-16 read as UTF-8 hides every keyword), and they
+        # delimit the masks below: fail closed, no copy.
+        return Redaction(None, unsupported="nul_bytes")
+    # While rules run, masks are NUL-delimited markers. The input has no NUL, so it
+    # can neither forge one, pass as already redacted, nor hide a keyword below.
     kinds: list[str] = []
-    marker = re.compile(rf"\x00{nonce}(\d{{1,9}})\x00")
+    hidden: list[int] = []  # Line breaks each marker replaced.
+    marker = MARKER
+    handled = HANDLED
 
-    def mask(kind: str) -> str:
+    def mask(kind: str, original: str) -> str:
+        removed = original.count("\n")
+        removed += sum(hidden[int(m.group(1))] for m in marker.finditer(original))
         kinds.append(kind)
-        return f"\x00{nonce}{len(kinds) - 1}\x00"
+        hidden.append(removed)
+        return f"\x00{len(kinds) - 1}\x00"
+
+    def lines_of(current: str) -> _Lines:
+        return _Lines(current, marker, hidden)
 
     def record(hit: Hit) -> None:
         nonlocal overflow
@@ -503,7 +717,7 @@ def redact_text(text: str) -> Redaction:
                 )
             )
         pieces_key.append(text[position : begin.start()])
-        pieces_key.append(mask("private_key"))
+        pieces_key.append(mask("private_key", text[begin.start() : stop]))
         record(Hit("private_key", key_lines.at(begin.start()), Action.MASKED))
         position = stop
     pieces_key.append(text[position:])
@@ -512,54 +726,70 @@ def redact_text(text: str) -> Redaction:
     for kind, pattern, group in PATTERNS + XML_SECRET_EXTRA:
         pieces: list[str] = []
         last = 0
-        lines = _Lines(text)
+        lines = lines_of(text)
         name = kind.removesuffix("_quoted")
         for match in pattern.finditer(text):
             chosen = group
             if group == -1:  # Whichever quoting alternative matched.
                 chosen = 1 if match.group(1) is not None else 2
-            if marker.fullmatch(match.group(chosen).strip()):
-                continue  # Already masked by an earlier rule.
             start, end = match.span(chosen)
+            # A match that cuts into a marker takes the whole marker, so no fragment
+            # of one (a NUL byte, an index) can reach the output.
+            # Markers are at most MARKER_LENGTH long, so only a window is searched.
+            for found in marker.finditer(
+                text, max(0, start - MARKER_LENGTH), end + MARKER_LENGTH
+            ):
+                if found.start() < start < found.end():
+                    start = found.start()
+                if found.start() < end < found.end():
+                    end = found.end()
+            start = max(start, last)
+            if end <= start or marker.fullmatch(text[start:end].strip()):
+                continue  # Already masked by an earlier rule.
             pieces.append(text[last:start])
-            pieces.append(mask(name))
-            last = end
             record(Hit(name, lines.at(start), Action.MASKED))
+            pieces.append(mask(name, text[start:end]))
+            last = end
         pieces.append(text[last:])
         text = "".join(pieces)
 
-    # A secret keyword with nothing masked after it on its line: no rule understood
-    # it, so a human decides. Keywords in prose are flagged too; that only asks for a
-    # review. One flag per line; each line is scanned once.
-    lines = _Lines(text)
-    line_end = -1
-    last_mask = -1
+    # A secret keyword is handled only when a mask follows it closely (`password =
+    # <mask>`, `<password><mask>`) or closes it (`<mask></password>`). Anything else
+    # (prose, a format no rule knows, a mask further along the line) is flagged for a
+    # human to decide. One flag per line.
+    lines = lines_of(text)
     flagged_line = -1
     for match in SECRET_WORD.finditer(text):
-        if match.start() > line_end:
-            line_start = text.rfind("\n", 0, match.start()) + 1
-            line_end = text.find("\n", match.start())
-            line_end = len(text) if line_end == -1 else line_end
-            last_mask = text.rfind(f"\x00{nonce}", line_start, line_end)
-        if match.start() > last_mask and flagged_line != line_end:
-            flagged_line = line_end
-            record(
-                Hit("unmasked_secret_keyword", lines.at(match.start()), Action.FLAGGED)
-            )
-    text = marker.sub(lambda m: f"[REDACTED:{kinds[int(m.group(1))]}]", text)
-    hidden = OBFUSCATION.search(text)
-    if hidden is not None:
-        record(Hit("obfuscated_text", _Lines(text).at(hidden.start()), Action.FLAGGED))
+        if match.start() <= flagged_line:
+            continue
+        if handled.match(text, match.end()) or CLOSING_TAG.search(
+            text, max(0, match.start() - 80), match.start()
+        ):
+            continue
+        flagged_line = text.find("\n", match.start())
+        flagged_line = len(text) if flagged_line == -1 else flagged_line
+        record(Hit("unmasked_secret_keyword", lines.at(match.start()), Action.FLAGGED))
+
+    hidden_text = OBFUSCATION.search(text)
+    if hidden_text is not None:
+        line = lines_of(text).at(hidden_text.start())
+        record(Hit("obfuscated_text", line, Action.FLAGGED))
 
     # Values that may be secrets but match no known format are flagged, not guessed.
-    lines = _Lines(text)
+    # This runs while masks are still markers, which no run can include, so input
+    # text cannot claim to be redacted.
+    lines = lines_of(text)
     for match in HIGH_ENTROPY.finditer(text):
         value = match.group()
-        if "REDACTED" in value or LONG_DIGEST.fullmatch(value):
+        if LONG_DIGEST.fullmatch(value):
             continue  # SHA-256/512 digests are routine in evidence.
         if SHORT_HEX.fullmatch(value) or _entropy(value) >= 4.0:
             # 32/40 hex may be NT hashes or API keys as easily as MD5/SHA-1 digests.
             record(Hit("high_entropy_string", lines.at(match.start()), Action.FLAGGED))
+    text = marker.sub(lambda m: f"[REDACTED:{kinds[int(m.group(1))]}]", text)
+    if "\x00" in text:
+        # Fail closed: a piece of a marker survived, so the masking is not trusted.
+        return Redaction(None, unsupported="redaction_conflict")
     if overflow:
         hits.append(Hit("too_many_hits", 0, Action.FLAGGED))
     hits.sort(key=lambda hit: (hit.line, hit.kind))

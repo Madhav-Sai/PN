@@ -113,9 +113,8 @@ def restricted_preview(
     _, data = read_artifact(connection, store, existing.derived_artifact_id)
     text = data.decode("utf-8")
     if existing.details.get("flagged"):
-        text = HIGH_ENTROPY.sub(
-            lambda m: m.group() if "REDACTED" in m.group() else "[FLAGGED:review]", text
-        )
+        # A mask ([REDACTED:kind]) is never part of such a run: brackets break it.
+        text = HIGH_ENTROPY.sub("[FLAGGED:review]", text)
     return Preview(
         existing.derived_artifact_id,
         text[:PREVIEW_CHARACTERS],

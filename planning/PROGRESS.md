@@ -1680,3 +1680,47 @@ The reviewer accepted M5-15 with notes and requested changes on 3d6b357. Now fix
 - `scripts/check.sh`: 659 passed.
 - `scripts/check-db.sh -q -rf`: 186 passed.
 - `scripts/check-web-ui.sh`: 3 PASS.
+
+## M2-13 review 8 fixes — verified, awaiting review (2026-12-02)
+
+Review 8 requested changes. Fixes:
+
+1. **Keyword fallback.** A keyword now counts as handled only when a mask follows it closely: a name suffix, quotes, XML attributes, `=`/`:`/`is`/`by`/an encoding digit, then the mask. A closing tag right after a mask also counts. A mask elsewhere on the line no longer silences it. The reviewer's five lines and `the password is <pw> [REDACTED:x]` are now flagged (finding 3).
+2. **New masks:**
+   - impacket `domain/user:pass` without `@host`;
+   - john `--show`, `?:pw` and hashcat `hash:pw` lines;
+   - MSF `Success: 'u:p'`;
+   - SQL `IDENTIFIED BY` and `WITH PASSWORD`, `sp_addlogin`;
+   - sqlplus `user/pass`;
+   - `requirepass`/`masterauth`/`bindpw`/`rootpw`/`ldap_default_authtok`, and `CONFIG SET`;
+   - Rubeus/mimikatz `/aes256: /rc4: /ntlm: /password:`;
+   - schtasks `/p` and `/rp`;
+   - `echo pw | sudo -S`, kinit and similar;
+   - `psql -W <x>`, rabbitmqctl `add_user`, `openssl -passin pass:`;
+   - snmpd `rocommunity`/`com2sec`/`createUser`;
+   - squid `login=`, aircrack `KEY FOUND!`, netsh `Key Content`;
+   - registry `*Password REG_SZ`, OpenVPN `<auth-user-pass>`, FileZilla `<Pass>`.
+
+   The keyword list now also covers `pass` and `community` (only in credential-shaped uses: `db_pass`, `-pass`, `pass:`, `root pass`, `ro`/`rw`/`snmp`/`server community`), plus `pw`, `pwd` (not the bare shell command), `passphrase`, `identified by`, `authtok`, `bindpw`, `rootpw`, `requirepass`, `masterauth` and `key content`. Prose such as "checks pass", "community edition" and "bypass" is not flagged (tested).
+3. **Marker fragments (finding 4).** A match that cuts into a mask now takes the whole mask. If any marker byte survives, redaction fails closed (`redaction_conflict`). Input containing NUL bytes is refused (`nul_bytes`). This also closes a leak: UTF-16 text read as UTF-8 hid every keyword. Masks are now short NUL-delimited markers.
+4. **Line numbers (finding 5).** Hit line numbers are input lines. Each mask records how many line breaks it hid.
+5. **Speed (finding 6).** The `cracked_credentials` scan stops at the next `[+]`, and keyword scans use a first-letter prefilter. The measured worst case is about 2.4 s/MB (was 7 s/MB): hundreds of thousands of short masks. The comment and tests were updated.
+6. **"REDACTED" exemption (finding 7).** Removed. The entropy check runs while masks are still markers, which no run can include. The preview masks every flagged run.
+
+**Tests and mutation checks.**
+- `tests/test_redaction.py`: 200 tests, including the new review-8 cases.
+- Mutations detected:
+  - "any later mask" fallback;
+  - no marker widening;
+  - no line mapping;
+  - the REDACTED exemption;
+  - NUL input allowed;
+  - the old lazy `[+]` scan.
+
+**Commands.**
+- `scripts/check.sh`: 720 passed.
+- `scripts/check-db.sh -q -rf`: 186 passed.
+
+**Not changed:**
+- Note 8: XML elements without a recognised name stay ambiguous.
+- Note 9: line rules may still swallow a following line.
