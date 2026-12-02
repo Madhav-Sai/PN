@@ -27,7 +27,7 @@ export default function FindingsPage() {
   if (error) return <Notice kind="error">{error}</Notice>;
   if (!findings) return <p>Loading…</p>;
   return (
-    <main>
+    <div className="page">
       <h1>Findings</h1>
       <p>
         <Link href={withOrg(`/engagements/${id}/coverage`, org)}>Coverage</Link>
@@ -35,7 +35,7 @@ export default function FindingsPage() {
       {findings.length === 0 ? (
         <p>No findings yet.</p>
       ) : (
-        <table>
+        <div className="table-scroll"><table>
           <thead>
             <tr>
               <th>Title</th>
@@ -58,8 +58,8 @@ export default function FindingsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
-    </main>
+    </div>
   );
 }

@@ -346,6 +346,46 @@ def test_anonymous_unknown_and_disabled_organizations(client, organizations):
     assert client.get(f"/v1/organizations/{disabled}").status_code == 404
 
 
+def test_my_organizations_lists_active_memberships_with_permissions(
+    client, organizations
+):
+    assert client.get("/v1/organizations").status_code == 401
+    with organizations.admin.begin() as connection:
+        second, disabled = (
+            connection.scalar(
+                insert(Organization)
+                .values(name=name, status=status)
+                .returning(Organization.id)
+            )
+            for name, status in (
+                ("Second shell org", OrganizationStatus.ACTIVE),
+                ("Disabled shell org", OrganizationStatus.DISABLED),
+            )
+        )
+        for org in (second, disabled):
+            connection.execute(
+                insert(Membership).values(
+                    org_id=org,
+                    user_id=organizations.people["lead"],
+                    role=MembershipRole.ANALYST,
+                )
+            )
+    token, _ = organizations.store.create_session(ISSUER, "lead")
+    client.cookies.set(SESSION_COOKIE, token, domain="sentinel.example.test", path="/")
+    response = client.get("/v1/organizations")
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+    listed = {row["id"]: row for row in response.json()}
+    assert set(listed) == {str(organizations.org), str(second)}
+    assert listed[str(second)]["role"] == "analyst"
+    assert listed[str(second)]["permissions"] == ["read_organization"]
+    lead = listed[str(organizations.org)]
+    assert lead["role"] == "lead" and "read_runs" in lead["permissions"]
+    assert lead["permissions"] == sorted(lead["permissions"])
+    # Listing confers nothing: each organization is still authorized per request.
+    assert client.get(f"/v1/organizations/{second}/members").status_code == 403
+
+
 def test_runtime_isolates_both_tenants_and_clears_pooled_context(organizations):
     runtime = organizations.runtime
     actor = organizations.people["owner"]

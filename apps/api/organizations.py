@@ -8,17 +8,23 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from apps.api.access import organization_access
-from apps.api.auth import PRIVATE_HEADERS
+from apps.api.auth import PRIVATE_HEADERS, current_session
 from packages.auth.store import AuthStore
 from packages.database.models import Membership, User
+from packages.database.tenant import member_organizations
 from packages.domain.identity import MembershipRole, OrganizationId, UserId, UserStatus
-from packages.domain.permissions import Permission
+from packages.domain.permissions import ROLE_PERMISSIONS, Permission
 
 
 class OrganizationSummary(BaseModel):
     id: OrganizationId
     name: str
     role: MembershipRole
+
+
+class MyOrganization(OrganizationSummary):
+    # What the interface may offer. Every request is still authorized by the server.
+    permissions: list[Permission]
 
 
 class MemberSummary(BaseModel):
@@ -30,6 +36,23 @@ class MemberSummary(BaseModel):
 
 def organizations_router(store: AuthStore, engine: Engine) -> APIRouter:
     router = APIRouter(prefix="/v1/organizations")
+
+    @router.get("")
+    def mine(request: Request, response: Response) -> list[MyOrganization]:
+        """The caller's active organizations, with role and permissions, for selection."""
+        response.headers.update(PRIVATE_HEADERS)
+        _, principal = current_session(request, store)
+        return [
+            MyOrganization(
+                id=membership.org_id,
+                name=membership.name,
+                role=membership.role,
+                permissions=sorted(
+                    ROLE_PERMISSIONS[membership.role], key=lambda p: p.value
+                ),
+            )
+            for membership in member_organizations(engine, principal.id)
+        ]
 
     @router.get("/{organization_id}")
     def organization(

@@ -35,7 +35,7 @@ export default function CoveragePage() {
   if (error) return <Notice kind="error">{error}</Notice>;
   if (!report) return <p>Loading…</p>;
   return (
-    <main>
+    <div className="page">
       <h1>Coverage</h1>
       <p>
         {report.catalog}: <strong data-testid="completion">{report.checks.completion}</strong> of{" "}
@@ -43,7 +43,7 @@ export default function CoveragePage() {
         {report.assessed_assets}/{report.in_scope_assets} ({report.asset_completion}).
       </p>
       <p>Blocked, pending and partial checks are not counted as done.</p>
-      <table>
+      <div className="table-scroll"><table>
         <thead>
           <tr>
             <th>Category</th>
@@ -64,7 +64,7 @@ export default function CoveragePage() {
             </tr>
           ))}
         </tbody>
-      </table>
-    </main>
+      </table></div>
+    </div>
   );
 }

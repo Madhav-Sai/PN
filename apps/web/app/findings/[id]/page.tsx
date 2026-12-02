@@ -55,7 +55,7 @@ export default function FindingPage() {
 
   const conflicts = finding.conflicts;
   return (
-    <main>
+    <div className="page">
       <p>
         <Link href={withOrg(`/engagements/${finding.engagement_id}/findings`, org)}>← Findings</Link>
       </p>
@@ -107,7 +107,7 @@ export default function FindingPage() {
       </ul>
 
       <h2>Evidence</h2>
-      <table>
+      <div className="table-scroll"><table>
         <thead>
           <tr>
             <th>Relation</th>
@@ -129,7 +129,7 @@ export default function FindingPage() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
 
       <h2>Status history</h2>
       <ol data-testid="history">
@@ -164,6 +164,6 @@ export default function FindingPage() {
         <button type="submit">Record decision</button>
       </form>
       {message && <Notice kind="info">{message}</Notice>}
-    </main>
+    </div>
   );
 }

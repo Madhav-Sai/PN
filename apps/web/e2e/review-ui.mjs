@@ -68,8 +68,14 @@ try {
   await page.route("**/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    check(request.headers()["x-organization-id"] === ORG, `missing tenant header on ${url.pathname}`);
     const json = (body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    // Identity and the organization list are read before any organization is chosen.
+    if (url.pathname === "/v1/me") return json({ id: "u1", display_name: "Riya Reviewer" });
+    if (url.pathname === "/v1/organizations") {
+      return json([{ id: ORG, name: "Synthetic Org", role: "reviewer",
+        permissions: ["read_organization", "read_findings", "review_findings", "read_artifact", "read_checks"] }]);
+    }
+    check(request.headers()["x-organization-id"] === ORG, `missing tenant header on ${url.pathname}`);
     if (url.pathname === `/v1/findings/${FINDING}` ) return json(finding);
     if (url.pathname === `/v1/findings/${FINDING}/revisions`) return json(revisions);
     if (url.pathname === `/v1/findings/${FINDING}/review`) {
@@ -95,8 +101,8 @@ try {
   check(/r1: candidate[\s\S]*r2: confirmed[\s\S]*Configuration export reviewed[\s\S]*r3: candidate/.test(history), `status history wrong: ${history}`);
   check((await page.getByText("5.9 (medium)").count()) === 1, "CVSS not shown");
 
-  await page.locator("select").selectOption("confirm");
-  await page.locator("textarea").fill("Configuration export reviewed again");
+  await page.getByLabel("Decision").selectOption("confirm");
+  await page.getByLabel("Reason").fill("Configuration export reviewed again");
   await page.getByRole("button", { name: "Record decision" }).click();
   await page.getByText("Decision recorded.").waitFor();
   check(reviews.length === 1 && reviews[0].body.revision === 3 && reviews[0].body.decision === "confirm", "review body wrong");
@@ -112,6 +118,7 @@ try {
   await page.goto(`${BASE}/engagements/${ENG}/coverage?org=${ORG}`);
   check((await page.getByTestId("completion").innerText()) === "18.1%", "coverage not shown");
   await page.goto(`${BASE}/findings/${FINDING}`);
+  await page.getByText("missing ?org=").waitFor({ timeout: 5000 }).catch(() => {});
   check(await page.getByText("missing ?org=").isVisible(), "missing org not handled");
   await browser.close();
 } finally {

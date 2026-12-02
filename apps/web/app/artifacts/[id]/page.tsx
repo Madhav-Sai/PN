@@ -65,7 +65,7 @@ export default function ArtifactPage() {
   if (error) return <Notice kind="error">{error}</Notice>;
   if (!artifact) return <p>Loading…</p>;
   return (
-    <main>
+    <div className="page">
       <h1>Source artifact</h1>
       <dl>
         <dt>Name</dt>
@@ -98,6 +98,6 @@ export default function ArtifactPage() {
       <button type="button" onClick={download}>
         Download original (single-use link)
       </button>
-    </main>
+    </div>
   );
 }

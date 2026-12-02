@@ -57,3 +57,28 @@ def tenant_transaction(
             {"org": str(row.id)},
         )
         yield connection, TenantMembership(row.id, row.name, row.role)
+
+
+def member_organizations(engine: Engine, actor: UserId) -> list[TenantMembership]:
+    """Active organizations the actor is an active member of, without a tenant set.
+
+    Row security limits the rows to the actor's own memberships.
+    """
+    with engine.begin() as connection:
+        connection.execute(
+            text("SELECT set_config('sentinel.user_id', :actor, true)"),
+            {"actor": str(actor)},
+        )
+        rows = connection.execute(
+            select(Organization.id, Organization.name, Membership.role)
+            .select_from(Membership)
+            .join(Organization, Organization.id == Membership.org_id)
+            .join(User, User.id == Membership.user_id)
+            .where(
+                Membership.user_id == actor,
+                Organization.status == OrganizationStatus.ACTIVE,
+                User.status == UserStatus.ACTIVE,
+            )
+            .order_by(Organization.name, Organization.id)
+        ).all()
+    return [TenantMembership(row.id, row.name, row.role) for row in rows]
