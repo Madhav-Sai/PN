@@ -311,6 +311,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-14 — Implement evidence-grounded finding suggestions**
   - Dependency: M4-13
   - Acceptance: Claims reference valid scoped artifacts; no auto confirmation.
+  - Status: Verified, awaiting review
 
 - [ ] **M4-15 — Evaluate injection and fabricated evidence fixtures**
   - Dependency: M4-14

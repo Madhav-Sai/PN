@@ -37,6 +37,8 @@ from packages.ai.contracts import (
 )
 from packages.ai.mock import MockProvider
 from packages.ai.router import Mode, ModelRouter, Routed
+from packages.ai.suggestions import Outcome as SuggestionOutcome
+from packages.ai.suggestions import suggest
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.approvals import (
@@ -115,6 +117,7 @@ from packages.database.retrieval import (
 )
 from packages.database.roles import restricted_engine
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
+from packages.database.suggestions import evidence_context, record_suggestion
 from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.database.usage import record_usage
 from packages.domain.advisories import Basis, load_advisories
@@ -6444,3 +6447,91 @@ def test_scanrunner_results_import_end_to_end(upload_client, organizations):
         upload_client, headers, engagement, b"<nmaprun/>", "application/zip"
     )
     assert refused.status_code == 415 or refused.status_code == 422
+
+
+# --- M4-14 evidence-grounded finding suggestions ----------------------------------
+
+
+def test_model_suggestions_cite_only_scoped_evidence_and_stay_drafts(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, _, observation = finding_setup(
+        upload_client, organizations, "suggestions"
+    )
+    lead = organizations.people["lead"]
+    with as_member(organizations, "lead") as (connection, _):
+        everything = connection.execute(
+            select(ObservationRow.id, ObservationRow.asset_id).where(
+                ObservationRow.engagement_id == engagement
+            )
+        ).all()
+        context = evidence_context(
+            connection, engagement, [row.id for row in everything] + [uuid4()]
+        )
+        offered = {item.id for item in context.evidence}
+        assert UUID(observation["id"]) in offered
+        # Out-of-scope hosts and unknown IDs are never offered to the model.
+        out_of_scope = (
+            connection.execute(
+                select(ObservationRow.id)
+                .join(Asset, Asset.id == ObservationRow.asset_id)
+                .where(
+                    ObservationRow.engagement_id == engagement,
+                    Asset.canonical_identifier == "198.51.100.20",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert out_of_scope and not offered & set(out_of_scope)
+        assert len(offered) < len(everything) + 1
+
+        reply = {
+            "title": "Legacy TLS protocol versions enabled",
+            "description": "Cited evidence shows the HTTPS service.",
+            "evidence_ids": [observation["id"]],
+            "asset_ids": [asset_id],
+            "cwe": "CWE-327",
+            "cves": [],
+            "impact_type": "potential",
+            "recommendation": "Disable legacy TLS versions.",
+            "uncertainty": "high",
+            "source_ids": [],
+        }
+        result = suggest(ModelRouter(MockProvider([json.dumps(reply)])), context)
+        assert result.outcome is SuggestionOutcome.SUGGESTED
+        finding_id = record_suggestion(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=lead,
+            suggestion=result.suggestion,
+        )
+        outside_asset = connection.scalar(
+            select(ObservationRow.asset_id).where(ObservationRow.id == out_of_scope[0])
+        )
+        stale = result.suggestion.model_copy(
+            update={"evidence_ids": [out_of_scope[0]], "asset_ids": [outside_asset]}
+        )
+        with pytest.raises(ValueError), connection.begin_nested():
+            record_suggestion(
+                connection,
+                org_id=organizations.org,
+                engagement_id=engagement,
+                actor=lead,
+                suggestion=stale,
+            )
+    detail = upload_client.get(f"/v1/findings/{finding_id}", headers=plain).json()
+    assert (detail["status"], detail["origin"]) == ("candidate", "model")
+    assert [e["relation"] for e in detail["evidence"]] == ["supports"]
+
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (connection, _):
+        assert (
+            evidence_context(
+                connection, engagement, [row.id for row in everything]
+            ).evidence
+            == ()
+        )

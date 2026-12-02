@@ -761,3 +761,10 @@ Verification: `scripts/check.sh` exited 0, `scripts/check-db.sh` passed 118 and 
 - Fixture `fixtures/scanrunner/1.7.3/` (synthetic, documentation addresses, pinned SHA-256, rebuild script). Tests: `tests/test_scanrunner_parser.py`, contract test, end-to-end API import (3 assets, 3 observations, complete).
 - Commands: `scripts/check.sh` 510 passed; `scripts/check-db.sh -q` 132 passed; `scripts/check-parser-isolation.sh` PASS.
 - Limitation: verified against 1.7.3 only; NetExec tables not imported (would be a separate adapter). Next: M4-14.
+
+## M4-14 Evidence-grounded finding suggestions — Verified, awaiting review (2026-12-02)
+
+- `packages/ai/suggestions.py`: prompt `finding-suggestion.v1`; `FindingSuggestion` enforces `design/contracts/finding-draft.schema.json` exactly (strict, no extra fields such as severity or status). Accepted only if every evidence ID and source ID was offered, every asset has cited evidence, every CVE appears in cited evidence or a cited source (an injected CVE in uncited evidence is refused), and impact is not "observed". One bounded repair, then rejected; outage gives rule-only.
+- `packages/database/suggestions.py`: `evidence_context` offers only observations visible to the tenant, in the engagement and on assets in scope now; `record_suggestion` re-resolves citations under the same filters and stores an `origin=model` draft (candidate, supporting evidence links). Confirmation still requires an independent reviewer.
+- Tests: `tests/test_suggestions.py` (17), integration test (out-of-scope and unknown IDs never offered, stale out-of-scope citation refused, draft stays candidate, other tenant sees no evidence). Removing either scope filter fails the integration test.
+- Commands: `scripts/check.sh` 527 passed; `scripts/check-db.sh -q` 133 passed. One earlier full DB run showed a single failure that did not reproduce in two reruns and could not be identified from that run's output; watch for flakiness. Next: M4-15.
