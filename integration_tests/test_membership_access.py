@@ -1,7 +1,10 @@
 import hashlib
 import io
 import json
+import os
 import secrets
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -23,9 +26,11 @@ from sqlalchemy import create_engine, delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
 
+import packages.agent.coordinator as coordinator_module
 from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
 from apps.parser.sandbox import Limits, run_parser
+from packages.agent.coordinator import TracingEnabled, coordinate
 from packages.ai.contracts import (
     FinishReason,
     Message,
@@ -108,6 +113,7 @@ from packages.database.models import (
     Organization,
     OrgBudget,
     Relationship,
+    Run,
     RunTransitionRule,
     ScopeRevision,
     Service,
@@ -7754,3 +7760,185 @@ def test_model_task_proposals_are_gated_deduplicated_and_capped(
             .all()
         )
     assert sorted(outcomes) == ["denied"] * 6 + ["success"] * 2
+
+
+# --- M5-07 LangGraph coordinator and checkpoint --------------------------------
+
+
+def coordinate_run(organizations, engagement, run, **options):
+    return coordinate(
+        organizations.runtime,
+        org_id=organizations.org,
+        actor=organizations.people["lead"],
+        engagement_id=UUID(str(engagement)),
+        run_id=run,
+        **options,
+    )
+
+
+def checkpoint_dump(organizations, run):
+    """Everything stored for the run's thread, as text and bytes (admin view)."""
+    thread = f"{organizations.org}:{run}"
+    with organizations.admin.begin() as connection:
+        rows = []
+        for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+            rows += [
+                tuple(row)
+                for row in connection.execute(
+                    text(f"SELECT * FROM sentinel_graph.{table} WHERE thread_id = :t"),
+                    {"t": thread},
+                )
+            ]
+    return rows
+
+
+def test_coordinator_checkpoints_references_only_and_isolates_tenants(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "graph")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    monkeypatch.setattr("packages.agent.coordinator.BATCH", 5)
+    final = coordinate_run(organizations, engagement, run)
+    assert final["stop_reason"] == "planned" and final["phase"] == "planned"
+    assert len(final["task_ids"]) == 12 and final["scope_revision"] == 1
+    assert final["steps"] == 4  # load + three batches of at most five
+    with as_member(organizations, "lead") as (connection, _):
+        assert connection.scalar(select(Run.state).where(Run.id == run)) == "running"
+        stored = set(
+            connection.execute(select(Task.id).where(Task.run_id == run)).scalars()
+        )
+    assert {str(t) for t in stored} == set(final["task_ids"])
+    # Calling again returns the finished state without running anything.
+    assert coordinate_run(organizations, engagement, run) == final
+
+    dump = checkpoint_dump(organizations, run)
+    assert dump
+    flat = repr(dump)
+    for raw in (
+        "192.0.2.10",
+        "ExampleSSH",
+        "gateway.example.test",
+        "SYNTHETIC-FIXTURE",
+    ):
+        assert raw not in flat
+    # Another organisation sees none of the thread; the runtime role cannot do DDL.
+    with tenant_transaction(
+        organizations.runtime, organizations.foreign, organizations.unrelated
+    ) as (connection, _):
+        assert (
+            connection.scalar(text("SELECT count(*) FROM sentinel_graph.checkpoints"))
+            == 0
+        )
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                text(
+                    "INSERT INTO sentinel_graph.checkpoints "
+                    "(thread_id, checkpoint_id, checkpoint) VALUES (:t, 'x', '{}')"
+                ),
+                {"t": f"{organizations.org}:{run}"},
+            )
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(text("CREATE TABLE sentinel_graph.extra (x int)"))
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    with pytest.raises(TracingEnabled):
+        coordinate_run(organizations, engagement, new_run(organizations, engagement))
+
+
+def test_coordinator_resumes_after_a_crash_without_duplicates(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "graph-crash")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    monkeypatch.setattr("packages.agent.coordinator.BATCH", 5)
+    # The process dies outright (no exception handling, no exit hooks) in the middle
+    # of the second batch, after its tasks were inserted but before commit.
+    script = """
+import os, sys
+from uuid import UUID
+from sqlalchemy import create_engine
+import packages.agent.coordinator as c
+calls = []
+real = c.generate_review_tasks
+def crash(connection, **kwargs):
+    calls.append(1)
+    result = real(connection, **kwargs)
+    if len(calls) == 2:
+        os._exit(3)
+    return result
+c.generate_review_tasks = crash
+c.BATCH = 5
+org, actor, engagement, run = (UUID(v) for v in sys.argv[1:5])
+c.coordinate(create_engine(os.environ["PN_RUNTIME_URL"]), org_id=org, actor=actor,
+             engagement_id=engagement, run_id=run)
+"""
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(organizations.org),
+            str(organizations.people["lead"]),
+            str(engagement),
+            str(run),
+        ],
+        env={
+            **os.environ,
+            "PN_RUNTIME_URL": organizations.runtime.url.render_as_string(
+                hide_password=False
+            ),
+        },
+        capture_output=True,
+        timeout=120,
+    )
+    assert child.returncode == 3, child.stderr.decode()[-2000:]
+    with as_member(organizations, "lead") as (connection, _):
+        assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 5
+    final = coordinate_run(organizations, engagement, run)
+    assert final["stop_reason"] == "planned" and len(final["task_ids"]) == 12
+    assert final["steps"] == 4  # the crashed step left no checkpoint
+    with as_member(organizations, "lead") as (connection, _):
+        assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 12
+        started = connection.scalar(
+            select(func.count()).where(
+                LifecycleEvent.object_id == run,
+                LifecycleEvent.reason == "coordinator started",
+            )
+        )
+    assert started == 1  # `load` was not replayed
+
+
+def test_coordinator_stops_on_scope_change_and_step_limit(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "graph-scope", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+
+    monkeypatch.setattr("packages.agent.coordinator.BATCH", 1)
+    limited = coordinate_run(
+        organizations, engagement, new_run(organizations, engagement), max_steps=3
+    )
+    assert limited["stop_reason"] == "step_limit" and len(limited["task_ids"]) == 2
+
+    run = new_run(organizations, engagement)
+    real = coordinator_module.generate_review_tasks
+    monkeypatch.setattr(
+        coordinator_module,
+        "generate_review_tasks",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("paused")),
+    )
+    with pytest.raises(RuntimeError):
+        coordinate_run(organizations, engagement, run)
+    monkeypatch.setattr(coordinator_module, "generate_review_tasks", real)
+    # A new scope revision is approved while the run is interrupted.
+    assert decide(upload_client, headers, revise(2), "approval").status_code == 200
+    resumed = coordinate_run(organizations, engagement, run)
+    assert resumed["stop_reason"] == "scope_changed" and resumed["task_ids"] == []

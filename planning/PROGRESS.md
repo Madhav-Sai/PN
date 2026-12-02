@@ -953,3 +953,41 @@ A separate review agent worked on a snapshot of d6b8348 and did not edit the rep
 **Commands.** `scripts/check.sh` 551 passed; `scripts/check-db.sh -q` 145 passed.
 
 **Next.** M5-07.
+
+## M5-07 LangGraph coordinator and persistent checkpoint — Verified, awaiting review (2026-12-02)
+
+**Coordinator.** `packages/agent/coordinator.py` `coordinate(...)` starts a run's graph or resumes it.
+- `load` checks that the run is open and a scope is in force, then moves the run to running.
+- `generate` creates methodology tasks in batches of 50.
+- The graph stops with an explicit reason: `planned`, `step_limit` (25 steps), `scope_changed`, `catalog_changed`, `task_limit`, or a scope or run refusal code.
+- Each step runs in its own tenant transaction and re-checks that the scope revision in force is the one the run started with.
+- Checkpoints are written synchronously (`durability="sync"`).
+- Calling again resumes after the last completed step. A finished run returns its final state.
+
+**State.** `packages/agent/state.py` validates every checkpointed state: UUID references, the catalog hash, counters and reason codes only. Raw text, extra fields and model prose are refused.
+
+**Storage.** Migration `0040_graph_checkpoints` creates LangGraph's checkpoint tables in their own schema, so the runtime needs no DDL. Forced row security on thread `<org>:<run>` keeps each tenant to its own threads. See ADR-017.
+
+**Dependencies.**
+- LangGraph 1.2.25 and checkpoint-postgres 3.2.1 are pinned; pip-audit is clean.
+- Tracing through the bundled LangSmith client is refused at start, because it would send data off the host.
+
+**Tests.**
+- 13 unit tests for the state and the tracing guard.
+- 3 integration tests:
+  - 12 tasks are created over 4 steps, and a repeat call is a no-op.
+  - The checkpoint dump contains no addresses, banners, hostnames or scope references.
+  - Another tenant can neither read nor write the thread, and the runtime cannot create tables.
+  - A **child process killed with `os._exit`** mid-batch resumes to exactly 12 tasks, without replaying `load`.
+  - A scope revision approved while interrupted stops the run with `scope_changed`.
+  - The step limit holds.
+
+**Mutation checks.** Each of these fails a test: removing the scope recheck, switching durability to `exit`, removing the step guard, removing the state validation (with a raw field added), and opening the row-security policy.
+
+**Commands.** `scripts/check.sh` 564 passed; `scripts/check-db.sh -q` 148 passed.
+
+**Limitations.**
+- The coordinator plans; it does not yet run policy checks (M5-08), approvals (M5-09) or job handlers (M5-10).
+- The AI planner (M5-06) is not yet a graph node; adding it is part of M5-08/09 wiring.
+
+**Next.** M5-08.

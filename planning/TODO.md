@@ -352,6 +352,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M5-07 — Build LangGraph coordinator and persistent checkpoint**
   - Dependency: M5-06
   - Acceptance: State stores domain references, not raw artifacts.
+  - Status: Verified, awaiting review
 
 - [ ] **M5-08 — Integrate policy check at proposal/queue/worker boundaries**
   - Dependency: M5-07

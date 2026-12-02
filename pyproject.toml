@@ -8,6 +8,8 @@ dependencies = [
     "fastapi==0.165.0",
     "httpx2==2.17.0",
     "idna==3.20",
+    "langgraph==1.2.25",
+    "langgraph-checkpoint-postgres==3.2.1",
     "psycopg[binary]==3.3.9",
     "pyjwt[crypto]==2.15.1",
     "sqlalchemy==2.1.9",
