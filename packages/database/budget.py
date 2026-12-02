@@ -1,12 +1,20 @@
-"""Atomic model budget reservations. Concurrent callers cannot jointly overspend."""
+"""Atomic model budget reservations. Concurrent callers cannot jointly overspend.
+
+Reservations are made by the definer function `sentinel.reserve_budget` (migration
+0052), which takes the per-organization lock and checks the limit in the database;
+the API role cannot insert reservation rows itself. A reservation that expired before
+it was settled can only be released: its cost no longer counted as reserved, so
+committing it could exceed the limit.
+"""
 
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, func, insert, or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError
 
 from packages.database.models import BudgetReservation, OrgBudget
 from packages.domain.identity import OrganizationId, UserId
@@ -39,7 +47,8 @@ def budget_state(connection: Connection, org_id: OrganizationId) -> BudgetState:
         select(
             func.coalesce(
                 func.sum(BudgetReservation.actual_inr).filter(
-                    BudgetReservation.state == "committed"
+                    BudgetReservation.state == "committed",
+                    BudgetReservation.created_at >= period,
                 ),
                 0,
             ).label("committed"),
@@ -47,14 +56,12 @@ def budget_state(connection: Connection, org_id: OrganizationId) -> BudgetState:
                 func.sum(BudgetReservation.amount_inr).filter(
                     and_(
                         BudgetReservation.state == "reserved",
-                        BudgetReservation.expires_at > func.now(),
+                        BudgetReservation.expires_at > func.clock_timestamp(),
                     )
                 ),
                 0,
             ).label("reserved"),
-        ).where(
-            BudgetReservation.org_id == org_id, BudgetReservation.created_at >= period
-        )
+        ).where(BudgetReservation.org_id == org_id)
     ).one()
     return BudgetState(
         Decimal(limit or 0), Decimal(row.committed), Decimal(row.reserved)
@@ -71,32 +78,26 @@ def reserve(
     engagement_id: UUID | None = None,
     lifetime: timedelta = timedelta(minutes=10),
 ) -> UUID:
-    """Reserve before any paid call. Serialized per organization by an advisory lock."""
+    """Reserve before any paid call. The database serializes and checks the limit."""
     if amount_inr <= 0:
         raise BudgetRefused("invalid_amount")
-    connection.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"sentinel.budget:{org_id}"},
-    )
-    state = budget_state(connection, org_id)
-    if amount_inr > state.available_inr:
-        raise BudgetRefused("budget_exhausted")
-    return UUID(
-        str(
-            connection.execute(
-                insert(BudgetReservation)
-                .values(
-                    org_id=org_id,
-                    engagement_id=engagement_id,
-                    amount_inr=amount_inr,
-                    purpose=purpose,
-                    created_by=actor,
-                    expires_at=func.now() + lifetime,
-                )
-                .returning(BudgetReservation.id)
+    try:
+        with connection.begin_nested():
+            created = connection.execute(
+                text("SELECT sentinel.reserve_budget(:amount, :purpose, :eng, :life)"),
+                {
+                    "amount": amount_inr,
+                    "purpose": purpose,
+                    "eng": engagement_id,
+                    "life": int(lifetime.total_seconds()),
+                },
             ).scalar_one()
-        )
-    )
+    except DBAPIError as error:
+        for reason in ("budget_exhausted", "invalid_amount", "invalid_lifetime"):
+            if reason in str(error.orig):
+                raise BudgetRefused(reason) from None
+        raise
+    return UUID(str(created))
 
 
 def settle(
@@ -107,13 +108,23 @@ def settle(
 ) -> None:
     """Commit the actual cost (never above the reservation) or release it unused."""
     state = "released" if actual_inr is None else "committed"
-    updated = connection.execute(
-        update(BudgetReservation)
-        .where(
-            BudgetReservation.id == reservation_id,
-            or_(BudgetReservation.state == "reserved"),
-        )
-        .values(state=state, actual_inr=actual_inr)
-    ).rowcount
+    try:
+        with connection.begin_nested():
+            updated = connection.execute(
+                update(BudgetReservation)
+                .where(
+                    BudgetReservation.id == reservation_id,
+                    or_(BudgetReservation.state == "reserved"),
+                )
+                .values(state=state, actual_inr=actual_inr)
+            ).rowcount
+    except DBAPIError as error:
+        if is_expired(error):
+            raise BudgetRefused("reservation_expired") from None
+        raise
     if updated != 1:
         raise BudgetRefused("reservation_unavailable")
+
+
+def is_expired(error: DBAPIError) -> bool:
+    return "reservation_expired" in str(error.orig)

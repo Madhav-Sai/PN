@@ -22,6 +22,7 @@ from packages.ai.contracts import ModelRequest
 from packages.ai.planning import (
     EngagementState,
     prerequisite_problems,
+    safe_code,
     safe_reason,
     task_input,
 )
@@ -35,8 +36,8 @@ from packages.database.planner import (
     require_open_run,
     require_planner,
 )
-from packages.database.runs import propose_task, task_input_hash
-from packages.database.scope_authorization import authorized_scope
+from packages.database.runs import TransitionRejected, propose_task, task_input_hash
+from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.database.suggestions import evidence_context
 from packages.database.usage import record_usage
 from packages.domain.identity import EngagementId, OrganizationId, UserId
@@ -155,7 +156,10 @@ def plan_with_model(
                 else "token_limit",
             )
         return PlanResult(PlanOutcome.REFUSED, None, ("token_limit",), None)
-    scope = authorized_scope(connection, engagement_id, lock=True)
+    # Unlocked here: holding the stop and scope locks across the model call would make
+    # an emergency stop wait for the model. They are taken after it, and the scope is
+    # re-checked then.
+    scope = authorized_scope(connection, engagement_id)
     offered = evidence_context(connection, engagement_id, observation_ids)
     context = TriageContext(
         engagement_id=engagement_id,
@@ -192,7 +196,10 @@ def plan_with_model(
             outcome=Outcome.SUCCESS
             if outcome in (PlanOutcome.PROPOSED, PlanOutcome.DUPLICATE)
             else Outcome.DENIED,
-            reason=f"{outcome.value}: {', '.join(problems) or result.reason}"[:500],
+            # Problems can quote model-chosen field names: only code characters.
+            reason=safe_code(
+                f"{outcome.value}: {', '.join(problems) or result.reason}", 500
+            ),
         )
         return PlanResult(outcome, task, tuple(problems), result)
 
@@ -206,7 +213,18 @@ def plan_with_model(
     proposal = result.proposal
     # Taken after the model call so a slow model does not hold other planners; the
     # cap and duplicate checks below then see every committed proposal.
-    lock_planning(connection, engagement_id)
+    # Same lock order as the coordinator: stop and scope locks, then the planning lock.
+    try:
+        current = authorized_scope(connection, engagement_id, lock=True)
+        lock_planning(connection, engagement_id)
+        require_open_run(connection, engagement_id, run_id)
+    except ScopeDenied as denied:
+        return finish(PlanOutcome.REFUSED, [f"scope_denied:{denied.reason.value}"])
+    except TransitionRejected as rejected:
+        # The bare code (run_not_open, ...), as the database's own refusal reports it.
+        return finish(PlanOutcome.REFUSED, [rejected.reason.split(":", 1)[0]])
+    if current.revision != scope.revision:
+        return finish(PlanOutcome.REFUSED, ["scope_changed"])
     state = _state(
         connection,
         engagement_id,

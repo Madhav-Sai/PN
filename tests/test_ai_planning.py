@@ -5,7 +5,9 @@ import pytest
 from packages.ai.planning import (
     MAX_MODEL_TASKS_PER_RUN,
     EngagementState,
+    clean_text,
     prerequisite_problems,
+    safe_code,
     safe_reason,
     task_input,
 )
@@ -97,3 +99,21 @@ def test_reason_strips_control_and_bidi_characters():
     assert not any(ord(c) < 32 or 0x7F <= ord(c) < 0xA0 for c in reason)
     assert not set(reason) & {"‮", "‬", "​"}
     assert len(reason) <= 500
+
+
+def test_clean_text_strips_control_and_bidi_but_can_keep_lines():
+    hostile = "Open\x1b[2J port\u202e 22\u200b\n\nRestrict\tSSH \x07"
+    assert clean_text(hostile) == "Open [2J port 22 Restrict SSH"
+    assert clean_text(hostile, keep_newlines=True) == (
+        "Open [2J port 22\n\nRestrict SSH"
+    )
+
+
+def test_safe_code_keeps_only_code_characters():
+    assert safe_code("rejected: field 'x\n<script>' unknown") == (
+        "rejected: field ?x??script?? unknown"
+    )
+    assert safe_code("a" * 300) == "a" * 120
+    assert safe_code("scope_denied:global_stop, run_not_open") == (
+        "scope_denied:global_stop, run_not_open"
+    )

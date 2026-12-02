@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
+from packages.ai.planning import clean_text
 from packages.ai.suggestions import (
     EvidenceRef,
     FindingSuggestion,
@@ -96,9 +97,10 @@ def record_suggestion(
         row.asset_id for row in rows.values()
     }:
         raise ValueError("suggestion cites evidence that is no longer available")
-    summary = suggestion.description
+    summary = clean_text(suggestion.description, keep_newlines=True)
     if suggestion.recommendation:
-        summary = f"{summary}\n\nRecommendation: {suggestion.recommendation}"
+        recommendation = clean_text(suggestion.recommendation, keep_newlines=True)
+        summary = f"{summary}\n\nRecommendation: {recommendation}"
     if suggestion.cves:
         summary = f"{summary}\n\nReferenced: {', '.join(suggestion.cves)}"
     return draft_finding(
@@ -107,9 +109,9 @@ def record_suggestion(
         engagement_id=engagement_id,
         actor=actor,
         origin="model",
-        title=suggestion.title,
+        title=clean_text(suggestion.title)[:200] or "Model suggestion",
         category="model_suggestion",
-        summary=summary.strip()[:6000] or suggestion.title,
+        summary=summary.strip()[:6000] or clean_text(suggestion.title),
         instances=[InstanceInput(asset_id) for asset_id in suggestion.asset_ids],
         evidence=[
             EvidenceInput(

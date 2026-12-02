@@ -101,6 +101,10 @@ def test_repair_is_bounded_and_outage_is_rule_only():
     bad = json.dumps(answer(impact_type="observed"))
     provider = MockProvider([bad, json.dumps(answer())])
     assert suggest(ModelRouter(provider), CONTEXT).attempts == 2
+    repair = provider.requests[1].messages
+    # Problems quote model-chosen text, so they are untrusted like the answer itself.
+    assert repair[-1].content.startswith("Problems:") and repair[-1].untrusted
+    assert repair[-2].untrusted and not repair[0].untrusted
     provider = MockProvider([bad] * 5)
     result = suggest(ModelRouter(provider), CONTEXT)
     assert result.outcome is Outcome.REJECTED

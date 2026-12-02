@@ -5474,6 +5474,16 @@ def set_budget(organizations, limit):
             text("ALTER TABLE sentinel.budget_reservations DISABLE TRIGGER USER")
         )
         connection.execute(
+            text("ALTER TABLE sentinel.model_usage DISABLE TRIGGER USER")
+        )
+        connection.execute(
+            delete(ModelUsage).where(
+                ModelUsage.org_id == organizations.org,
+                ModelUsage.reservation_id.is_not(None),
+            )
+        )
+        connection.execute(text("ALTER TABLE sentinel.model_usage ENABLE TRIGGER USER"))
+        connection.execute(
             delete(BudgetReservation).where(
                 BudgetReservation.org_id == organizations.org
             )
@@ -7199,6 +7209,44 @@ def lease_error(engine, call):
         with engine.begin() as connection:
             call(connection)
     return str(error.value.orig).split("\n")[0]
+
+
+def test_a_disabled_worker_is_refused_at_every_lease_call(organizations, workers):
+    engagement = plain_engagement(organizations, "disabled-worker")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="d"
+        )
+        held, _ = queued_task(connection, organizations, engagement, run, "held")
+        other, _ = queued_task(connection, organizations, engagement, run, "other")
+    alpha = workers["alpha"]
+    with alpha.begin() as connection:
+        lease = leases.acquire(connection, held, ttl=60)
+
+    def disable(flag):
+        with organizations.admin.begin() as connection:
+            connection.execute(
+                update(Worker)
+                .where(Worker.login == "pn_test_worker_alpha")
+                .values(disabled=flag)
+            )
+
+    disable(True)
+    try:
+        for call in (
+            lambda c: leases.acquire(c, other),
+            lambda c: leases.leased_task(c, lease),
+            lambda c: leases.heartbeat(c, lease),
+            lambda c: leases.finish(c, lease, "failed_final", "disabled"),
+        ):
+            assert "unregistered_worker" in lease_error(alpha, call)
+    finally:
+        disable(False)
+    # Re-enabled, the same worker still holds its lease and can finish it.
+    with alpha.begin() as connection:
+        leases.heartbeat(connection, lease, ttl=60)
+        leases.finish(connection, lease, "failed_final", "done")
 
 
 def test_worker_leases_are_single_fenced_and_recoverable(organizations, workers):
@@ -9399,6 +9447,87 @@ def test_model_planning_stops_at_the_runs_token_budget(
     assert len(provider.requests) == calls  # the model was not called
 
 
+def test_a_slow_model_never_delays_a_global_stop_and_planning_rechecks_after(
+    upload_client, organizations, artifact_store
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, "slow-model", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    assert decide(upload_client, headers, revise(1), "approval").status_code == 200
+    xml = uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    assert run_import(upload_client, headers, xml, "nmap_xml").status_code == 200
+    with organizations.admin.begin() as connection:
+        evidence = connection.execute(
+            select(ObservationRow.id, ObservationRow.asset_id)
+            .join(Asset, Asset.id == ObservationRow.asset_id)
+            .where(
+                ObservationRow.engagement_id == engagement,
+                Asset.canonical_identifier == "192.0.2.10",
+            )
+            .limit(1)
+        ).one()
+    run = new_run(organizations, engagement)
+    calling = threading.Event()
+    release = threading.Event()
+
+    class SlowProvider(MockProvider):
+        def complete(self, request):
+            calling.set()
+            assert release.wait(10)
+            return super().complete(request)
+
+    reply = {
+        "task_type": "review_configuration_evidence",
+        "engagement_id": str(engagement),
+        "scope_revision": 1,
+        "asset_ids": [str(evidence.asset_id)],
+        "evidence_ids": [str(evidence.id)],
+        "summary": "Review the service banner.",
+        "uncertainty": "medium",
+    }
+    results = []
+
+    def plan():
+        with as_member(organizations, "lead") as (connection, _):
+            results.append(
+                plan_with_model(
+                    connection,
+                    ModelRouter(SlowProvider([json.dumps(reply)])),
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    run_id=run,
+                    actor=organizations.people["lead"],
+                    observation_ids=[evidence.id],
+                )
+            )
+
+    planner = threading.Thread(target=plan)
+    planner.start()
+    try:
+        assert calling.wait(10)
+        stopped_at = time.monotonic()
+        with organizations.admin.begin() as connection:
+            set_global_stop(connection, stopped=True, operator="op", reason="drill")
+        # The stop commits while the model is still answering.
+        assert time.monotonic() - stopped_at < 3
+        release.set()
+        planner.join(10)
+        assert not planner.is_alive()
+    finally:
+        release.set()
+        with organizations.admin.begin() as connection:
+            set_global_stop(connection, stopped=False, operator="op", reason="done")
+    (result,) = results
+    assert result.outcome is PlanOutcome.REFUSED and result.task_id is None
+    assert result.problems == ("scope_denied:global_stop",)
+    with as_member(organizations, "lead") as (connection, _):
+        assert (
+            connection.scalar(select(func.count()).where(ModelUsage.run_id == run)) == 1
+        )  # the call was still accounted
+        assert not connection.scalar(select(func.count()).where(Task.run_id == run))
+
+
 # --- M5-13 cancellation and emergency stop ----------------------------------------
 
 
@@ -10267,3 +10396,45 @@ def test_a_task_insert_racing_a_halt_is_refused(
     assert "run_not_open" in outcome["result"]
     with organizations.admin.begin() as connection:
         assert connection.scalar(select(func.count()).where(Task.run_id == run)) == 0
+
+
+# --- Review 5 fixes ----------------------------------------------------------------
+
+
+def test_budget_reservations_go_through_the_database_and_never_settle_late(
+    organizations,
+):
+    set_budget(organizations, Decimal("1.00"))
+    late = reserve_as_lead(organizations, "1.00", lifetime=timedelta(seconds=1))
+    time.sleep(1.5)
+    # The expired reservation no longer counts, so a new one fits...
+    fresh = reserve_as_lead(organizations, "1.00")
+    with as_member(organizations, "lead") as (connection, _):
+        # ...and the late one can only be released, never committed.
+        with pytest.raises(BudgetRefused, match="reservation_expired"):
+            settle(connection, reservation_id=late, actual_inr=Decimal("1.00"))
+        settle(connection, reservation_id=late, actual_inr=None)
+        settle(connection, reservation_id=fresh, actual_inr=Decimal("1.00"))
+        state = budget_state(connection, organizations.org)
+    assert state.committed_inr == Decimal("1.00") and state.available_inr == 0
+    # The API role cannot write a reservation row past the limit itself.
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                insert(BudgetReservation).values(
+                    id=uuid4(),
+                    org_id=organizations.org,
+                    amount_inr=Decimal("500.00"),
+                    purpose="model:triage",
+                    created_by=organizations.people["lead"],
+                    expires_at=func.now() + timedelta(minutes=5),
+                )
+            )
+        with pytest.raises(BudgetRefused, match="budget_exhausted"):
+            reserve(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                amount_inr=Decimal("0.01"),
+                purpose="model:triage",
+            )

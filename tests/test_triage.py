@@ -99,9 +99,7 @@ def test_one_bounded_repair_then_rejection():
     assert (
         repair.messages[-2].untrusted and "run_exploit" in repair.messages[-2].content
     )
-    assert (
-        not repair.messages[-1].untrusted and "task_type" in repair.messages[-1].content
-    )
+    assert repair.messages[-1].untrusted and "task_type" in repair.messages[-1].content
 
     provider = MockProvider([bad, "Sure! Here is the JSON: {", bad, bad])
     result = triage(ModelRouter(provider), CONTEXT)

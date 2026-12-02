@@ -70,6 +70,23 @@ def task_input(proposal: TaskProposal) -> dict[str, object]:
     }
 
 
+def clean_text(value: str, *, keep_newlines: bool = False) -> str:
+    """Untrusted (model) text for analysts: control and bidi characters removed."""
+    kept = "\t\n" if keep_newlines else "\t"
+    text = "".join(
+        " " if unicodedata.category(char) in ("Cc", "Cf") and char not in kept else char
+        for char in _BIDI.sub("", value)
+    )
+    if keep_newlines:
+        return "\n".join(" ".join(line.split()) for line in text.split("\n")).strip()
+    return " ".join(text.split())
+
+
+def safe_code(value: str, limit: int = 120) -> str:
+    """A problem description for audit and reasons: plain code characters only."""
+    return re.sub(r"[^A-Za-z0-9_:.,= -]", "?", value)[:limit]
+
+
 def safe_reason(proposal: TaskProposal) -> str:
     """Model text shown to analysts: control and bidi characters removed, bounded."""
     text = "".join(

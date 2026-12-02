@@ -210,8 +210,10 @@ def repair_request(
                     untrusted=True,
                     content="Your previous answer was rejected:\n" + answer[:4_000],
                 ),
+                # Problems can quote model-chosen text (field names, IDs): untrusted.
                 Message(
                     role=Role.USER,
+                    untrusted=True,
                     content="Problems:\n- "
                     + "\n- ".join(problems[:20])
                     + "\nReturn one corrected JSON object only.",
