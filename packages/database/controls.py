@@ -16,6 +16,14 @@ from packages.database.connection import database_url
 from packages.database.models import GlobalControl
 
 GLOBAL_LOCK = "sentinel.global-stop"
+# Same statement as sentinel.redispatch_queued (migration 0050), for every tenant.
+REDISPATCH_ALL = """
+    UPDATE sentinel.job_outbox AS o
+    SET dispatched_at = NULL
+    FROM sentinel.tasks AS t
+    WHERE o.task_id = t.id AND o.task_version = t.version
+      AND t.state = 'queued' AND o.dispatched_at IS NOT NULL
+"""
 
 
 def hold_global_stop_shared(connection: Connection) -> None:
@@ -48,6 +56,9 @@ def set_global_stop(
         .where(GlobalControl.id == 1)
         .values(stopped=stopped, changed_by=operator.strip(), reason=reason.strip())
     )
+    if not stopped:
+        # Intents dispatched during the stop were refused a lease; dispatch them again.
+        connection.execute(text(REDISPATCH_ALL))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -49,9 +49,10 @@ class RetryReport:
     requeued: list[UUID] = field(default_factory=list)
     dead_lettered: list[UUID] = field(default_factory=list)
     waiting: list[UUID] = field(default_factory=list)
-    refused: list[UUID] = field(
-        default_factory=list
-    )  # the policy said no: failed_final
+    # The queue-boundary policy said no: the task is now failed_final.
+    refused: list[UUID] = field(default_factory=list)
+    # The requeue could not happen now (e.g. the run is paused): still failed_retryable.
+    deferred: list[UUID] = field(default_factory=list)
 
 
 def _dead_letter(
@@ -155,7 +156,7 @@ def retry_failed(
                         task_id=row.id,
                     )
             except TransitionRejected:
-                report.refused.append(row.id)
+                report.deferred.append(row.id)
                 continue
             if decision.state is TaskState.QUEUED:
                 report.requeued.append(row.id)

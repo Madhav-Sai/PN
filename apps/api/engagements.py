@@ -17,6 +17,7 @@ from packages.database.audit import record_event
 from packages.database.controls import global_stop_active
 from packages.database.inventory import reclassify_assets
 from packages.database.models import Engagement, ScopeRevision
+from packages.database.run_control import redispatch_queued
 from packages.domain.identity import (
     AssessmentType,
     EngagementId,
@@ -286,6 +287,9 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 .one()
             )
             reclassify_assets(connection, engagement_id)
+            # Intents dispatched during the stop were refused; dispatch them again so
+            # each queued task is leased or (scope revoked above) moved to blocked.
+            redispatch_queued(connection, engagement_id)
             record_event(
                 connection,
                 org_id=access.org_id,

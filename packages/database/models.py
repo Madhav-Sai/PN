@@ -1055,6 +1055,11 @@ class ModelUsage(Base):
             "run_id",
             postgresql_where="run_id IS NOT NULL",
         ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "run_id"],
+            ["sentinel.runs.org_id", "sentinel.runs.engagement_id", "sentinel.runs.id"],
+            name="fk_model_usage_run",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
@@ -1078,7 +1083,7 @@ class ModelUsage(Base):
         Uuid(), ForeignKey("sentinel.budget_reservations.id")
     )
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
-    run_id: Mapped[UUID | None] = mapped_column(Uuid(), ForeignKey("sentinel.runs.id"))
+    run_id: Mapped[UUID | None] = mapped_column(Uuid())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

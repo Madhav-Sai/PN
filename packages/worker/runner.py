@@ -78,7 +78,9 @@ def process(engine: Engine, task_id: UUID, ttl: int = leases.DEFAULT_TTL) -> Pro
         try:
             with engine.begin() as connection:
                 status = leases.submit_result(connection, lease, result, reason)
-        except OperationalError:
+        except OperationalError as error:
+            if _sqlstate(error) == HALTED:
+                raise  # refused (lease lost or halted), not an uncertain delivery
             # Outcome unknown (for example the connection dropped around the commit):
             # re-send once; 'duplicate' means the first attempt was stored.
             with engine.begin() as connection:

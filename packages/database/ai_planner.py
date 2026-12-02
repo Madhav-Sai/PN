@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError
 
@@ -44,6 +44,7 @@ from packages.domain.runs import TERMINAL_TASK_STATES
 
 MAX_RUN_MODEL_TOKENS = 50_000
 JOB_LIMIT = "run_job_limit"
+RUN_NOT_OPEN = "run_not_open"
 
 
 class PlanOutcome(StrEnum):
@@ -133,17 +134,26 @@ def plan_with_model(
 ) -> PlanResult:
     require_planner(connection, org_id, actor)
     require_open_run(connection, engagement_id, run_id)
+    # One model planner per run at a time, so the budget check below cannot be passed
+    # by two callers at once (overshoot is at most one call's repairs).
+    connection.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"sentinel.run-tokens:{run_id}"},
+    )
     if run_tokens(connection, run_id) >= max_tokens:
-        record_event(
-            connection,
-            org_id=org_id,
-            actor=actor,
-            action="run.model_proposal",
-            object_type="run",
-            object_id=run_id,
-            outcome=Outcome.DENIED,
-            reason="refused: token_limit",
-        )
+        for action in ("run.model_proposal", "run.limit_reached"):
+            record_event(
+                connection,
+                org_id=org_id,
+                actor=actor,
+                action=action,
+                object_type="run",
+                object_id=run_id,
+                outcome=Outcome.DENIED,
+                reason="refused: token_limit"
+                if action == "run.model_proposal"
+                else "token_limit",
+            )
         return PlanResult(PlanOutcome.REFUSED, None, ("token_limit",), None)
     scope = authorized_scope(connection, engagement_id, lock=True)
     offered = evidence_context(connection, engagement_id, observation_ids)
@@ -224,7 +234,11 @@ def plan_with_model(
                 reason=safe_reason(proposal),
             )
     except DBAPIError as error:
-        if not is_job_limit(error):
-            raise
-        return finish(PlanOutcome.REFUSED, ["job_limit"])
+        # Refused, not failed: the transaction commits, keeping the usage rows of the
+        # model calls already made.
+        if is_job_limit(error):
+            return finish(PlanOutcome.REFUSED, ["job_limit"])
+        if RUN_NOT_OPEN in str(error.orig):
+            return finish(PlanOutcome.REFUSED, ["run_not_open"])
+        raise
     return finish(PlanOutcome.PROPOSED, [], task)

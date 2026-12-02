@@ -9758,6 +9758,8 @@ def test_run_events_are_delivered_in_commit_order_without_gaps(
     engagement, _ = checks_engagement(upload_client, organizations, "events-order")
     run = new_run(organizations, engagement)
     with as_member(organizations, "lead") as (connection, _):
+        late = propose(connection, organizations, engagement, run, {"note": "late"})
+    with as_member(organizations, "lead") as (connection, _):
         seen = run_events(connection, run)
     cursor = seen[-1].cursor
     # The first writer takes its event id, then a second writer commits first.
@@ -9773,19 +9775,18 @@ def test_run_events_are_delivered_in_commit_order_without_gaps(
                 {"u": str(organizations.people["lead"])},
             )
             early = propose(slow, organizations, engagement, run, {"note": "slow"})
-            # A run transition that takes neither the run's task lock nor the
+            # A task transition: it takes neither the run's locks nor the
             # organization's audit-chain lock, so it commits while `slow` is open.
             with organizations.admin.begin() as connection:
                 connection.execute(
-                    update(Run)
-                    .where(Run.id == run)
+                    update(Task)
+                    .where(Task.id == late)
                     .values(
                         state="cancelled",
                         state_reason="operator cancelled",
-                        version=Run.version + 1,
+                        version=Task.version + 1,
                     )
                 )
-            late = run
             with as_member(organizations, "lead") as (connection, _):
                 # The committed later event is held back while the earlier
                 # transaction is still open, so the cursor cannot pass it.
@@ -9796,6 +9797,209 @@ def test_run_events_are_delivered_in_commit_order_without_gaps(
         after = run_events(connection, run, cursor)
     assert [(event.object_id, event.to_state) for event in after] == [
         (early, "proposed"),
-        (late, "cancelled"),
+        (late, "cancelled"),  # committed first, delivered second
     ]
     assert after[0].cursor.id < after[1].cursor.id
+
+
+# --- Review 4 fixes ----------------------------------------------------------------
+
+
+def queued_tasks(organizations, run):
+    with as_member(organizations, "lead") as (connection, _):
+        return list(
+            connection.execute(
+                select(Task.id).where(Task.run_id == run, Task.state == "queued")
+            ).scalars()
+        )
+
+
+def test_tasks_dispatched_while_halted_are_dispatched_again_on_resume(
+    upload_client, organizations, artifact_store, workers
+):
+    from packages.database.run_control import pause_run, resume_run
+
+    engagement, plain = checks_engagement(upload_client, organizations, "redispatch")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    waiting = queued_tasks(organizations, run)
+    assert waiting
+    alpha = workers["alpha"]
+
+    def drain_all():
+        outcomes = {}
+        for _ in range(20):
+            batch = worker_runner.drain(alpha, 100)
+            if not batch and not pending():
+                break
+            outcomes.update(batch)
+        return outcomes
+
+    def pending():
+        with organizations.admin.begin() as connection:
+            return connection.scalar(
+                select(func.count()).where(
+                    JobOutbox.run_id == run, JobOutbox.dispatched_at.is_(None)
+                )
+            )
+
+    with as_member(organizations, "lead") as (connection, _):
+        pause_run(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            run_id=run,
+            reason="analyst paused",
+        )
+    drain_all()  # every lease is refused while paused; the intents are used up
+    assert pending() == 0 and set(queued_tasks(organizations, run)) == set(waiting)
+    # Only a lead may re-dispatch, and only through the definer function.
+    with as_member(organizations, "reviewer") as (connection, _):
+        with pytest.raises(DBAPIError, match="permission_denied"):
+            connection.execute(
+                text("SELECT sentinel.redispatch_queued(:e, :r)"),
+                {"e": str(engagement), "r": str(run)},
+            )
+    with pytest.raises(DBAPIError, match="dispatched once"):
+        with alpha.begin() as connection:
+            connection.execute(
+                update(JobOutbox)
+                .where(JobOutbox.run_id == run)
+                .values(dispatched_at=None)
+            )
+    with as_member(organizations, "lead") as (connection, member):
+        resumed = resume_run(
+            connection,
+            org_id=organizations.org,
+            actor=organizations.people["lead"],
+            role=member.role,
+            run_id=run,
+            reason="analyst resumed",
+        )
+    assert resumed.redispatched == len(waiting)
+    outcomes = drain_all()
+    assert {outcomes[task] for task in waiting} == {worker_runner.Processed.STORED}
+    assert queued_tasks(organizations, run) == []
+
+
+def test_global_resume_dispatches_refused_intents_again(
+    upload_client, organizations, artifact_store, workers
+):
+    engagement, plain = checks_engagement(upload_client, organizations, "redispatch-g")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    waiting = queued_tasks(organizations, run)
+    assert waiting
+    alpha = workers["alpha"]
+    with organizations.admin.begin() as connection:
+        set_global_stop(connection, stopped=True, operator="op", reason="drill")
+    try:
+        for _ in range(10):
+            if not worker_runner.drain(alpha, 100):
+                break
+    finally:
+        with organizations.admin.begin() as connection:
+            set_global_stop(connection, stopped=False, operator="op", reason="done")
+    assert set(queued_tasks(organizations, run)) == set(waiting)
+    outcomes = {}
+    for _ in range(10):
+        batch = worker_runner.drain(alpha, 100)
+        if not batch:
+            break
+        outcomes.update(batch)
+    assert {outcomes[task] for task in waiting} == {worker_runner.Processed.STORED}
+
+
+def test_model_usage_survives_a_run_halted_during_planning(
+    upload_client, organizations, artifact_store
+):
+    engagement, _ = checks_engagement(upload_client, organizations, "usage-halt")
+    with organizations.admin.begin() as connection:
+        observations = list(
+            connection.execute(
+                select(ObservationRow.id).where(
+                    ObservationRow.engagement_id == engagement
+                )
+            ).scalars()
+        )
+        inside = connection.execute(
+            select(ObservationRow.id, ObservationRow.asset_id)
+            .join(Asset, Asset.id == ObservationRow.asset_id)
+            .where(
+                ObservationRow.engagement_id == engagement,
+                Asset.canonical_identifier == "192.0.2.10",
+            )
+            .limit(1)
+        ).one()
+    run = new_run(organizations, engagement)
+    reply = json.dumps(
+        {
+            "task_type": "review_configuration_evidence",
+            "engagement_id": str(engagement),
+            "scope_revision": 1,
+            "asset_ids": [str(inside.asset_id)],
+            "evidence_ids": [str(inside.id)],
+            "summary": "Review the service banner.",
+            "uncertainty": "medium",
+        }
+    )
+
+    class HaltingProvider(MockProvider):
+        def complete(self, request):
+            response = super().complete(request)
+            # Another session cancels the run while the model is answering.
+            with organizations.admin.begin() as connection:
+                connection.execute(
+                    update(Run)
+                    .where(Run.id == run)
+                    .values(
+                        state="cancelled",
+                        state_reason="operator cancelled",
+                        version=Run.version + 1,
+                    )
+                )
+            return response
+
+    with as_member(organizations, "lead") as (connection, _):
+        result = plan_with_model(
+            connection,
+            ModelRouter(HaltingProvider([reply])),
+            org_id=organizations.org,
+            engagement_id=engagement,
+            run_id=run,
+            actor=organizations.people["lead"],
+            observation_ids=observations,
+        )
+    assert result.outcome is PlanOutcome.REFUSED
+    assert result.problems == ("run_not_open",)
+    with organizations.admin.begin() as connection:
+        spent = connection.scalar(
+            select(func.sum(ModelUsage.input_tokens + ModelUsage.output_tokens)).where(
+                ModelUsage.run_id == run
+            )
+        )
+        tasks = connection.scalar(select(func.count()).where(Task.run_id == run))
+    assert spent and spent > 0 and tasks == 0
+
+
+def test_run_scope_binding_is_write_once(upload_client, organizations, artifact_store):
+    engagement, plain = checks_engagement(upload_client, organizations, "scope-once")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    with organizations.admin.begin() as connection:
+        assert connection.scalar(select(Run.scope_revision).where(Run.id == run)) == 1
+        with pytest.raises(DBAPIError, match="write-once"):
+            with connection.begin_nested():
+                connection.execute(
+                    update(Run)
+                    .where(Run.id == run)
+                    .values(
+                        state="paused",
+                        state_reason="rebind",
+                        scope_revision=2,
+                        version=Run.version + 1,
+                    )
+                )

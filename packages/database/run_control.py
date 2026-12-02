@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.engine import Connection, Row
 
 from packages.database.audit import Outcome, record_event
@@ -49,7 +49,20 @@ LIVE = (
 class Resumed:
     run_version: int
     queued: list[UUID] = field(default_factory=list)
+    redispatched: int = 0
     not_queued: dict[UUID, str] = field(default_factory=dict)
+
+
+def redispatch_queued(
+    connection: Connection, engagement_id: EngagementUUID, run_id: UUID | None = None
+) -> int:
+    """Reset dispatch on the current intent of every queued task (lead only)."""
+    return int(
+        connection.execute(
+            text("SELECT sentinel.redispatch_queued(:engagement, :run)"),
+            {"engagement": engagement_id, "run": run_id},
+        ).scalar_one()
+    )
 
 
 def _locked_run(connection: Connection, run_id: UUID, state: RunState) -> Row[Any]:
@@ -143,6 +156,10 @@ def resume_run(
         expected_version=run.version,
     )
     report = Resumed(version)
+    # Queued tasks whose intent was dispatched while paused get a fresh dispatch.
+    report.redispatched = redispatch_queued(
+        connection, EngagementUUID(run.engagement_id), run_id
+    )
     awaiting = connection.execute(
         select(Task.id)
         .where(Task.run_id == run_id, Task.state == TaskState.AWAITING_APPROVAL)

@@ -1384,3 +1384,46 @@ The reviewer reproduced `scripts/check.sh` (578 passed) and `scripts/check-db.sh
 9. `leased_evidence` ignores analyst scope overrides.
 10. M4-12 notes.
 11. The single-column FK on `model_usage.run_id` lets a tenant probe whether another tenant's run exists.
+
+## Review 4 fixes — Verified, awaiting re-review (2026-12-02)
+
+**Migration 0050** plus code changes:
+
+**1. Token usage survives a run halted mid-planning.** A `run_not_open` refusal at `propose_task` now finishes REFUSED (`run_not_open`). The transaction commits, so the usage rows of model calls already made are kept.
+
+**2. Token budget serialised per run.** `pg_advisory_xact_lock('sentinel.run-tokens:<run>')` is taken before the check. Overshoot is at most one call's repairs. A token-exhausted run now also emits `run.limit_reached` (`token_limit`).
+
+**3. No stranded queued tasks.** Resume re-dispatches the current outbox intent of every still-queued task:
+- run resume (`resume_run`);
+- engagement resume (API);
+- the operator's global resume.
+
+The API path uses definer `sentinel.redispatch_queued(engagement, run)`, which requires a lead membership. `protect_job_outbox` lets only the table owner or a superuser reset `dispatched_at`; a worker trying to reset it is refused.
+
+**4. `runs.scope_revision` is write-once** (trigger `run_scope_once`).
+
+**5. Insert/halt race closed.** `guard_run_open` takes the run row FOR SHARE when a task is inserted. A propose racing `halt_run` either commits before the halt's task sweep or is refused. As a result, run state changes wait for in-flight task inserts.
+
+**6. Composite FK on usage.** `model_usage.run_id` now has a composite FK on (org_id, engagement_id, run_id), with a check that run usage names its engagement. A tenant can no longer probe whether another tenant's run exists.
+
+**7. Worker re-send.** The worker no longer re-sends a result on SQLSTATE 55000 (`lease_lost`/halted); only a genuinely uncertain delivery is retried.
+
+**8. Retry report.** `RetryReport.deferred` is now separate from `refused`.
+
+**Tests.**
+- pause → drain → resume → drain reaches `evidence_collected`; a reviewer cannot redispatch; a worker cannot reset an intent;
+- the same after a global stop;
+- usage survives a run cancelled during the model call;
+- the scope binding cannot be rewritten.
+
+The commit-order event test now uses a task transition as its late writer, because the new FOR SHARE lock correctly blocks run updates behind an open task insert.
+
+**Mutation checks.** 6 of 6 detected: run redispatch, global redispatch, `run_not_open` catch, write-once trigger, lead check, owner-only reset.
+
+**Not addressed** (minor, scheduled):
+- 5: the review-3 tests do not reach the new clauses;
+- 6a: the 42501 path is unreachable;
+- 9: `leased_evidence` ignores analyst scope overrides;
+- 10: M4-12 notes.
+
+**Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 174 passed.
