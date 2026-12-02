@@ -71,6 +71,21 @@ def test_same_results_without_the_top_folder_parse_identically():
     assert flat["complete"] is nested["complete"] is True
 
 
+def test_finder_zips_with_macos_metadata_parse_like_plain_ones():
+    contents = files()
+    forks = {f"__MACOSX/results/._{name}": b"\x00\x05\x16\x07" for name in contents}
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in contents.items():
+            archive.writestr(f"results/{name}", data)
+        for name, data in forks.items():
+            archive.writestr(name, data)
+    finder = scanrunner.parse(buffer.getvalue())
+    plain = scanrunner.parse(bundle(contents))
+    assert finder["observations"] == plain["observations"]
+    assert finder["complete"] is True
+
+
 @pytest.mark.parametrize(
     "changes",
     [

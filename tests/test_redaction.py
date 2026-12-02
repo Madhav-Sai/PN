@@ -236,3 +236,87 @@ def test_unterminated_private_key_headers_stay_fast():
     closed = redact_text("x\n" + PEM + "\ny\n")
     assert KEY_BODY not in closed.text and "[REDACTED:private_key]" in closed.text
     assert [(h.kind, h.line) for h in closed.hits] == [("private_key", 2)]
+
+
+SNMP_AUTH = filler("snmp-auth", 14, MIXED)
+SNMP_PRIV = filler("snmp-priv", 14, MIXED)
+TYPE7 = filler("type7", 12, "0123456789ABCDEF")
+PHRASE = " ".join(filler(f"word{i}", 7, MIXED.lower()) for i in range(4))
+GOOGLE = "AI" + "za" + filler("google", 35, URLSAFE)
+STRIPE = "sk" + "_live_" + filler("stripe", 24, MIXED)
+HEX16 = filler("chal", 16, "0123456789abcdef")
+HEX32 = filler("resp", 32, "0123456789abcdef")
+PGP = (
+    "-----BEGIN PGP "
+    + "PRIVATE KEY BLOCK-----\n"
+    + KEY_BODY
+    + "\n-----END PGP "
+    + "PRIVATE KEY BLOCK-----"
+)
+
+
+@pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        (f"line vty 0 4\n password 7 {TYPE7}", TYPE7),
+        (f"line con 0\n password 0 {PASSWORD}", PASSWORD),
+        (f"curl -u admin:{PASSWORD} https://192.0.2.10/", PASSWORD),
+        (f"curl --user 'admin:{PASSWORD}' https://192.0.2.10/", PASSWORD),
+        (f"psexec \\\\192.0.2.10 -u admin -p {PASSWORD} cmd", PASSWORD),
+        (f"sqlcmd -S 192.0.2.10 -U sa -P {PASSWORD}", PASSWORD),
+        (f"net use \\\\192.0.2.10\\c$ /user:CORP\\admin {PASSWORD}", PASSWORD),
+        (f"net use Z: \\\\192.0.2.10\\c$ {PASSWORD} /user:CORP\\admin", PASSWORD),
+        (f"snmp-server user u g v3 auth sha {SNMP_AUTH} priv aes 128 x", SNMP_AUTH),
+        (f"snmp-server user u g v3 auth sha x priv aes 128 {SNMP_PRIV}", SNMP_PRIV),
+        (f"password: {PHRASE}", PHRASE.split()[-1]),
+        ("password: abc", "abc"),
+        (f"password={PASSWORD[:4]}&{PASSWORD[4:]}", PASSWORD[4:]),
+        (f"db_password={PASSWORD[:4]}<{PASSWORD[4:]}>", PASSWORD[4:]),
+        (f"password=[{PASSWORD}]", PASSWORD),
+        (f'password="[REDACTED:x] {PASSWORD}"', PASSWORD),
+        (f"<password>[REDACTED:x] {PASSWORD}</password>", PASSWORD),
+        (f"$krb5tgs$23$*svc$CORP$cifs/host*${HEX32}${HEX32}", HEX32),
+        (f"$krb5asrep$23$user@CORP:{HEX32}${HEX32}", HEX32),
+        (f"admin::CORP:{HEX16}:{HEX32.upper()}:{HEX32}", HEX32),
+        (PGP, KEY_BODY),
+        (f"maps key {GOOGLE}", GOOGLE),
+        (f"billing {STRIPE}", STRIPE),
+    ],
+)
+def test_sixth_review_formats_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, line
+
+
+def test_a_secret_keyword_no_rule_understood_is_flagged():
+    result = redact_text("the password is in the vault\nnothing here\n")
+    assert result.ambiguous
+    assert [(h.kind, h.line) for h in result.hits] == [("unmasked_secret_keyword", 1)]
+    # A masked line is not flagged again, and our own exact mask is left alone.
+    masked = redact_text("password: [REDACTED:assigned_secret]\n")
+    assert masked.hits == () and not masked.ambiguous
+
+
+def test_masking_keeps_the_rest_of_a_json_line():
+    result = redact_text(f'{{"password": "{PASSWORD}", "user": "alice"}}\n')
+    assert (
+        result.text == '{"password": "[REDACTED:assigned_secret]", "user": "alice"}\n'
+    )
+
+
+def test_too_large_content_is_not_redacted_inline():
+    from packages.domain.redaction import MAX_REDACTION_BYTES
+
+    result = redact(b"a" * (MAX_REDACTION_BYTES + 1), "text/plain")
+    assert result.text is None and result.report()["unsupported"] == "too_large"
+
+
+def test_the_version_changes_with_any_rule_change():
+    """Cached redactions are keyed by version: a rule fix must not keep serving them."""
+    from pathlib import Path
+
+    import packages.domain.redaction as module
+
+    source = Path(module.__file__).read_bytes()
+    assert module.VERSION == "r-" + hashlib.sha256(source).hexdigest()[:16]
+    assert len(module.VERSION) <= 32  # artifact_derivatives.tool_version

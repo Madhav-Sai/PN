@@ -519,10 +519,12 @@ def review_finding(
     """Record a reviewer decision. The database enforces who, why and on what evidence."""
     if len(reason.strip()) < 10:
         raise ReviewRejected("reason_required")
+    # Locked, so a concurrent edit or evidence change is waited for and then seen as a
+    # stale revision instead of failing the update with a serialization error.
     current = connection.execute(
-        select(Finding.revision, Finding.status, Finding.created_by).where(
-            Finding.id == finding_id
-        )
+        select(Finding.revision, Finding.status, Finding.created_by)
+        .where(Finding.id == finding_id)
+        .with_for_update()
     ).one_or_none()
     if current is None:
         raise ReviewRejected("finding_unavailable")
@@ -575,7 +577,9 @@ def edit_finding(
     if not changes or set(changes) - allowed:
         raise ReviewRejected("invalid_changes")
     current = connection.execute(
-        select(Finding.revision, Finding.status).where(Finding.id == finding_id)
+        select(Finding.revision, Finding.status)
+        .where(Finding.id == finding_id)
+        .with_for_update()
     ).one_or_none()
     if current is None:
         raise ReviewRejected("finding_unavailable")

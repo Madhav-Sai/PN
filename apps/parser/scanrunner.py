@@ -121,6 +121,8 @@ def _entries(archive: zipfile.ZipFile) -> list[tuple[int, str, zipfile.ZipInfo]]
             raise _fail("unsafe_path", index)
         if not info.is_dir():
             paths.append((index, parts, info))
+    # macOS Finder adds resource forks under __MACOSX/; they are metadata, not reports.
+    paths = [entry for entry in paths if entry[1][0] != "__MACOSX"]
     # A zipped folder may carry one common top-level directory; strip it.
     tops = {parts[0] for _, parts, _ in paths if len(parts) > 1}
     if len(tops) == 1 and all(len(parts) > 1 for _, parts, _ in paths):

@@ -1498,3 +1498,72 @@ The reviewer accepted M5-15 with notes and requested changes on 3d6b357. Now fix
 **Owner approval.** Milestone M5 still needs the human owner's approval, per REVIEW-AND-RELEASE.
 
 **Commands.** `scripts/check.sh` 578 passed; `scripts/check-db.sh -q` 179 passed (see below).
+
+## Review 6 (M2/M3 independent review) and review-5 fixes (2026-12-02)
+
+**Reviewer 1 verdicts** (independent; read code, re-ran suites and probes at 897f247):
+- **Accepted:** M3-12.
+- **Accepted with notes:** M2-08, M2-17, M3-03, M3-04, M3-07, M3-09, M3-11, M3-13.
+- **Changes requested:** M2-13.
+
+**M2-13 fixes (finding 1, major: credential forms leaked with no ambiguity flag).**
+- New rules:
+  - Cisco `line` and console `password|secret [type] X`;
+  - `curl`/`wget`/`httpie -u user:pass`;
+  - `net use` passwords, in either order;
+  - `psexec`/`sqlcmd`/`osql`/`bcp`/`smbmap`/`runas`/`xfreerdp` password flags, including `--flag=value`;
+  - SNMPv3 `auth`/`priv` keys;
+  - `$krb5tgs$`/`$krb5asrep$` hashes, NetNTLM responses;
+  - PGP private key blocks;
+  - Google and Stripe keys.
+- Unquoted `key: value` secrets are masked to the end of the line. This covers multi-word phrases, values shorter than 4 characters, `&`, `<`, `>` and `[`.
+- A value is left alone only when it is exactly one of our own `[REDACTED:kind]` masks. Text that merely starts with `[REDACTED:` is masked.
+- Structural fallback: a secret keyword on a line where nothing was masked is flagged `unmasked_secret_keyword`, so the content becomes ambiguous and needs a human decision.
+
+**M2-13 fixes (finding 2, major: stale cached redactions).**
+- `VERSION` is now derived from the SHA-256 of `packages/domain/redaction.py`. Any rule change produces a new derivative, and copies made by older rules are never served again.
+- A test pins this.
+
+**M2-13 fixes (finding 9: slow on large inputs).**
+- Inline redaction is capped at 8 MB (`unsupported: too_large`, fail closed). Background redaction is a backlog item.
+- The private-key scan is now linear: 120k unterminated headers previously took about 5 s.
+
+**Cheap findings fixed.**
+- **3:** the flaky coverage test used a stale version of a randomly ordered check.
+- **4:** `review_finding` and `edit_finding` now lock the finding row. A review racing an edit returns 409 `stale_revision` instead of 500 (new test; mutation detected).
+- **5:** Finder zips with `__MACOSX/` now import (new test; mutation detected).
+
+**Open notes from review 6** (minor, before the P gate):
+- 6: one advisory's configuration match unlocks confirmation for another.
+- 7: a lead can close a confirmed finding by merging it.
+- 8a: no test that `reviewed_by = actor` is enforced.
+- 8b: the reviewer-membership check in the trigger runs under the caller's row security. Move it to a definer helper.
+- 8c: no foreign-reviewer case.
+- 10: the ScanRunner end-to-end test does not check SHA256SUMS on disk.
+
+**Review-5 fixes (M4-07, M5-06), commit 6c47d96.**
+- Budget reservations can be made only through `sentinel.reserve_budget`, a definer function with a per-org lock (0052). Direct INSERT is revoked.
+- Settling an expired reservation is refused. Spend is counted per month, and live reservations count whatever their month.
+- The planner holds no locks across the model call. Afterwards it takes the stop, scope and planning locks in the coordinator's order and re-checks scope, global stop and the open run.
+- Repair "Problems" messages are untrusted. Suggestion text is cleaned, and audit reasons are restricted to code characters.
+- New tests:
+  - slow model vs global stop (the stop commits in under 3 s while the model is answering; mutation detected);
+  - disabled worker refused at acquire, read, heartbeat and finish (mutation detected);
+  - late settlement refused (mutation detected);
+  - the sanitizers.
+
+**Still open from review 5** (before any cloud provider):
+- 3: classification is never derived from the data, and the approval digest is caller-supplied.
+- 5: `Message.untrusted` defaults to False.
+- 8: usage is not tied to a valid reservation.
+- 10: the UI should say "mentioned" for CVEs found in banners.
+- 12: Ollama hostnames are not checked after DNS resolution.
+
+**Commands.**
+- `scripts/check.sh`: 608 passed.
+- `scripts/check-db.sh -q -rf`: 183 passed.
+- `scripts/check-web-ui.sh`: PASS.
+- Reviewer leak probes: all cases masked.
+- Adversarial timing: at most about 2.3 s/MB.
+
+**Next.** Independent re-review of M2-13, M4-07 and M5-06, then M6-01.

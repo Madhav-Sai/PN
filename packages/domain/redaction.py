@@ -5,14 +5,18 @@ Ambiguous content (high-entropy strings, binary data) is flagged for human revie
 and a derived copy with any flag must not be shared without that review.
 """
 
+import hashlib
 import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 
 REDACTOR = "pn-redactor"
-VERSION = "1"
+# Derived from this file, so any rule change re-redacts: cached derivatives made by an
+# older, leakier rule set are never served again (they are keyed by this version).
+VERSION = "r-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
 
 
 class Action(StrEnum):
@@ -79,6 +83,17 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         1,
     ),
+    # Roastable tickets: $krb5tgs$..., $krb5asrep$..., $krb5pa$...
+    ("kerberos_roast_hash", re.compile(r"\$krb5(?:tgs|asrep|pa)\$[^\s]{8,8192}"), 0),
+    # NetNTLMv1/v2 captured responses: user::DOMAIN:challenge:response:blob
+    (
+        "netntlm_response",
+        re.compile(
+            r"(?<![\w$])[^:\s]{1,64}::[^:\s]{0,64}:"
+            r"([0-9A-Fa-f]{16}:[0-9A-Fa-f]{32,48}:[0-9A-Fa-f]{0,8192})"
+        ),
+        1,
+    ),
     (
         "htpasswd_hash",
         re.compile(r"(?m)^[^:\s]{1,64}:(\$(?:apr1|2[aby]|1|5|6)\$[^\s:]{4,200})"),
@@ -103,11 +118,40 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         "tool_password",
         re.compile(
             r"(?im)\b(?:nxc|netexec|crackmapexec|cme|sshpass|ldapsearch|redis-cli|evil-winrm|"
-            r"hydra|snmpwalk|snmpget|onesixtyone|psexec\.py|wmiexec\.py|smbexec\.py)\b"
-            r"[^\n]{0,500}?\s(?:-p|-w|-a|-c|-P|--password|--pass)\s+(['\"]?)([^\s'\"]{1,256})\1"
+            r"hydra|snmpwalk|snmpget|onesixtyone|psexec(?:64)?(?:\.py|\.exe)?|paexec|winexe|"
+            r"wmiexec\.py|smbexec\.py|sqlcmd|osql|bcp|smbmap|xfreerdp|runas)\b"
+            r"[^\n]{0,500}?\s(?:-p|-w|-a|-c|-P|--password|--pass)(?:\s+|=)"
+            r"(['\"]?)([^\s'\"]{1,256})\1"
         ),
         2,
     ),
+    (
+        "http_basic_user",
+        re.compile(
+            r"(?i)\b(?:curl|wget|http|httpie)\b[^\n]{0,500}?\s(?:-u|--user|--auth|-a)"
+            r"(?:\s+|=)(['\"]?)[^\s:'\"]{0,256}:([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    # net use \\host\share /user:DOMAIN\name password  (either order)
+    (
+        "net_use_password",
+        re.compile(
+            r"(?i)\bnet[ \t]+use\b[^\n]{0,500}?/user:\S{1,256}[ \t]+(?![/\\])"
+            r"(['\"]?)([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    (
+        "net_use_password",
+        re.compile(
+            r"(?i)\bnet[ \t]+use[ \t]+(?:[a-z]:[ \t]+)?\\\\\S{1,512}[ \t]+(?![/*])"
+            r"(['\"]?)([^\s'\"]{1,256})\1"
+        ),
+        2,
+    ),
+    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), 0),
+    ("stripe_key", re.compile(r"\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,247}\b"), 0),
     ("aws_access_key_id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), 0),
     (
         "github_token",
@@ -148,7 +192,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         "xml_secret_element",
         re.compile(
             rf"(?is)<((?:[a-z0-9_.-]{{0,64}}:)?[a-z0-9_.-]{{0,64}}(?:{SECRET_WORDS})"
-            rf"[a-z0-9_.-]{{0,64}})(?:\s[^<>]{{0,512}})?>(?!\[REDACTED:)([^<]{{1,4096}})</\1>"
+            rf"[a-z0-9_.-]{{0,64}})(?:\s[^<>]{{0,512}})?>([^<]{{1,4096}})</\1>"
         ),
         2,
     ),
@@ -158,7 +202,18 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
             r"(?im)^[ \t]*(?:enable[ \t]+(?:secret|password)"
             r"|username[ \t]+\S{1,64}(?:[ \t]+privilege[ \t]+\d{1,2})?[ \t]+(?:secret|password)"
             r"|snmp-server[ \t]+community|(?:tacacs|radius)-server[ \t]+(?:host[ \t]+\S{1,64}[ \t]+)?key"
-            r"|key[ \t]+(?=7[ \t]))[ \t]+(?:\d[ \t]+)?(\S{1,512})"
+            r"|key[ \t]+(?=7[ \t])"
+            # Line and console passwords: ` password 7 0822455D0A16`, ` secret 0 x`.
+            r"|password|secret)[ \t]+(?:\d[ \t]+)?(?![:=])(\S{1,512})"
+        ),
+        1,
+    ),
+    # SNMPv3 users: ... auth sha <key> priv aes 128 <key>
+    (
+        "snmpv3_key",
+        re.compile(
+            r"(?i)\b(?:auth[ \t]+(?:md5|sha[0-9-]{0,8})"
+            r"|priv[ \t]+(?:3des|des[0-9]{0,3}|aes(?:[ \t]+\d{3})?))[ \t]+(\S{1,256})"
         ),
         1,
     ),
@@ -171,7 +226,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         "assigned_secret_quoted",
         re.compile(
             rf"(?i)(?:{SECRET_KEYS})(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
-            r"(?:\"(?!\[REDACTED:)([^\"\r\n]{1,4096})\"|'(?!\[REDACTED:)([^'\r\n]{1,4096})')"
+            r"(?:\"([^\"\r\n]{1,4096})\"|'([^'\r\n]{1,4096})')"
         ),
         -1,
     ),
@@ -179,8 +234,10 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         "assigned_secret",
         re.compile(
             # No left boundary so dbPassword, db_password and API_TOKEN all match.
-            rf"(?i)(?:{SECRET_KEYS})(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
-            r"(?![\"'\[])(?!\[REDACTED:)([^\s\"'<>&]{4,4096})"
+            # Unquoted values run to the end of the line: passphrases have spaces and
+            # any character, so over-masking the rest of the line is the safe side.
+            rf"(?im)(?:{SECRET_KEYS})(?![a-z0-9])[\"']?[ \t]*[:=][ \t]*"
+            r"([^\s\"'](?:[^\r\n]{0,4094}[^\s])?)"
         ),
         1,
     ),
@@ -212,10 +269,17 @@ XML_SECRET_EXTRA: tuple[tuple[str, re.Pattern[str], int], ...] = (
         1,
     ),
 )
-PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
-PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----")
+PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
+PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
+# Our own masks. A value that is exactly one is already redacted; anything else that
+# merely starts with "[REDACTED:" is attacker-controllable text and is masked.
+REDACTION_TOKEN = re.compile(r"\[(?:REDACTED|FLAGGED):[a-z0-9_]{1,64}\]")
+SECRET_WORD = re.compile(rf"(?i)(?:{SECRET_WORDS})")
 MAX_KEY_BLOCK = 20_000
 MAX_RECORDED_HITS = 10_000
+# Redaction runs inside the request at up to ~2.5 s/MB on hostile input; bigger
+# artifacts get no copy (fail closed) until redaction runs as a background job.
+MAX_REDACTION_BYTES = 8 * 1024 * 1024
 
 
 def _entropy(value: str) -> float:
@@ -252,11 +316,17 @@ def redact_text(text: str) -> Redaction:
     pieces_key: list[str] = []
     position = 0
     key_lines = _Lines(text)
+    closing: re.Match[str] | None = None
     for begin in PRIVATE_KEY_BEGIN.finditer(text):
         if begin.start() < position:
             continue
-        closing = PRIVATE_KEY_END.search(text, begin.end(), begin.end() + MAX_KEY_BLOCK)
-        if closing is None:
+        # The next END marker is found once and reused, so many unclosed headers cost
+        # one scan, not one window each.
+        if closing is None or closing.start() < begin.end():
+            closing = PRIVATE_KEY_END.search(text, begin.end())
+            if closing is None:
+                break
+        if closing.end() - begin.end() > MAX_KEY_BLOCK:
             continue
         pieces_key.append(text[position : begin.start()])
         pieces_key.append("[REDACTED:private_key]")
@@ -273,6 +343,8 @@ def redact_text(text: str) -> Redaction:
             chosen = group
             if group == -1:  # Whichever quoting alternative matched.
                 chosen = 1 if match.group(1) is not None else 2
+            if REDACTION_TOKEN.fullmatch(match.group(chosen).strip()):
+                continue
             start, end = match.span(chosen)
             pieces.append(text[last:start])
             pieces.append(f"[REDACTED:{kind.removesuffix('_quoted')}]")
@@ -280,6 +352,21 @@ def redact_text(text: str) -> Redaction:
             record(Hit(kind.removesuffix("_quoted"), lines.at(start), Action.MASKED))
         pieces.append(text[last:])
         text = "".join(pieces)
+
+    # A secret keyword on a line where nothing was masked: no rule understood it, so a
+    # human decides. Keywords in prose are flagged too; that only asks for a review.
+    lines = _Lines(text)
+    line_end = -1
+    for match in SECRET_WORD.finditer(text):
+        if match.start() <= line_end:
+            continue
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", match.start())
+        line_end = len(text) if line_end == -1 else line_end
+        if "[REDACTED:" not in text[line_start:line_end]:
+            record(
+                Hit("unmasked_secret_keyword", lines.at(match.start()), Action.FLAGGED)
+            )
 
     # Values that may be secrets but match no known format are flagged, not guessed.
     lines = _Lines(text)
@@ -303,6 +390,8 @@ def redact(data: bytes, media_type: str) -> Redaction:
         or media_type in {"application/json", "application/xml"}
     ):
         return Redaction(None, unsupported="binary_media_type")
+    if len(data) > MAX_REDACTION_BYTES:
+        return Redaction(None, unsupported="too_large")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:

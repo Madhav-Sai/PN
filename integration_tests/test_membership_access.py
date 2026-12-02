@@ -5104,6 +5104,53 @@ def test_reviewer_confirms_only_with_reason_and_supporting_evidence(
         )
 
 
+def test_a_review_racing_an_edit_is_a_stale_revision_not_a_server_error(
+    upload_client, organizations, artifact_store
+):
+    from packages.database.findings import edit_finding
+
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "review-race"
+    )
+    finding = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    editing = threading.Event()
+    release = threading.Event()
+
+    def lead_edit():
+        with as_member(organizations, "lead") as (connection, _):
+            edit_finding(
+                connection,
+                org_id=organizations.org,
+                finding_id=UUID(finding["id"]),
+                changes={"summary": "Edited while the reviewer decides"},
+                reason="Client clarification",
+                expected_revision=1,
+                actor=organizations.people["lead"],
+            )
+            editing.set()
+            assert release.wait(10)
+
+    editor = threading.Thread(target=lead_edit)
+    editor.start()
+    try:
+        assert editing.wait(10)
+        timer = threading.Timer(1.0, release.set)
+        timer.start()
+        # Waits for the edit to commit, then sees revision 2 instead of 1.
+        decided = review(
+            upload_client, organizations, finding, "confirm", "Reviewed export", 1
+        )
+    finally:
+        release.set()
+        editor.join(10)
+    assert decided.status_code == 409, decided.text
+    assert decided.json()["detail"]["code"] == "stale_revision"
+
+
 def test_version_only_advisory_cannot_be_confirmed_through_review(
     upload_client, organizations, artifact_store
 ):
@@ -5803,17 +5850,19 @@ def test_r3_4_and_5_coverage_needs_approved_na_and_current_scope(
         )
         assert approved.status_code == 200, approved.text
     assert upload_client.get(route, headers=plain).json()["checks"]["applicable"] == 11
+    # A check this test has not changed, so its listed version is still current.
+    untouched = next(c for c in checks if c["id"] != seg["id"])
     with as_member(organizations, "reviewer") as (connection, _):
         with pytest.raises(IntegrityError), connection.begin_nested():
             connection.execute(
                 update(MethodologyCheck)
-                .where(MethodologyCheck.id == UUID(checks[0]["id"]))
+                .where(MethodologyCheck.id == UUID(untouched["id"]))
                 .values(
                     status="not_applicable",
                     rationale="Reviewer deciding for the lead",
                     decided_by=organizations.people["lead"],
                     na_approved_by=organizations.people["reviewer"],
-                    version=checks[0]["version"] + 1,
+                    version=untouched["version"] + 1,
                 )
             )
 

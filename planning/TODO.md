@@ -132,10 +132,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M2-06
   - Acceptance: Inspect actual output and document compatibility before implementation.
 
-- [ ] **M2-08 — Implement ScanRunner import if verified**
+- [x] **M2-08 — Implement ScanRunner import if verified**
   - Dependency: M2-07
   - Acceptance: Versioned fixture passes; otherwise explicitly mark blocked.
-  - Status: Verified, awaiting review
 
 - [x] **M2-09 — Normalize scoped assets and aliases**
   - Dependency: M2-08
@@ -170,10 +169,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M2-15
   - Acceptance: Pagination, filters and source timestamps tested.
 
-- [ ] **M2-17 — Run G2 with golden fixtures**
+- [x] **M2-17 — Run G2 with golden fixtures**
   - Dependency: M2-16
   - Acceptance: Counts, hash integrity, malformed input and quarantine verified.
-  - Status: Verified, awaiting review
 
 ## M3
 
@@ -185,15 +183,13 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M3-01
   - Acceptance: Reviewed categories map to fixture observations.
 
-- [ ] **M3-03 — Implement applicability and status rules**
+- [x] **M3-03 — Implement applicability and status rules**
   - Dependency: M3-02
   - Acceptance: Not-applicable requires reviewer rationale; blocked remains incomplete.
-  - Status: Verified, awaiting review
 
-- [ ] **M3-04 — Compute coverage deterministically**
+- [x] **M3-04 — Compute coverage deterministically**
   - Dependency: M3-03
   - Acceptance: Zero denominator N/A; pending/blocked excluded from numerator.
-  - Status: Verified, awaiting review
 
 - [x] **M3-05 — Define finding and instance schema**
   - Dependency: M3-04
@@ -203,38 +199,33 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M3-05
   - Acceptance: Model/analyst draft cannot directly become confirmed.
 
-- [ ] **M3-07 — Implement advisory applicability data model**
+- [x] **M3-07 — Implement advisory applicability data model**
   - Dependency: M3-06
   - Acceptance: Version-only match remains candidate, not confirmed.
-  - Status: Verified, awaiting review
 
 - [x] **M3-08 — Add contradiction and uncertainty fields**
   - Dependency: M3-07
   - Acceptance: Conflicting evidence visible to reviewer.
 
-- [ ] **M3-09 — Implement duplicate suggestion and manual merge**
+- [x] **M3-09 — Implement duplicate suggestion and manual merge**
   - Dependency: M3-08
   - Acceptance: Evidence and instance history preserved; cross-tenant merge denied.
-  - Status: Verified, awaiting review
 
 - [x] **M3-10 — Integrate vetted CVSS calculation**
   - Dependency: M3-09
   - Acceptance: Known vectors match reference scores; missing data unscored.
 
-- [ ] **M3-11 — Implement review and rejection workflow**
+- [x] **M3-11 — Implement review and rejection workflow**
   - Dependency: M3-10
   - Acceptance: Authorized reviewer, reason and evidence required for confirmation.
-  - Status: Verified, awaiting review
 
-- [ ] **M3-12 — Implement immutable finding revisions**
+- [x] **M3-12 — Implement immutable finding revisions**
   - Dependency: M3-11
   - Acceptance: Edit preserves prior status and evidence snapshot.
-  - Status: Verified, awaiting review
 
-- [ ] **M3-13 — Build findings/coverage API and review screens**
+- [x] **M3-13 — Build findings/coverage API and review screens**
   - Dependency: M3-12
   - Acceptance: Can inspect source artifact and status changes.
-  - Status: Verified, awaiting review
 
 - [x] **M3-14 — Run G3**
   - Dependency: M3-13
