@@ -3288,6 +3288,7 @@ def test_redaction_masks_known_secrets_flags_ambiguity_and_keeps_original(
             f"token: {GITHUB}",
             PEM,
             f"Authorization: Bearer {BEARER}",
+            "",  # The flagged line's block is hidden in the preview; the rest is shown.
             f"unknown blob {RANDOM}",
         ]
     )
@@ -3329,7 +3330,8 @@ def test_redaction_masks_known_secrets_flags_ambiguity_and_keeps_original(
     # The flagged random blob's whole line is hidden in the preview.
     assert "[REDACTED:private_key]" in content
     assert (
-        "[line hidden: flagged for review]" in content and "unknown blob" not in content
+        "[lines hidden: flagged for review]" in content
+        and "unknown blob" not in content
     )
     assert preview.json()["ambiguous"] is True and preview.json()["truncated"] is False
 
@@ -5182,7 +5184,9 @@ def test_findings_store_only_server_computed_cvss_scores(
         None,
         None,
     )
-    assert cleared["cvss_rationale"] is None and cleared["cvss_calculator"] is None
+    # The reason for clearing is kept (and so is in the revision history).
+    assert cleared["cvss_rationale"] == "Context was insufficient"
+    assert cleared["cvss_calculator"] is None
     with organizations.admin.begin() as connection:
         with pytest.raises(IntegrityError), connection.begin_nested():
             connection.execute(
@@ -5195,8 +5199,7 @@ def test_findings_store_only_server_computed_cvss_scores(
                 update(Finding)
                 .where(Finding.id == UUID(finding["id"]))
                 .values(
-                    cvss_rationale="No vector at all here",
-                    cvss_calculator="x",
+                    cvss_calculator="pn-cvss31-1",
                     revision=Finding.revision + 1,
                 )
             )
@@ -6185,19 +6188,27 @@ def test_r3_reviewers_inspect_redacted_sources_but_cannot_download(
         )
 
 
-def test_preview_hides_lines_with_short_flagged_values(
+def test_preview_hides_blocks_with_short_flagged_values(
     upload_client, organizations, artifact_store
 ):
-    """A short value after a secret keyword has no shape to mask; its line is hidden."""
+    """A short value has no shape to mask, and may sit on the line after its keyword
+    (a CSV row): the preview hides the whole block around each flag."""
     engagement, _, headers = approved_scope(upload_client, organizations, "flag-lines")
     plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
     community = "Sum" + "mer24!"
+    password = "Win" + "ter25#"
     note = "\n".join(
         [
             f"SNMP community string: {community}",
+            "",
             "Observed on 192.0.2.10",
+            "",
             "kennwort geheim" + "123",
+            "",
             "Banner: OpenSSH 9.6",
+            "",
+            "user,password",
+            f"admin,{password}",
         ]
     )
     created = upload_client.post(
@@ -6205,18 +6216,23 @@ def test_preview_hides_lines_with_short_flagged_values(
     ).json()
     route = f"/v1/artifacts/{created['id']}"
     report = upload_client.post(route + "/redactions", headers=plain).json()["report"]
-    assert report["flagged"] >= 2 and report["ambiguous"] is True
+    assert report["flagged"] >= 3 and report["ambiguous"] is True
     with other_session(upload_client, organizations, "reviewer") as reviewer:
         preview = upload_client.get(route + "/preview", headers=reviewer)
     assert preview.status_code == 200
-    lines = preview.json()["content"].split("\n")
-    assert lines == [
-        "[line hidden: flagged for review]",
+    assert preview.json()["content"].split("\n") == [
+        "[lines hidden: flagged for review]",
+        "",
         "Observed on 192.0.2.10",
-        "[line hidden: flagged for review]",
+        "",
+        "[lines hidden: flagged for review]",
+        "",
         "Banner: OpenSSH 9.6",
+        "",
+        "[lines hidden: flagged for review]",
     ]
-    assert community not in preview.text and "geheim" not in preview.text
+    for value in (community, "geheim", password):
+        assert value not in preview.text
 
 
 # --- M4-08 usage and pricing metadata ------------------------------------------------

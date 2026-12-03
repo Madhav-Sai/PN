@@ -224,7 +224,11 @@ function change(entry: Revision, previous: Revision | undefined): string {
   const parts: string[] = [];
   if (now.review_reason && now.review_reason !== before?.review_reason) parts.push(now.review_reason);
   if (previous && now.cvss_vector !== before?.cvss_vector) {
-    parts.push(now.cvss_vector ? `scored ${String(now.cvss_score)}: ${now.cvss_rationale ?? "no rationale"}` : "score cleared");
+    parts.push(
+      now.cvss_vector
+        ? `scored ${String(now.cvss_score)}: ${now.cvss_rationale ?? "no rationale"}`
+        : `score cleared${now.cvss_rationale ? `: ${now.cvss_rationale}` : ""}`,
+    );
   }
   return parts.join("; ");
 }

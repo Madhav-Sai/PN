@@ -106,8 +106,8 @@ try {
       if (one[2] === "/cvss") {
         const next = { ...current, revision: current.revision + 1,
           ...(body.vector ? scored(body.vector, body.rationale)
-            : { cvss_version: null, cvss_vector: null, cvss_score: null, cvss_severity: null, cvss_rationale: null,
-              cvss_calculator: null }) };
+            : { cvss_version: null, cvss_vector: null, cvss_score: null, cvss_severity: null,
+              cvss_rationale: body.rationale, cvss_calculator: null }) };
         state[current.id] = next;
         history[current.id].push(snapshot(next));
         return json(next);
@@ -179,6 +179,8 @@ try {
   await page.getByText("Score cleared.").waitFor();
   check(await page.getByTestId("unscored").isVisible(), "cleared score still shown");
   check((await page.getByTestId("unscored").innerText()).includes("never guessed"), "unscored wording");
+  check((await page.getByTestId("history").innerText()).includes("score cleared: Not enough context to score this yet"),
+    "clearing reason not in history");
 
   // A score from before rationales were required says so; a rejected finding is not scored.
   await page.goto(`${BASE}/findings/${LEGACY}?org=${ORG}`);

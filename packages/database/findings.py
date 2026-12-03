@@ -489,7 +489,8 @@ def set_cvss(
             cvss_vector=score.vector if score else None,
             cvss_score=score.score if score else None,
             cvss_severity=score.severity if score else None,
-            cvss_rationale=rationale if score else None,
+            # Kept when clearing too: it says why the score was removed.
+            cvss_rationale=rationale,
             cvss_calculator=CALCULATOR if score else None,
             revision=expected_revision + 1,
         )

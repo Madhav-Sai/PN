@@ -793,7 +793,6 @@ def test_an_unmasked_user_value_at_host_is_flagged():
         "X-Cache-Key: /static/app.js",
         "X-RateLimit-Key: ip",
         "X-Session-Timeout: 3600",
-        "tmpfs on /run type tmpfs (rw,nosuid,noexec) owner:ops@example.com",
         "Clients send bearer authentication.",
         "The bearer bond-holder receives payment",
         "image:app@sha256:" + "ab" * 8,
@@ -818,3 +817,56 @@ def test_the_credential_shape_flag_is_fast(unit):
     started = time.monotonic()
     redact_text(hostile)
     assert time.monotonic() - started < 6, unit
+
+
+# --- M6-05 preview review ---------------------------------------------------------
+
+
+def test_line_break_and_obfuscation_flags_are_recorded_on_every_line():
+    """The preview hides flagged lines, so each occurrence needs its own flag."""
+    text = "a\rb\nok\nc\rd\npass​word x\nok\npass​word y\n"
+    flagged = [
+        (hit.kind, hit.line)
+        for hit in redact_text(text).hits
+        if hit.kind in ("cr_line_breaks", "obfuscated_text")
+    ]
+    assert flagged == [
+        ("cr_line_breaks", 1),
+        ("cr_line_breaks", 3),
+        ("obfuscated_text", 4),
+        ("obfuscated_text", 6),
+    ]
+
+
+def test_a_yaml_block_scalar_secret_is_masked():
+    text = f"db:\n  password: |\n    {PASSWORD}\n    {BEARER}\n  host: db01\nnext: 1\n"
+    result = redact_text(text)
+    assert PASSWORD not in result.text and BEARER not in result.text
+    assert "  host: db01\nnext: 1\n" in result.text
+    assert redact_text("key: >-\n  folded text\n").text == "key: >-\n  folded text\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"owner:{PASSWORD}@dc01.corp.example",
+        f"mail:{PASSWORD}@mail01.corp.example",
+        f"to:{PASSWORD}@dc01.corp.example",
+    ],
+)
+def test_account_names_like_mail_labels_are_flagged(line):
+    result = redact_text(line + "\n")
+    assert [hit.kind for hit in result.hits] == ["unmasked_credential_shape"], line
+
+
+@pytest.mark.parametrize("line", ["|_    type:A", "|     method:GET"])
+def test_nmap_type_and_method_fields_are_left_alone(line):
+    assert redact_text(line + "\n").text == line + "\n"
+
+
+def test_noexec_is_not_tool_context():
+    """`noexec` is a mount option, not psexec: the value is flagged, never masked."""
+    line = "tmpfs on /run type tmpfs (rw,nosuid,noexec) owner:ops@example.com\n"
+    result = redact_text(line)
+    assert result.text == line
+    assert [hit.action for hit in result.hits] == [Action.FLAGGED]

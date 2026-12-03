@@ -97,13 +97,13 @@ CREDENTIAL_TOOLS = (
 NMAP_FIELDS = (
     r"host|hostname|server|location|date|domain|dns_\w+|netbios_\w+|fqdn|os|title"
     r"|product_version|target_name|computer_name|system_time|uri|url|path|port"
-    r"|protocol|version|ip|mac|commonname|workgroup|cve|receive|x-[\w-]+"
+    r"|protocol|version|ip|mac|commonname|workgroup|cve|receive|type|method|x-[\w-]+"
 )
 # user:value@host that no rule masked (no tool on the line, a wrapped command line).
 # E-mail style labels are left alone; anything else is flagged for a person.
 UNMASKED_TARGET = re.compile(
-    r"(?<![\w/.:@$-])(?!(?i:from|to|cc|bcc|reply-to|sender|e-?mail|mail|maintainer"
-    r"|author|contact|owner|mailto)\b)[A-Za-z_][\w.$-]{0,63}:(?!//)[^\s'\"\x00]{1,256}"
+    r"(?<![\w/.:@$-])(?!(?i:from|cc|bcc|reply-to|sender|e-?mail|maintainer"
+    r"|author|contact|mailto)\b)[A-Za-z_][\w.$-]{0,63}:(?!//)[^\s'\"\x00]{1,256}"
     r"@(?!sha\d{1,3}:)[\w-]{1,63}(?:\.[\w-]{1,63}){0,8}(?=[\s'\":/]|$)"
 )
 
@@ -663,6 +663,17 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         -1,
     ),
+    # A YAML block scalar (`password: |` or `>-`): the value is every following line
+    # indented deeper than the key, so mask those lines rather than the indicator.
+    (
+        "assigned_secret",
+        re.compile(
+            rf"(?im)^([ \t]{{0,64}})[\w.-]{{0,64}}(?:{SECRET_KEYS})[\w.-]{{0,32}}[\"']?[ \t]*:"
+            r"[ \t]*[|>][+-]?[0-9]?[ \t]*(?:#[^\n]{0,256})?\n"
+            r"((?:\1[ \t]{1,64}[^\n]{0,4096}\n){0,199}\1[ \t]{1,64}[^\n]{0,4096})"
+        ),
+        2,
+    ),
     (
         "assigned_secret",
         re.compile(
@@ -896,15 +907,18 @@ def redact_text(text: str) -> Redaction:
 
     # A lone carriage return ends a line for the person reading the file but not for
     # the line-anchored rules above, which can then miss a value: ask for a review.
-    lone_cr = LONE_CR.search(text)
-    if lone_cr is not None:
-        record(
-            Hit("cr_line_breaks", lines_of(text).at(lone_cr.start()), Action.FLAGGED)
-        )
-    hidden_text = OBFUSCATION.search(text)
-    if hidden_text is not None:
-        line = lines_of(text).at(hidden_text.start())
-        record(Hit("obfuscated_text", line, Action.FLAGGED))
+    # Each is recorded on every line it occurs, so the preview can hide each one.
+    for kind, pattern in (
+        ("cr_line_breaks", LONE_CR),
+        ("obfuscated_text", OBFUSCATION),
+    ):
+        lines = lines_of(text)
+        last_line = 0
+        for found in pattern.finditer(text):
+            line = lines.at(found.start())
+            if line != last_line:
+                record(Hit(kind, line, Action.FLAGGED))
+                last_line = line
 
     # Values that may be secrets but match no known format are flagged, not guessed.
     # This runs while masks are still markers, which no run can include, so input

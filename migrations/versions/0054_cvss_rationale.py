@@ -5,7 +5,8 @@ stay unscored rather than guess. A vector is now set only with a written rationa
 (enforced by the API and `set_cvss`); the calculator version names the scoring code.
 
 Findings scored before this migration have a vector and no rationale, so the check
-only forbids a rationale or calculator without a vector. Each revision snapshot
+only forbids a calculator without a vector and rationale. A rationale with no vector
+records why a score was cleared. Each revision snapshot
 (`to_jsonb(NEW)`) carries both columns, so the history shows why a score changed.
 """
 
@@ -30,9 +31,11 @@ def upgrade() -> None:
     op.create_check_constraint(
         "ck_finding_cvss_rationale",
         "findings",
-        "(cvss_rationale IS NULL AND cvss_calculator IS NULL) OR ("
-        "cvss_vector IS NOT NULL AND cvss_rationale IS NOT NULL "
-        "AND cvss_calculator IS NOT NULL AND length(btrim(cvss_rationale)) >= 10)",
+        # A calculator only with a vector and its rationale; a rationale alone says
+        # why a score was cleared.
+        "(cvss_calculator IS NULL OR (cvss_vector IS NOT NULL "
+        "AND cvss_rationale IS NOT NULL)) "
+        "AND (cvss_rationale IS NULL OR length(btrim(cvss_rationale)) >= 10)",
         schema="sentinel",
     )
     op.execute(

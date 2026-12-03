@@ -108,28 +108,45 @@ class Preview:
     report: dict[str, Any]
 
 
-FLAGGED_LINE = "[line hidden: flagged for review]"
+FLAGGED_BLOCK = "[lines hidden: flagged for review]"
+WITHHELD = "[preview withheld: flagged values could not be located]"
 
 
 def hide_flagged_lines(text: str) -> str:
-    """Hide every line of a redacted copy that still holds a flagged value.
+    """Hide every block of a redacted copy that still holds a flagged value.
 
     The copy keeps flagged values for a lead to judge. A short one (a password after
-    a keyword, a community string) has no shape of its own, so the preview hides its
-    whole line: the redactor is run again over the copy, where its own masks count
-    as handled, and the lines it still flags are replaced. If that pass cannot run,
-    nothing is shown.
+    a keyword, a community string) has no shape of its own, and its value may sit on
+    a line after the keyword (a CSV row, a YAML block, a wrapped JSON value). So the
+    preview hides the whole block around each flag, from the blank line before it to
+    the blank line after it. The redactor is run again over the copy, where its own
+    masks count as handled; a flag with no line, or a pass that cannot run, withholds
+    the whole preview.
     """
     again = redact_text(text)
     if again.text is None:
-        return FLAGGED_LINE
+        return WITHHELD
     flagged = {hit.line for hit in again.hits if hit.action is Action.FLAGGED}
     lines = text.split("\n")
+    if any(not 1 <= number <= len(lines) for number in flagged):
+        return WITHHELD
+    hidden = [False] * len(lines)
     for number in flagged:
-        if 1 <= number <= len(lines):
-            lines[number - 1] = FLAGGED_LINE
+        first = last = number - 1
+        while first > 0 and lines[first - 1].strip():
+            first -= 1
+        while last < len(lines) - 1 and lines[last + 1].strip():
+            last += 1
+        for index in range(first, last + 1):
+            hidden[index] = True
+    shown: list[str] = []
+    for index, line in enumerate(lines):
+        if not hidden[index]:
+            shown.append(line)
+        elif index == 0 or not hidden[index - 1]:
+            shown.append(FLAGGED_BLOCK)
     # Long random runs are hidden wherever they are; brackets keep masks out of them.
-    return HIGH_ENTROPY.sub("[FLAGGED:review]", "\n".join(lines))
+    return HIGH_ENTROPY.sub("[FLAGGED:review]", "\n".join(shown))
 
 
 def restricted_preview(

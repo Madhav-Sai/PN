@@ -2096,3 +2096,37 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - **M2-13:** Changes requested (minor).
   - Leaks: e-mail-label exclusions for `owner`, `mail` and `to`; lowercase-only bearer tokens.
   - False positives: `*.py` context, Nmap `type`/`method`, "the bearer McDonald".
+
+### Fixes after the re-review at 4a81fc3
+**M6-05 (Major):**
+- The preview now hides the whole block around each flag: from the blank line before it to the blank line after it, shown as `[lines hidden: flagged for review]`. A value on the line after its keyword is therefore hidden too (CSV row, Markdown table row, wrapped JSON, indented value).
+- A flag with no line, or a second pass that cannot run, withholds the whole preview.
+- Line-break and obfuscation flags are now recorded on every line, not once per file.
+- New rule: a YAML block scalar (`password: |` or `>`) masks its indented value lines, not just the indicator.
+- **Tests:**
+  - `test_preview_hides_blocks_with_short_flagged_values`: a reviewer sees the SNMP, `kennwort` and CSV blocks hidden and the other blocks intact.
+  - Unit tests for per-line flags and YAML blocks.
+- **Mutations detected (3):** no block expansion; once-per-file flags; YAML rule off.
+- **Cost:** text with no blank lines is withheld as one block when anything in it is flagged. That is the safe side.
+
+**Decision recorded:**
+- `restricted` classification is a stronger warning on the original download, not a narrower audience. The redacted preview is the only content path for any role holding `read_artifact`, and originals need `download_artifact`.
+- Narrowing who may read restricted previews would need a policy and an API check. That is an owner decision before the P gate.
+
+**M2-13:**
+- `owner:`, `mail:` and `to:` account names are no longer excluded from the credential-shape flag.
+- Nmap `type:` and `method:` fields are left alone again.
+- `noexec` lines are flagged, never masked. This is tested.
+- **Recorded, not fixed:**
+  - Lowercase-only bearer tokens, and "the bearer McDonald". Letters alone cannot separate these from prose.
+  - `*.py` tool context over-masks `notify.py --to alice:ops@example.com`. Over-masking is the safe side.
+- 292 unit tests.
+
+**M6-06 note fixed:**
+- The reason for clearing a score is kept in `cvss_rationale`. Migration 0054 was amended before any release: a calculator needs a vector and a rationale, and a rationale alone records a clearing.
+- The history shows "score cleared: <reason>". Covered by the integration and e2e tests.
+
+**Commands.**
+- `scripts/check.sh`: exit 0, 817 passed.
+- `scripts/check-db.sh -q`: 193 passed.
+- `scripts/check-web-ui.sh`: 8 PASS.
