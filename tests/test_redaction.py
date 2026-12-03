@@ -653,7 +653,21 @@ def test_fourth_review_hostile_shapes_stay_fast(unit):
     assert time.monotonic() - started < 6, unit
 
 
-@pytest.mark.parametrize("unit", ["<token><![CDATA[", "/", "</a>", "[+] ", "a/b:c "])
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "<token><![CDATA[",
+        "/",
+        "</a>",
+        "[+] ",
+        "a/b:c ",
+        " a:x@",
+        "psexec a:x@",
+        " a:'x\"x",
+        "bearer a",
+        "|  a:x",
+    ],
+)
 def test_no_single_rule_is_slow_on_hostile_shapes(unit):
     """Per rule, so one slow rule cannot hide inside the total."""
     import time
@@ -671,3 +685,68 @@ def test_no_single_rule_is_slow_on_hostile_shapes(unit):
 def test_a_bearer_header_is_one_mask():
     result = redact_text(f"Authorization: Bearer {BEARER}\n")
     assert result.text == "Authorization: Bearer [REDACTED:authorization_header]\n"
+
+
+# --- Fifth review (M2-13) ----------------------------------------------------------
+
+AT_PASSWORD = "P" + "@" + filler("at", 10, MIXED) + ":x"
+
+
+@pytest.mark.parametrize(
+    "line, secret",
+    [
+        # impacket splits on the last "@": the password may hold "@" and ":".
+        (f"psexec.py admin:{AT_PASSWORD}@192.0.2.5", AT_PASSWORD),
+        (f"psexec.py corp/admin:{AT_PASSWORD}@192.0.2.5", AT_PASSWORD),
+        (f"wmiexec.py corp/admin:{AT_PASSWORD}@dc01.corp.example", AT_PASSWORD),
+        (f"smbexec.py admin:{PASSWORD}@dc01.corp.example", PASSWORD),
+        (f"admin:{PASSWORD}@[fe80::1]", PASSWORD),
+        (f"psexec.py admin:{PASSWORD}@192.0.2.5:445", PASSWORD),
+        (f"corp/admin:'{PASSWORD}\"x'@host", PASSWORD),
+        # Nmap item lines at depth 1, last item and tab-indented.
+        (f"|_  cisco:{PASSWORD}", PASSWORD),
+        (f"|  admin:{PASSWORD}", PASSWORD),
+        (f"|\tadmin:{PASSWORD}", PASSWORD),
+        (f"|_    tomcat:{PASSWORD} - Path: /manager/html", PASSWORD),
+        (f"bearer {BEARER}", BEARER),
+    ],
+)
+def test_fifth_review_credential_forms_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, result.text
+    # No fragment of the password survives either (impacket's last-@ split).
+    assert all(part not in result.text for part in secret.split("@")[1:]), result.text
+    assert result.hits
+
+
+def test_custom_credential_headers_are_masked_by_their_own_rule():
+    """X-Session carries no generic secret keyword, so only the header rule masks it."""
+    for header in ("X-Session", "X-Session-Id", "X-Auth", "X-Api-Key", "X-CSRF-Token"):
+        result = redact_text(f"{header}: {PASSWORD}\n")
+        assert PASSWORD not in result.text, header
+        assert [hit.kind for hit in result.hits] == ["authorization_header"], header
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "email:alice@example.com",
+        "From:alice@example.com",
+        "reply-to:support@example.com",
+        "maintainer:ops@example.com",
+        "session opened for user root:x@host.example.com",
+        "lodash:4.17.21@npmjs.org",
+        "https://www.example.com:8443/login",
+        "|_    http://192.0.2.5:8080/manager",
+        "|     https://192.0.2.5/admin",
+        "|_    Host:dc01",
+        "|     Server:Apache",
+        "| http-title: Site:Home",
+        "X-Cache-Key: /static/app.js",
+        "X-Forwarded-For: 192.0.2.1",
+        "The Bearer authentication scheme is used everywhere",
+        "git@github.com:org/repo.git",
+    ],
+)
+def test_fifth_review_ordinary_lines_are_not_masked(line):
+    assert "[REDACTED" not in redact_text(line + "\n").text, line

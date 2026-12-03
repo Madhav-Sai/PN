@@ -1946,3 +1946,39 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - `scripts/check.sh`: exit 0, 751 passed.
 - `scripts/check-db.sh -q`: 192 passed.
 - `scripts/check-web-ui.sh`: 6 PASS.
+
+### M2-13 fifth review (at 83c32a4): fixes
+**Leaks fixed:**
+- impacket passwords holding `@` or `:` (impacket splits on the last `@`):
+  - with or without a domain;
+  - with an IP host, a bracketed IPv6 host, or a host name on an impacket-style tool line;
+  - with a trailing `:port`.
+- Mixed quotes inside a quoted password (`'pw"x'`).
+- Nmap item lines `|_  user:pw`, `|  user:pw`, tab-indented lines, and `user:pw - Path: …`.
+- Lowercase `bearer <token>`.
+
+**False positives fixed:**
+- `label:value@host.tld` is masked only on an impacket-style command line or with an IP host. So `email:`, `From:`, `reply-to:`, `maintainer:`, PAM `user root:x@host.tld` and `pkg:1.2@registry` are left alone.
+- Nmap URL items and field:value lines (`Host:`, `Server:` …) are left alone.
+- The `X-*` header name must end in the credential word, so `X-Cache-Key` is left alone.
+- A bare `Bearer` needs a token containing a digit or symbol, so prose is left alone.
+
+**Tests:**
+- `X-Session` and similar headers have their own test; only the header rule masks them.
+- 260 unit tests, including the fifth-review leak and ordinary-line cases, with five new hostile shapes in the per-rule timing test. Every rule stays under 0.6 s/MB on them.
+- Mutations detected (6 of 6):
+  - first-`@` split;
+  - header rule removed;
+  - old Nmap indent;
+  - no tool context;
+  - case-sensitive Bearer;
+  - Nmap field exclusions removed.
+
+**Recorded, not fixed:**
+- `X-Request-Token-Count: 3` is still masked, now by the generic `assigned_secret` rule. Narrowing that rule risks leaks.
+- An Nmap item `user:pw` followed by a bare word (not ` - `) is undecidable from prose.
+- `VERSION` changes with the redactor source, so earlier redacted copies are no longer served and must be recreated.
+
+**Commands.**
+- `scripts/check.sh`: exit 0, 785 passed.
+- `scripts/check-db.sh -q`: 192 passed.

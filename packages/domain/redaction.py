@@ -77,6 +77,27 @@ SECRET_WORDS = (
     r"|pass-word|passwort|kennwort|contrase(?:ñ|n)a|mot de passe|senha"
 )
 
+# impacket targets are [[domain/]user[:password]@]host and split on the last "@", so a
+# password may itself hold "@" or ":"; a greedy value backtracks to the final @host.
+DNS_HOST = r"[\w-]{1,63}(?:\.[\w-]{1,63}){0,8}"
+IP_HOST = r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}(?:%\w{1,16})?\])"
+HOST_END = r"(?=[\s'\":/]|$)"
+# Tools whose command lines take user:password@<host name>. Without one on the line,
+# label:value@example.com is far more often an e-mail or package reference.
+CREDENTIAL_TOOLS = (
+    r"(?i:impacket-\w+|\w+exec(?:\.py)?|secretsdump(?:\.py)?|getuserspns(?:\.py)?"
+    r"|getnpusers(?:\.py)?|gettgt(?:\.py)?|getst(?:\.py)?|lookupsid(?:\.py)?"
+    r"|mssqlclient(?:\.py)?|smbclient\.py|ticketer(?:\.py)?|rpcdump(?:\.py)?"
+    r"|samrdump(?:\.py)?|reg\.py|services\.py|addcomputer(?:\.py)?|dacledit(?:\.py)?"
+    r"|owneredit(?:\.py)?|rbcd(?:\.py)?|finddelegation(?:\.py)?|getadusers(?:\.py)?)"
+)
+# Field names Nmap scripts print as name:value with no space; not credentials.
+NMAP_FIELDS = (
+    r"host|hostname|server|location|date|domain|dns_\w+|netbios_\w+|fqdn|os|title"
+    r"|product_version|target_name|computer_name|system_time|uri|url|path|port"
+    r"|protocol|service|version|type|status|method|realm|banner|ip|mac"
+)
+
 # Order matters: whole blocks first, then specific formats, then generic assignments.
 # Every quantifier is bounded, so matching stays linear in the input size.
 PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
@@ -114,12 +135,21 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         1,
     ),
-    # impacket style DOMAIN/user:password@host, or without the host
+    # impacket style DOMAIN/user:password@host (the password runs to the last @host) ...
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/.-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s@:'\"]{1,256})"
-            r"(?=@[\w.-]{1,253}|[\s'\"]|$)"
+            r"(?<![\w/.-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s'\"]{1,256})"
+            rf"@(?:{DNS_HOST}|{IP_HOST}){HOST_END}"
+        ),
+        1,
+    ),
+    # ... or DOMAIN/user:password with no host.
+    (
+        "impacket_credentials",
+        re.compile(
+            r"(?<![\w/.-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s@'\"]{1,256})"
+            r"(?=[\s'\"]|$)"
         ),
         1,
     ),
@@ -282,52 +312,70 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         2,
     ),
-    # impacket without a domain: user:password@host, ./user:password@host
+    # impacket without a domain: user:password@<IP address> anywhere ...
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/.:@$-])(?!mailto:)(?:\./)?[A-Za-z_][\w.$-]{0,63}:([^\s@:'\"/]{1,256})"
-            r"@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}\b"
+            r"(?<![\w/.:@$-])(?:\./)?[A-Za-z_][\w.$-]{0,63}:(?!//)([^\s'\"]{1,256})"
+            rf"@{IP_HOST}{HOST_END}"
         ),
         1,
     ),
-    # impacket with a quoted password: domain/user:'password'[@host], user:'pw'@host
+    # ... and user:password@<host name> on an impacket-style command line.
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:(['\"])([^'\"\r\n]{1,256})\1"
+            rf"\b{CREDENTIAL_TOOLS}\b[^\n]{{0,300}}?\s(?:\./)?[A-Za-z_][\w.$-]{{0,63}}:"
+            rf"(?!//)([^\s'\"]{{1,256}})@{DNS_HOST}{HOST_END}"
+        ),
+        1,
+    ),
+    # impacket with a quoted password, which may hold the other quote character:
+    # domain/user:'password'[@host], user:'pw'@host
+    (
+        "impacket_credentials",
+        re.compile(
+            r"(?<![\w/])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:(['\"])"
+            r"((?:(?!\1)[^\r\n]){1,256})\1"
         ),
         2,
     ),
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/.:@$-])(?:\./)?[A-Za-z_][\w.$-]{0,63}:(['\"])([^'\"\r\n]{1,256})\1@[\w.-]{1,253}"
+            r"(?<![\w/.:@$-])(?:\./)?[A-Za-z_][\w.$-]{0,63}:(['\"])"
+            r"((?:(?!\1)[^\r\n]){1,256})\1@[\w.\[\]:%-]{1,253}"
         ),
         2,
     ),
-    # Nmap script output that is only user:password on an indented line
-    # (http-default-accounts and similar).
+    # Nmap script output that is only user:password on an item line ("|   ", "|_  "
+    # or a tab), as http-default-accounts prints it; optionally followed by " - ...".
+    # Not URLs, and not the field:value lines other scripts print.
     (
         "valid_credentials",
         re.compile(
-            r"(?m)^\|[_ ]?[ \t]{3,}[A-Za-z][\w.@-]{0,63}:([^\s:]\S{0,255})[ \t]*$"
+            r"(?m)^\|_?(?:[ \t]{2,}|\t)(?!(?i:" + NMAP_FIELDS + r"):)"
+            r"[A-Za-z][\w.@-]{0,63}:(?!//)([^\s:/]\S{0,255})(?=[ \t]*$|[ \t]+-[ \t])"
         ),
         1,
     ),
-    # X-Auth-Token:, X-Api-Key: and similar custom headers.
+    # X-Auth-Token:, X-Api-Key:, X-Session: and similar custom headers. The name must
+    # end in the credential word, so X-Request-Token-Count and X-Cache-Key are left.
     (
         "authorization_header",
         re.compile(
-            r"(?im)\bx-[\w-]{0,40}(?:auth|token|key|secret|session|password)[\w-]{0,20}"
-            r"[ \t]*:[ \t]*([^\s\"',;][^\r\n\"']{0,4095})"
+            r"(?im)\bx-(?:[\w-]{0,40}-)?(?:auth(?:orization)?|token|api-?key|(?<!cache-)key"
+            r"|secret|session(?:-?id)?|password|passwd|credentials?)"
+            r"[ \t]*:[ \t]*([^\s\"',;/][^\r\n\"']{0,4095})"
         ),
         1,
     ),
-    # A bare Bearer token (case as written by HTTP tools).
+    # A bare Bearer token in any case. A token has a digit or symbol; a word does not.
     (
         "authorization_header",
-        re.compile(r"\bBearer[ \t]+([A-Za-z0-9._~+/=-]{8,4096})"),
+        re.compile(
+            r"(?i)\bbearer[ \t]+(?=[A-Za-z]{0,4096}[0-9._~+/=-])([A-Za-z0-9._~+/=-]{8,4096})"
+        ),
         1,
     ),
     # Metasploit login scanners: Success: 'user:password'
