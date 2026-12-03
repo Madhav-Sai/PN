@@ -22,9 +22,7 @@ from packages.domain.redaction import (
     HIGH_ENTROPY,
     REDACTOR,
     VERSION,
-    Action,
     redact,
-    redact_text,
 )
 from packages.storage.objects import ObjectStore
 
@@ -106,47 +104,31 @@ class Preview:
     truncated: bool
     ambiguous: bool
     report: dict[str, Any]
+    # True when flagged values cannot be located: no content is returned at all.
+    withheld: bool = False
 
 
-FLAGGED_BLOCK = "[lines hidden: flagged for review]"
-WITHHELD = "[preview withheld: flagged values could not be located]"
+# Flags that point at the exact value: the preview can replace just that run.
+LOCATED_FLAGS = frozenset({"high_entropy_string"})
 
 
-def hide_flagged_lines(text: str) -> str:
-    """Hide every block of a redacted copy that still holds a flagged value.
+def must_withhold(report: dict[str, Any]) -> bool:
+    """Whether the redaction report holds a flag the preview cannot locate.
 
-    The copy keeps flagged values for a lead to judge. A short one (a password after
-    a keyword, a community string) has no shape of its own, and its value may sit on
-    a line after the keyword (a CSV row, a YAML block, a wrapped JSON value). So the
-    preview hides the whole block around each flag, from the blank line before it to
-    the blank line after it. The redactor is run again over the copy, where its own
-    masks count as handled; a flag with no line, or a pass that cannot run, withholds
-    the whole preview.
+    A long random run is flagged where it stands and is replaced in the preview. Any
+    other flag (a secret keyword with no mask after it, an unmasked user:value@host,
+    a lone carriage return, hidden characters, too many hits to list) only says that
+    something near it may be a secret. Where that value sits depends on layout (the
+    next line, after a blank line, before the keyword), so no window around it is
+    safe: the whole preview is withheld. The report covers the whole file, so a
+    keyword past the preview's cut still counts.
     """
-    again = redact_text(text)
-    if again.text is None:
-        return WITHHELD
-    flagged = {hit.line for hit in again.hits if hit.action is Action.FLAGGED}
-    lines = text.split("\n")
-    if any(not 1 <= number <= len(lines) for number in flagged):
-        return WITHHELD
-    hidden = [False] * len(lines)
-    for number in flagged:
-        first = last = number - 1
-        while first > 0 and lines[first - 1].strip():
-            first -= 1
-        while last < len(lines) - 1 and lines[last + 1].strip():
-            last += 1
-        for index in range(first, last + 1):
-            hidden[index] = True
-    shown: list[str] = []
-    for index, line in enumerate(lines):
-        if not hidden[index]:
-            shown.append(line)
-        elif index == 0 or not hidden[index - 1]:
-            shown.append(FLAGGED_BLOCK)
-    # Long random runs are hidden wherever they are; brackets keep masks out of them.
-    return HIGH_ENTROPY.sub("[FLAGGED:review]", "\n".join(shown))
+    if report.get("unsupported"):
+        return True
+    return any(
+        hit.get("action") == "flagged" and hit.get("kind") not in LOCATED_FLAGS
+        for hit in report.get("hits", [])
+    )
 
 
 def restricted_preview(
@@ -160,12 +142,20 @@ def restricted_preview(
     existing = _existing(connection, artifact_id)
     if existing is None:
         return None
+    if must_withhold(existing.details):
+        return Preview(
+            existing.derived_artifact_id,
+            "",
+            False,
+            True,
+            existing.details,
+            withheld=True,
+        )
     _, data = read_artifact(connection, store, existing.derived_artifact_id)
     text = data.decode("utf-8")
     truncated = len(text) > PREVIEW_CHARACTERS
-    text = text[:PREVIEW_CHARACTERS]
-    if existing.details.get("flagged") or existing.details.get("ambiguous"):
-        text = hide_flagged_lines(text)
+    # Brackets keep masks ([REDACTED:kind]) out of a run.
+    text = HIGH_ENTROPY.sub("[FLAGGED:review]", text[:PREVIEW_CHARACTERS])
     return Preview(
         existing.derived_artifact_id,
         text,

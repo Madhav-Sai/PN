@@ -870,3 +870,28 @@ def test_noexec_is_not_tool_context():
     result = redact_text(line)
     assert result.text == line
     assert [hit.action for hit in result.hits] == [Action.FLAGGED]
+
+
+def test_the_preview_is_withheld_unless_every_flag_is_located():
+    from packages.database.redactions import must_withhold
+
+    def report(*hits, unsupported=None):
+        return {
+            "unsupported": unsupported,
+            "hits": [{"kind": k, "line": 1, "action": a} for k, a in hits],
+        }
+
+    assert not must_withhold(report())
+    assert not must_withhold(report(("github_token", "masked")))
+    assert not must_withhold(report(("high_entropy_string", "flagged")))
+    for kind in (
+        "unmasked_secret_keyword",
+        "unmasked_credential_shape",
+        "cr_line_breaks",
+        "obfuscated_text",
+        "too_many_hits",
+    ):
+        assert must_withhold(
+            report(("high_entropy_string", "flagged"), (kind, "flagged"))
+        )
+    assert must_withhold(report(unsupported="redaction_conflict"))

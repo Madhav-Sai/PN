@@ -33,11 +33,17 @@ class Permission(StrEnum):
     REVIEW_FINDINGS = "review_findings"
     APPROVE_NOT_APPLICABLE = "approve_not_applicable"
     READ_RUNS = "read_runs"
+    READ_AI_STATUS = "read_ai_status"
 
 
 ROLE_PERMISSIONS = {
     MembershipRole.OWNER: frozenset(
-        {Permission.READ_ORGANIZATION, Permission.LIST_MEMBERS, Permission.READ_AUDIT}
+        {
+            Permission.READ_ORGANIZATION,
+            Permission.LIST_MEMBERS,
+            Permission.READ_AUDIT,
+            Permission.READ_AI_STATUS,
+        }
     ),
     MembershipRole.LEAD: frozenset(
         {
@@ -63,6 +69,7 @@ ROLE_PERMISSIONS = {
             Permission.READ_FINDINGS,
             Permission.MERGE_FINDINGS,
             Permission.READ_RUNS,
+            Permission.READ_AI_STATUS,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),

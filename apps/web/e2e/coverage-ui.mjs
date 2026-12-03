@@ -17,10 +17,10 @@ const block = (counts, applicable, assessed, completion) => ({
   total: Object.values(counts).reduce((a, b) => a + b, 0), applicable, assessed, completion,
   by_status: { pass: 0, fail: 0, partial: 0, blocked: 0, pending: 0, not_applicable: 0, ...counts },
 });
-// Deliberately odd numbers (7 of 13 is 53.8%, rounded down by the server) so any
-// client-side arithmetic or rounding would show.
+// Deliberately odd numbers (2 of 3 is 66.6% from the server, which rounds down; a
+// client rounding to nearest would say 67%) so any client arithmetic would show.
 const report = {
-  checks: block({ pass: 5, fail: 2, partial: 1, blocked: 2, pending: 3, not_applicable: 1 }, 13, 7, "53.8%"),
+  checks: block({ pass: 1, fail: 1, blocked: 1, not_applicable: 1 }, 3, 2, "66.6%"),
   by_category: {
     encryption: block({ pass: 3, fail: 1, partial: 1, pending: 1 }, 6, 4, "66.6%"),
     segmentation: block({ not_applicable: 1 }, 0, 0, "N/A"),
@@ -75,8 +75,8 @@ try {
   await page.goto(`${BASE}/engagements/${ENG}/coverage?org=${ORG}`);
   await page.getByRole("heading", { name: "Matrix" }).waitFor();
   // The headline numbers are the server's, unchanged.
-  check((await page.getByTestId("completion").innerText()) === "53.8%", "completion not the server's");
-  check((await page.getByTestId("assessed").innerText()) === "7 of 13", "assessed count wrong");
+  check((await page.getByTestId("completion").innerText()) === "66.6%", "completion not the server's");
+  check((await page.getByTestId("assessed").innerText()) === "2 of 3", "assessed count wrong");
   check((await page.getByTestId("assets").innerText()).startsWith("2 of 3 in scope (66.6%)"), "asset line wrong");
 
   // Every matrix cell is the server's count, per category and in total.
@@ -91,8 +91,8 @@ try {
   }
   check((await cell("segmentation", "data-completion")) === "N/A (nothing applicable)", "N/A shown as a number");
   check((await cell("services", "data-completion")) === "42.8%", "category completion not the server's");
-  check((await cell("All checks", 'data-status="blocked"')) === "2", "total blocked wrong");
-  check((await cell("All checks", "data-completion")) === "53.8%", "total completion wrong");
+  check((await cell("All checks", 'data-status="blocked"')) === "1", "total blocked wrong");
+  check((await cell("All checks", "data-completion")) === "66.6%", "total completion wrong");
   check((await page.getByTestId("na-awaiting").innerText()).includes("1 not-applicable check awaiting"),
     "awaiting approval not explained");
 

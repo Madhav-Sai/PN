@@ -4,7 +4,13 @@ from packages.domain.identity import MembershipRole
 from packages.domain.permissions import ROLE_PERMISSIONS, Permission, permits
 
 EXPECTED = {
-    MembershipRole.OWNER: {"read_organization", "list_members", "read_audit"},
+    # read_ai_status (M6-08): model health, budget and usage, read-only.
+    MembershipRole.OWNER: {
+        "read_organization",
+        "list_members",
+        "read_audit",
+        "read_ai_status",
+    },
     MembershipRole.LEAD: {
         "read_organization",
         "create_engagement_draft",
@@ -28,6 +34,7 @@ EXPECTED = {
         "read_findings",
         "merge_findings",
         "read_runs",
+        "read_ai_status",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {

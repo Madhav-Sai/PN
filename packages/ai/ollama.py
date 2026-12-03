@@ -137,3 +137,62 @@ class OllamaProvider:
                 latency_ms=int((time.monotonic() - started) * 1000),
             ),
         )
+
+
+@dataclass(frozen=True)
+class Health:
+    """What a status page may say about the local model: no prompts, no evidence."""
+
+    state: str  # ok, model_missing, unreachable or error
+    detail: str
+    latency_ms: int
+
+
+MAX_TAGS_BYTES = 256 * 1024
+
+
+def check_health(
+    settings: OllamaSettings,
+    transport: httpx2.BaseTransport | None = None,
+    timeout_seconds: float = 3.0,
+) -> Health:
+    """List the endpoint's models (GET /api/tags) and say whether ours is there.
+
+    The same rules as completion apply: a private endpoint only, no proxies from the
+    environment, no redirects, a short timeout and a bounded response.
+    """
+    started = time.monotonic()
+
+    def elapsed() -> int:
+        return int((time.monotonic() - started) * 1000)
+
+    try:
+        with httpx2.Client(
+            transport=transport,
+            timeout=timeout_seconds,
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            response = client.get(
+                private_endpoint(settings.base_url) + "/api/tags",
+                headers={"Accept": "application/json"},
+            )
+            raw = response.content
+    except httpx2.TimeoutException:
+        return Health("unreachable", "timed out", elapsed())
+    except httpx2.HTTPError:
+        return Health("unreachable", "connection failed", elapsed())
+    if response.status_code != 200:
+        return Health("error", f"returned HTTP {response.status_code}", elapsed())
+    if len(raw) > MAX_TAGS_BYTES:
+        return Health("error", "model list too large", elapsed())
+    try:
+        names = {
+            str(model["name"]) for model in json.loads(raw)["models"] if "name" in model
+        }
+    except (ValueError, KeyError, TypeError):
+        return Health("error", "malformed model list", elapsed())
+    wanted = settings.model
+    if wanted in names or f"{wanted}:latest" in names:
+        return Health("ok", f"model {wanted} available", elapsed())
+    return Health("model_missing", f"model {wanted} is not installed", elapsed())

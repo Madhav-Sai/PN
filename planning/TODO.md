@@ -152,10 +152,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M2-11
   - Acceptance: Original hash unchanged after parsing/redaction.
 
-- [ ] **M2-13 — Implement redaction with restricted preview**
+- [x] **M2-13 — Implement redaction with restricted preview**
   - Dependency: M2-12
   - Acceptance: Known token/secret fixtures masked; ambiguity flagged.
-  - Status: Verified, awaiting review
 
 - [x] **M2-14 — Create artifact access/download endpoint**
   - Dependency: M2-13
@@ -403,14 +402,14 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M6-05
   - Acceptance: Evidence, contradiction, status and CVSS rationale visible.
 
-- [ ] **M6-07 — Build coverage matrix and limits display**
+- [x] **M6-07 — Build coverage matrix and limits display**
   - Dependency: M6-06
   - Acceptance: Counts match deterministic backend, no fake progress.
-  - Status: Verified, awaiting review
 
 - [ ] **M6-08 — Build local model and budget settings**
   - Dependency: M6-07
   - Acceptance: Cloud disabled; provider health and usage shown.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-09 — Create report snapshot schema**
   - Dependency: M6-08

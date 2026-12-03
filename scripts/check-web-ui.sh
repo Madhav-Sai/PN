@@ -14,3 +14,4 @@ node e2e/approvals-ui.mjs
 node e2e/evidence-ui.mjs
 node e2e/finding-ui.mjs
 node e2e/coverage-ui.mjs
+node e2e/models-ui.mjs

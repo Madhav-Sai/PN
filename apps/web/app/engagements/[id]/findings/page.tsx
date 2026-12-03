@@ -22,10 +22,20 @@ export default function FindingsPage() {
 
   useEffect(() => {
     if (!org) return;
+    // A response for an earlier filter that arrives late is ignored.
+    let current = true;
     const query = status ? `?status=${status}` : "";
+    setFindings(null);
     api<Finding[]>(`/v1/engagements/${id}/findings${query}`, org.id)
-      .then(setFindings)
-      .catch((failure) => setError(failure instanceof ApiError ? failure.message : "Could not load findings"));
+      .then((list) => {
+        if (current) setFindings(list);
+      })
+      .catch((failure) => {
+        if (current) setError(failure instanceof ApiError ? failure.message : "Could not load findings");
+      });
+    return () => {
+      current = false;
+    };
   }, [id, org, status]);
 
   if (!org) return null;

@@ -139,13 +139,30 @@ export default function ArtifactPage() {
             {view.preview.report.masked} value{view.preview.report.masked === 1 ? "" : "s"} masked,{" "}
             {view.preview.report.flagged} flagged for review.
           </p>
-          {view.preview.ambiguous && (
-            <Notice kind="error">Some lines hold values flagged for review; those lines are hidden here. A lead must check the redacted copy before it is shared.</Notice>
+          {view.preview.withheld ? (
+            <Notice kind="error">
+              <span data-testid="withheld">
+                The preview is withheld: this copy holds values flagged for review that cannot be located
+                automatically, so none of its text is shown.
+                {can(org, "download_artifact")
+                  ? " Review the original below before the copy is shared."
+                  : " A lead must review it."}
+              </span>
+            </Notice>
+          ) : (
+            <>
+              {view.preview.ambiguous && (
+                <Notice kind="error">
+                  Long random values that may be secrets are replaced with [FLAGGED:review]. A lead must check
+                  the copy before it is shared.
+                </Notice>
+              )}
+              <pre data-testid="preview" className="preview">
+                {view.preview.content}
+              </pre>
+              {view.preview.truncated && <p>Preview truncated.</p>}
+            </>
           )}
-          <pre data-testid="preview" className="preview">
-            {view.preview.content}
-          </pre>
-          {view.preview.truncated && <p>Preview truncated.</p>}
         </>
       )}
       {view.kind === "missing" && (

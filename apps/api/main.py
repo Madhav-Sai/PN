@@ -1,5 +1,5 @@
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.engine import Engine
 
+from apps.api.ai import ai_router
 from apps.api.approvals import approvals_router
 from apps.api.artifacts import artifacts_router
 from apps.api.audit import audit_router
@@ -20,6 +21,7 @@ from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
 from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
+from packages.ai.ollama import Health, OllamaSettings, check_health
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.connection import database_url
@@ -41,6 +43,8 @@ def create_app(
     max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
     parse_runner: ParseRunner | None = None,
     advisories: Mapping[str, Advisory] | None = None,
+    local_model: OllamaSettings | None = None,
+    model_probe: Callable[[OllamaSettings], Health] = check_health,
 ) -> FastAPI:
     app = FastAPI(
         title="PN Sentinel",
@@ -112,6 +116,9 @@ def create_app(
                 approvals_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(
+                ai_router(auth_store, tenant_engine, local_model, model_probe)
+            )
+            app.include_router(
                 engagements_router(
                     auth_store, tenant_engine, oidc.settings.public_origin
                 )
@@ -141,7 +148,19 @@ def configured_app() -> FastAPI:
         load_advisories(Path(os.environ["ADVISORY_CATALOG"]))
         if os.environ.get("ADVISORY_CATALOG")
         else None,
+        local_model_from_environment(),
     )
+
+
+def local_model_from_environment() -> OllamaSettings | None:
+    """A local model only: OllamaSettings refuses any endpoint that is not private."""
+    base_url = os.environ.get("OLLAMA_BASE_URL")
+    model = os.environ.get("OLLAMA_MODEL")
+    if not base_url and not model:
+        return None
+    if not base_url or not model:
+        raise RuntimeError("OLLAMA_BASE_URL and OLLAMA_MODEL must be set together")
+    return OllamaSettings(base_url, model)
 
 
 app = configured_app()

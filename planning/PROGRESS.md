@@ -2130,3 +2130,53 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - `scripts/check.sh`: exit 0, 817 passed.
 - `scripts/check-db.sh -q`: 193 passed.
 - `scripts/check-web-ui.sh`: 8 PASS.
+
+## 2026-12-03 — M6-08 local model and budget settings: Verified, awaiting review
+- **Configuration:**
+  - `OLLAMA_BASE_URL` and `OLLAMA_MODEL` must be set together.
+  - `OllamaSettings` refuses any endpoint that is not private, for example `https://api.example.com`.
+  - There is no cloud configuration at all.
+- **Health:** `check_health` lists the endpoint's models (GET `/api/tags`) under the same rules as completion: private endpoint, no proxies, no redirects, a 3 s timeout and a 256 KB cap. It reports ok, model_missing, unreachable or error.
+- **API:** `GET /v1/ai/status` (new permission `read_ai_status`, owner and lead; role matrix pin updated). Read-only. It returns:
+  - the mode now (model, or rule-only with the reason);
+  - cloud `enabled: false` with the reason, as a fact of the release;
+  - local health;
+  - this month's budget (limit, spent, reserved, available, from `budget_state`);
+  - usage grouped by provider, model, local, mode and outcome.
+  - The caller is authorized before the probe runs.
+  - The probe runs outside any transaction and is cached for 15 s.
+- **Page:** `/settings/models`, with a "Models and budget" nav item.
+  - Shows mode with "nothing switches to the cloud", cloud "Disabled." with the reason, and local health, model and endpoint.
+  - Shows the budget figures exactly as the server sends them, with a zero-budget explanation, and a usage table.
+  - "Check again" re-asks the server. There are no setting controls, and the page never writes.
+- **Tests:**
+  - `test_ai_status_shows_cloud_off_local_health_budget_and_usage`: usage deltas, budget arithmetic from the server, a single probe through the cache, 403 for analyst and reviewer, no probe for refused callers on a fresh app, unreachable gives rule-only, no model gives rule-only.
+  - `test_the_local_model_must_be_private_and_fully_configured`.
+  - Ollama health unit tests.
+  - `e2e/models-ui.mjs`.
+- **Mutations detected (5):** client-computed budget, fallback note removed, wrong permission, no cache, probe before authorization.
+- **Limitation:** no budget is enforced against local models because they cost nothing. Paid providers do not exist in this release.
+
+## Fixes after the re-review at 89f8cce
+- **M2-13:** Accept with notes. Marked Done. The trade-offs are recorded above.
+- **M6-07:** Accept with notes. Marked Done.
+  - The headline test now uses 2 of 3 (66.6%), so a client rounding to nearest is detected.
+  - Recorded:
+    - the three coverage reads run under READ COMMITTED and can disagree under a concurrent change;
+    - no fixture has an other-version check on an out-of-scope asset.
+- **M6-05 (Major): the preview is withheld whenever the stored report holds a flag that does not point at the exact value.** That covers a keyword with no mask, an unmasked `user:value@host`, a lone CR, hidden characters, too many hits, or unsupported content.
+  - Only long random runs, which are flagged where they stand, are replaced in place.
+  - The decision uses the report for the whole file, so a keyword past the 64 KB preview cut still counts. No layout-based window is used, so blank lines, CRLF or values before keywords cannot defeat it.
+  - The API returns `withheld: true` with empty content. The viewer says so and points those with download permission at the original.
+  - **Tests:**
+    - `test_preview_is_withheld_when_flagged_values_cannot_be_located` uses the reviewer's blank-line case.
+    - A unit test covers `must_withhold`.
+    - The e2e test covers a withheld copy.
+  - **Mutations detected:** never withhold; UI ignoring `withheld`.
+- **M6-06 note:** 0054 was edited in place before any release. Development databases must be rebuilt; no deployed database exists.
+- **Race fixed:** the findings list now ignores a response for an earlier filter. It was found as an intermittent e2e failure.
+
+**Commands.**
+- `scripts/check.sh`: exit 0, 819 passed.
+- `scripts/check-db.sh -q`: 195 passed.
+- `scripts/check-web-ui.sh`: 9 PASS, run twice.

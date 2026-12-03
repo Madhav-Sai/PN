@@ -199,8 +199,10 @@ try {
   check((await page.locator(`tr[data-finding="${OPEN}"] [data-testid=severity-cell]`).innerText()) === "not scored",
     "list unscored wording");
   await page.getByLabel("Status").selectOption("rejected");
-  await page.locator(`tr[data-finding="${CLOSED}"]`).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll("tr[data-finding]").length === 1, null,
+    { timeout: 5000 }).catch(() => {});
   check((await page.locator("tr[data-finding]").count()) === 1, "filter not applied");
+  check((await page.locator(`tr[data-finding="${CLOSED}"]`).count()) === 1, "filtered row missing");
   check(posts.some((p) => p.query === "?status=rejected"), "filter not sent to the server");
   await page.context().close();
 

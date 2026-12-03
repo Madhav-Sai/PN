@@ -98,6 +98,8 @@ class PreviewResult(BaseModel):
     truncated: bool
     ambiguous: bool
     report: dict[str, Any]
+    # Flagged values that cannot be located: content is empty, nothing is shown.
+    withheld: bool = False
 
 
 class DownloadGrantResult(BaseModel):

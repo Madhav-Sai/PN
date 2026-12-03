@@ -114,6 +114,11 @@ try {
       if (!one[2]) return json(meta);
       if (one[2] === "/preview") {
         if (!redaction) return json({ detail: { detail: "no redacted copy", code: "redaction_required" } }, 409);
+        // The server withholds a copy whose flags it cannot locate: no text at all.
+        if (redaction.flagged > 0) {
+          return json({ derived_id: redaction.redacted_id, truncated: false, ambiguous: true, content: "",
+            withheld: true, report: report(redaction.masked, redaction.flagged) });
+        }
         return json({ derived_id: redaction.redacted_id, truncated: false, ambiguous: redaction.ambiguous,
           content: "token: [REDACTED:github_token]\nObserved on 192.0.2.10",
           report: report(redaction.masked, redaction.flagged) });
@@ -213,8 +218,9 @@ try {
 
   // A restricted artifact says so before download.
   await page.goto(`${BASE}/artifacts/${FLAGGED}?org=${ORG}`);
-  await page.getByTestId("preview").waitFor();
-  check(await page.getByText("Some lines hold values flagged for review; those lines are hidden here.", { exact: false }).isVisible(), "ambiguity not warned");
+  await page.getByTestId("withheld").waitFor();
+  check((await page.getByTestId("preview").count()) === 0, "a withheld copy rendered a preview");
+  check((await page.getByTestId("withheld").innerText()).includes("Review the original below"), "withheld wording");
   await page.getByTestId("original").locator("summary").click();
   check(await page.getByText("This artifact is classified restricted.").isVisible(), "restricted not warned");
 

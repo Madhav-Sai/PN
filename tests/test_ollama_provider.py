@@ -142,3 +142,39 @@ def test_timeouts_and_connection_failures_become_provider_errors():
     for handler in (timeout, refused):
         with pytest.raises(ProviderError):
             provider(handler).complete(REQUEST)
+
+
+def _tags(status: int, body: object) -> httpx2.MockTransport:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET" and request.url.path == "/api/tags"
+        return httpx2.Response(status, json=body)
+
+    return httpx2.MockTransport(handler)
+
+
+def test_health_reports_whether_the_configured_model_is_installed():
+    from packages.ai.ollama import check_health
+
+    settings = OllamaSettings("http://127.0.0.1:11434", "llama3.1:8b")
+    present = check_health(settings, _tags(200, {"models": [{"name": "llama3.1:8b"}]}))
+    assert present.state == "ok"
+    latest = check_health(
+        OllamaSettings("http://127.0.0.1:11434", "qwen2"),
+        _tags(200, {"models": [{"name": "qwen2:latest"}]}),
+    )
+    assert latest.state == "ok"
+    missing = check_health(settings, _tags(200, {"models": [{"name": "other"}]}))
+    assert missing.state == "model_missing" and "llama3.1:8b" in missing.detail
+    assert check_health(settings, _tags(500, {})).state == "error"
+    assert check_health(settings, _tags(200, {"no": "models"})).state == "error"
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused", request=request)
+
+    down = check_health(settings, httpx2.MockTransport(refuse))
+    assert (down.state, down.detail) == ("unreachable", "connection failed")
+
+    def slow(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("slow", request=request)
+
+    assert check_health(settings, httpx2.MockTransport(slow)).detail == "timed out"

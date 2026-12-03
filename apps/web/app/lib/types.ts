@@ -213,4 +213,12 @@ export type RedactionReport = {
 
 export type RedactionResult = { original_id: string; derived_id: string | null; report: RedactionReport };
 
-export type Preview = { derived_id: string; content: string; truncated: boolean; ambiguous: boolean; report: RedactionReport };
+export type Preview = {
+  derived_id: string;
+  content: string;
+  truncated: boolean;
+  ambiguous: boolean;
+  report: RedactionReport;
+  /** Flagged values the server cannot locate: no content is sent. */
+  withheld?: boolean;
+};

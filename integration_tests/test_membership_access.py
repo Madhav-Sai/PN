@@ -3329,10 +3329,9 @@ def test_redaction_masks_known_secrets_flags_ambiguity_and_keeps_original(
     assert "Observed on 192.0.2.10:443" in content
     # The flagged random blob's whole line is hidden in the preview.
     assert "[REDACTED:private_key]" in content
-    assert (
-        "[lines hidden: flagged for review]" in content
-        and "unknown blob" not in content
-    )
+    # Only the random blob is flagged, where it stands: it is replaced in place.
+    assert "unknown blob [FLAGGED:review]" in content
+    assert preview.json()["withheld"] is False
     assert preview.json()["ambiguous"] is True and preview.json()["truncated"] is False
 
     with as_member(organizations, "lead") as (connection, _):
@@ -6188,51 +6187,29 @@ def test_r3_reviewers_inspect_redacted_sources_but_cannot_download(
         )
 
 
-def test_preview_hides_blocks_with_short_flagged_values(
+def test_preview_is_withheld_when_flagged_values_cannot_be_located(
     upload_client, organizations, artifact_store
 ):
-    """A short value has no shape to mask, and may sit on the line after its keyword
-    (a CSV row): the preview hides the whole block around each flag."""
-    engagement, _, headers = approved_scope(upload_client, organizations, "flag-lines")
+    """A short value after a keyword has no shape of its own, and where it sits
+    depends on layout (after a blank line, before the keyword). No window around the
+    flag is safe, so the whole preview is withheld; the report says why."""
+    engagement, _, headers = approved_scope(upload_client, organizations, "withheld")
     plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
-    community = "Sum" + "mer24!"
-    password = "Win" + "ter25#"
-    note = "\n".join(
-        [
-            f"SNMP community string: {community}",
-            "",
-            "Observed on 192.0.2.10",
-            "",
-            "kennwort geheim" + "123",
-            "",
-            "Banner: OpenSSH 9.6",
-            "",
-            "user,password",
-            f"admin,{password}",
-        ]
-    )
+    community = "Win" + "ter25#"
+    note = f"Observed on 192.0.2.10\n\nSNMP community string:\n\n    {community}\n"
     created = upload_client.post(
         f"/v1/engagements/{engagement}/notes", json={"text": note}, headers=plain
     ).json()
     route = f"/v1/artifacts/{created['id']}"
     report = upload_client.post(route + "/redactions", headers=plain).json()["report"]
-    assert report["flagged"] >= 3 and report["ambiguous"] is True
+    assert report["ambiguous"] is True
+    assert "unmasked_secret_keyword" in {hit["kind"] for hit in report["hits"]}
     with other_session(upload_client, organizations, "reviewer") as reviewer:
         preview = upload_client.get(route + "/preview", headers=reviewer)
     assert preview.status_code == 200
-    assert preview.json()["content"].split("\n") == [
-        "[lines hidden: flagged for review]",
-        "",
-        "Observed on 192.0.2.10",
-        "",
-        "[lines hidden: flagged for review]",
-        "",
-        "Banner: OpenSSH 9.6",
-        "",
-        "[lines hidden: flagged for review]",
-    ]
-    for value in (community, "geheim", password):
-        assert value not in preview.text
+    body = preview.json()
+    assert body["withheld"] is True and body["content"] == ""
+    assert community not in preview.text and "192.0.2.10" not in preview.text
 
 
 # --- M4-08 usage and pricing metadata ------------------------------------------------
@@ -6331,6 +6308,155 @@ def test_usage_records_distinguish_local_remote_and_label_costs(organizations):
         Decimal("0.4200"),
     )
     assert third.reservation_id == reservation
+
+
+# --- M6-08 model and budget status ----------------------------------------------
+
+
+def ai_client(organizations, local=None, probe=None):
+    from packages.ai.ollama import check_health
+
+    settings = OIDCSettings(
+        issuer=ISSUER,
+        authorization_endpoint=ISSUER + "/authorize",
+        token_endpoint=ISSUER + "/token",
+        jwks_uri=ISSUER + "/keys",
+        client_id="synthetic-client",
+        client_secret="synthetic-test-only",
+        public_origin=ORIGIN,
+    )
+    app = create_app(
+        OIDCClient(settings),
+        organizations.store,
+        organizations.runtime,
+        local_model=local,
+        model_probe=probe or check_health,
+    )
+    return TestClient(app, base_url=ORIGIN)
+
+
+def test_ai_status_shows_cloud_off_local_health_budget_and_usage(organizations):
+    from packages.ai.ollama import Health, OllamaSettings
+
+    probes = []
+
+    def probe(settings):
+        probes.append(settings.model)
+        return Health("ok", f"model {settings.model} available", 12)
+
+    local = OllamaSettings("http://127.0.0.1:11434", "llama3.1:8b")
+    set_budget(organizations, Decimal("250.00"))
+    reserve_as_lead(organizations, "1.50")
+    request = ModelRequest(
+        task=ModelTask.TRIAGE,
+        prompt_version="triage-1",
+        response_schema="triage.v1",
+        messages=(Message(role=Role.SYSTEM, content="s"),),
+    )
+
+    def usage_count(rows, mode):
+        return sum(row["requests"] for row in rows if row["mode"] == mode)
+
+    with ai_client(organizations, local, probe) as client:
+        headers = draft_session(client, organizations, "lead")
+        before = client.get("/v1/ai/status", headers=headers)
+        assert before.status_code == 200, before.text
+        assert before.headers["cache-control"] == "no-store"
+        lead = organizations.people["lead"]
+        with as_member(organizations, "lead") as (connection, _):
+            for routed in (
+                ModelRouter(MockProvider()).run(request),
+                ModelRouter(MockProvider([RuntimeError("down")])).run(request),
+            ):
+                record_usage(
+                    connection,
+                    org_id=organizations.org,
+                    actor=lead,
+                    request=request,
+                    routed=routed,
+                )
+        body = client.get("/v1/ai/status", headers=headers).json()
+        # Cloud is off as a fact of this release, and says why.
+        assert (
+            body["cloud"]["enabled"] is False and "disabled" in body["cloud"]["reason"]
+        )
+        assert body["mode"] == "model"
+        assert (
+            body["local"]["state"] == "ok" and body["local"]["model"] == "llama3.1:8b"
+        )
+        assert body["local"]["endpoint"] == "http://127.0.0.1:11434"
+        budget = body["budget"]
+        assert Decimal(budget["limit_inr"]) == Decimal("250.00")
+        assert Decimal(budget["reserved_inr"]) >= Decimal("1.50")
+        assert Decimal(budget["available_inr"]) == Decimal(
+            budget["limit_inr"]
+        ) - Decimal(budget["committed_inr"]) - Decimal(budget["reserved_inr"])
+        assert len(budget["month"]) == 7
+        old = before.json()["usage"]
+        assert usage_count(body["usage"], "model") == usage_count(old, "model") + 1
+        assert (
+            usage_count(body["usage"], "rule_only") == usage_count(old, "rule_only") + 1
+        )
+        # One probe serves many requests.
+        assert probes == ["llama3.1:8b"]
+        # Roles without the permission get 403 and never trigger a probe.
+        for role in ("analyst", "reviewer"):
+            assert (
+                client.get(
+                    "/v1/ai/status", headers=draft_session(client, organizations, role)
+                ).status_code
+                == 403
+            )
+        other = {**headers, "X-Organization-ID": str(organizations.unrelated)}
+        assert client.get("/v1/ai/status", headers=other).status_code in (403, 404)
+        assert probes == ["llama3.1:8b"]
+
+    # On a fresh application (empty cache), refused callers never reach the probe.
+    fresh = []
+
+    def counted(settings):
+        fresh.append(settings.model)
+        return Health("ok", "available", 1)
+
+    with ai_client(organizations, local, counted) as client:
+        for role in ("analyst", "reviewer"):
+            refused = client.get(
+                "/v1/ai/status", headers=draft_session(client, organizations, role)
+            )
+            assert refused.status_code == 403
+        assert fresh == []
+
+    down = Health("unreachable", "connection failed", 3000)
+    with ai_client(organizations, local, lambda _: down) as client:
+        body = client.get(
+            "/v1/ai/status", headers=draft_session(client, organizations, "owner")
+        ).json()
+        assert (
+            body["mode"] == "rule_only" and "connection failed" in body["mode_reason"]
+        )
+        assert body["local"]["state"] == "unreachable"
+    with ai_client(organizations) as client:
+        body = client.get(
+            "/v1/ai/status", headers=draft_session(client, organizations, "lead")
+        ).json()
+        assert body["mode"] == "rule_only" and body["local"] is None
+        assert body["mode_reason"] == "No local model is configured."
+
+
+def test_the_local_model_must_be_private_and_fully_configured(monkeypatch):
+    from apps.api.main import local_model_from_environment
+
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    assert local_model_from_environment() is None
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    with pytest.raises(RuntimeError):
+        local_model_from_environment()
+    monkeypatch.setenv("OLLAMA_MODEL", "llama3.1:8b")
+    assert local_model_from_environment().model == "llama3.1:8b"
+    monkeypatch.setenv("OLLAMA_BASE_URL", "https://api.example.com")
+    with pytest.raises(ValueError):
+        local_model_from_environment()
 
 
 # --- M4-09 curated knowledge documents -----------------------------------------------

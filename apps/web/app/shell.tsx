@@ -18,6 +18,7 @@ const ROUTES: { pattern: RegExp; permission: string }[] = [
   { pattern: /^\/engagements\/[^/]+\/evidence$/, permission: "read_artifact" },
   { pattern: /^\/runs\/[^/]+$/, permission: "read_runs" },
   { pattern: /^\/approvals$/, permission: "decide_approval" },
+  { pattern: /^\/settings\/models$/, permission: "read_ai_status" },
   { pattern: /^\/findings\/[^/]+$/, permission: "read_findings" },
   { pattern: /^\/artifacts\/[^/]+$/, permission: "read_artifact" },
   { pattern: /^\/engagements\/[^/]+$/, permission: "read_engagement_draft" },
@@ -31,6 +32,7 @@ function navigation(pathname: string, org: Organization): NavItem[] {
   const items: NavItem[] = [
     { label: "Overview", href: "/", permission: null },
     { label: "Approvals", href: "/approvals", permission: "decide_approval" },
+    { label: "Models and budget", href: "/settings/models", permission: "read_ai_status" },
   ];
   const engagement = pathname.match(/^\/engagements\/([^/]+)/)?.[1];
   if (engagement && engagement !== "new") {
