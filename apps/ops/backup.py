@@ -250,14 +250,14 @@ def create(
     return final
 
 
-def verify(backup: Path) -> dict[str, Any]:
-    """Check the encrypted files against the manifest. Needs no key."""
+def inspect_backup(backup: Path) -> dict[str, Any]:
+    """Validate the manifest and encrypted file sizes without reading payloads."""
     try:
         path = backup / "manifest.json"
         if path.is_symlink() or not path.is_file():
             raise BackupError("manifest missing or unreadable")
         manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raise BackupError("manifest missing or unreadable") from None
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise BackupError("not a PN Sentinel backup")
@@ -292,10 +292,22 @@ def verify(backup: Path) -> dict[str, Any]:
         try:
             if path.stat().st_size != entry["encrypted_bytes"]:
                 raise BackupError(f"{name}: size does not match the manifest")
-            if file_sha256(path) != entry["encrypted_sha256"]:
-                raise BackupError(f"{name}: hash does not match the manifest")
         except OSError as error:
             raise BackupError(f"{name}: unreadable") from error
+    return manifest
+
+
+def verify(backup: Path) -> dict[str, Any]:
+    """Check both encrypted SHA-256 values against the manifest. Needs no key."""
+    manifest = inspect_backup(backup)
+    for entry in manifest["files"]:
+        name = entry["file"]
+        try:
+            digest = file_sha256(backup / name)
+        except OSError as error:
+            raise BackupError(f"{name}: unreadable") from error
+        if digest != entry["encrypted_sha256"]:
+            raise BackupError(f"{name}: hash does not match the manifest")
     return manifest
 
 

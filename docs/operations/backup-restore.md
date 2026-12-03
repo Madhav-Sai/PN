@@ -42,7 +42,7 @@ Run daily (RPO 24 h). Example host crontab, from the checkout:
 
 - Each successful `create` then prunes. Backups older than `--keep-days` (default 30) are deleted, but the newest `--keep-min` (default 7) are always kept. `prune` touches only directories with this tool's names. It also removes failed `.partial-*` runs older than a day.
 - Retention of backups is part of the deletion policy. When an engagement's data must be deleted (M7-09), it remains in backups until they expire, so the retention period must fit within the contract's deletion deadline.
-- Until M7-08 adds alerts, check `pn-backup.log` for `FAIL` and confirm a new directory appears each day.
+- Check `pn-backup.log` for immediate failures and use the [local monitor](observability.md) to alert on missing, invalid or stale published backups.
 
 ## Restore by hand
 

@@ -34,6 +34,7 @@ from sqlalchemy.exc import (
 import packages.agent.coordinator as coordinator_module
 from apps.api.auth import SESSION_COOKIE
 from apps.api.main import create_app
+from apps.ops.monitor import DATABASE_METRIC_NAMES, METRICS_SQL
 from apps.parser.sandbox import Limits, run_parser
 from packages.agent.coordinator import CallerRefused, TracingEnabled, coordinate
 from packages.ai.contracts import (
@@ -8970,6 +8971,62 @@ def test_worker_leases_are_single_fenced_and_recoverable(organizations, workers)
             with pytest.raises(IntegrityError), connection.begin_nested():
                 raw_lease()
             savepoint.rollback()
+
+
+def test_ops_metrics_follow_the_database_queue_and_leases(organizations, workers):
+    def metrics():
+        with organizations.admin.connect() as connection:
+            values = connection.exec_driver_sql(METRICS_SQL).scalar_one()
+        assert set(values) == set(DATABASE_METRIC_NAMES)
+        assert all(type(value) is int and value >= 0 for value in values.values())
+        return values
+
+    before = metrics()
+    engagement = plain_engagement(organizations, "monitor")
+    org, lead = organizations.org, organizations.people["lead"]
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=org,
+            engagement_id=engagement,
+            actor=lead,
+            purpose="monitor",
+        )
+        version = move_run(
+            connection,
+            org_id=org,
+            actor=lead,
+            run_id=run,
+            to=RunState.RUNNING,
+            reason="start",
+            expected_version=1,
+        )
+        queued_task(connection, organizations, engagement, run, "waiting")
+        claimed, _ = queued_task(connection, organizations, engagement, run, "claimed")
+
+    with workers["alpha"].begin() as connection:
+        lease = leases.acquire(connection, claimed, ttl=60)
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            update(TaskLease)
+            .where(TaskLease.id == lease)
+            .values(expires_at=func.now() - timedelta(seconds=1))
+        )
+    active = metrics()
+    assert active["queued_jobs"] == before["queued_jobs"] + 1
+    assert active["expired_leases"] == before["expired_leases"] + 1
+
+    with as_member(organizations, "lead") as (connection, _):
+        move_run(
+            connection,
+            org_id=org,
+            actor=lead,
+            run_id=run,
+            to=RunState.PAUSED,
+            reason="analyst paused",
+            expected_version=version,
+        )
+    assert metrics()["queued_jobs"] == before["queued_jobs"]
 
 
 def test_stops_block_new_leases(organizations, workers):
