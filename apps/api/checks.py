@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
@@ -73,6 +73,29 @@ class CoverageOut(BaseModel):
     by_status: dict[str, int]
 
 
+class LimitItem(BaseModel):
+    """An open item that limits what the coverage says: not assessed, and why."""
+
+    id: UUID
+    check_id: str
+    title: str
+    category: str
+    asset_id: UUID | None
+    status: str  # blocked, partial, or not_applicable_unapproved
+    rationale: str | None
+    limitation: str  # The catalog's own statement of what the check cannot show.
+
+
+class Exclusions(BaseModel):
+    """Checks that exist but do not count, so the totals can be reconciled."""
+
+    out_of_scope_assets: int
+    other_catalog_versions: int
+
+
+MAX_LIMITS = 200
+
+
 class CoverageReport(BaseModel):
     checks: CoverageOut
     by_category: dict[str, CoverageOut]
@@ -80,6 +103,11 @@ class CoverageReport(BaseModel):
     assessed_assets: int
     asset_completion: str
     catalog: str
+    # Not-applicable checks still waiting for a reviewer: counted as pending above.
+    na_awaiting_approval: int = 0
+    excluded: Exclusions = Exclusions(out_of_scope_assets=0, other_catalog_versions=0)
+    limits: list[LimitItem] = []
+    limits_truncated: bool = False
 
 
 def _out(result: Coverage) -> CoverageOut:
@@ -188,10 +216,12 @@ def checks_router(
             # assets still in scope now, count toward coverage.
             rows = connection.execute(
                 select(
+                    MethodologyCheck.id,
                     MethodologyCheck.check_id,
                     MethodologyCheck.status,
                     MethodologyCheck.asset_id,
                     MethodologyCheck.na_approved_by,
+                    MethodologyCheck.rationale,
                 )
                 .outerjoin(Asset, Asset.id == MethodologyCheck.asset_id)
                 .where(
@@ -209,6 +239,24 @@ def checks_router(
                     )
                 )
             }
+            this_catalog = (MethodologyCheck.catalog_name == catalog.catalog.name) & (
+                MethodologyCheck.catalog_version == catalog.catalog.version
+            )
+            out_of_scope = connection.scalar(
+                select(func.count())
+                .select_from(MethodologyCheck)
+                .join(Asset, Asset.id == MethodologyCheck.asset_id)
+                .where(
+                    MethodologyCheck.engagement_id == engagement_id,
+                    this_catalog,
+                    EFFECTIVE != "in_scope",
+                )
+            )
+            other_versions = connection.scalar(
+                select(func.count())
+                .select_from(MethodologyCheck)
+                .where(MethodologyCheck.engagement_id == engagement_id, ~this_catalog)
+            )
         statuses = [coverage_status(row.status, row.na_approved_by) for row in rows]
         categories: dict[str, list[str]] = {}
         for row, status in zip(rows, statuses, strict=True):
@@ -218,7 +266,37 @@ def checks_router(
             in_scope,
             {str(r.asset_id) for r in rows if r.asset_id and r.status in ASSESSED},
         )
+        open_items: list[LimitItem] = []
+        awaiting = 0
+        for row in rows:
+            kind = row.status
+            if kind == "not_applicable" and row.na_approved_by is None:
+                kind = "not_applicable_unapproved"
+                awaiting += 1
+            if kind not in ("blocked", "partial", "not_applicable_unapproved"):
+                continue
+            definition = catalog.catalog.check(row.check_id)
+            open_items.append(
+                LimitItem(
+                    id=row.id,
+                    check_id=row.check_id,
+                    title=definition.title,
+                    category=definition.category,
+                    asset_id=row.asset_id,
+                    status=kind,
+                    rationale=row.rationale,
+                    limitation=definition.limitations,
+                )
+            )
+        open_items.sort(key=lambda item: (item.category, item.check_id, str(item.id)))
         return CoverageReport(
+            na_awaiting_approval=awaiting,
+            excluded=Exclusions(
+                out_of_scope_assets=out_of_scope or 0,
+                other_catalog_versions=other_versions or 0,
+            ),
+            limits=open_items[:MAX_LIMITS],
+            limits_truncated=len(open_items) > MAX_LIMITS,
             checks=_out(coverage(statuses)),
             by_category={
                 name: _out(coverage(s)) for name, s in sorted(categories.items())

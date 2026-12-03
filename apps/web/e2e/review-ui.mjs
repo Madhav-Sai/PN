@@ -45,6 +45,8 @@ const coverage = {
   checks: { total: 12, applicable: 11, assessed: 2, completion: "18.1%", by_status: {} },
   by_category: { segmentation: { total: 1, applicable: 0, assessed: 0, completion: "N/A", by_status: { blocked: 0, pending: 0 } } },
   in_scope_assets: 2, assessed_assets: 1, asset_completion: "50.0%", catalog: "pn-network-review 1.0.0",
+  na_awaiting_approval: 0, excluded: { out_of_scope_assets: 0, other_catalog_versions: 0 }, limits: [],
+  limits_truncated: false,
 };
 
 const failures = [];

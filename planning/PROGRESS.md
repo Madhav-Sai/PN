@@ -2059,3 +2059,40 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - `scripts/check.sh`: exit 0, 810 passed.
 - `scripts/check-db.sh -q`: 193 passed.
 - `scripts/check-web-ui.sh`: 7 PASS.
+
+## 2026-12-03 — M6-07 coverage matrix and limits: Verified, awaiting review
+- **API:** `GET /v1/engagements/{id}/coverage` adds fields, all computed on the server:
+  - `na_awaiting_approval`: not-applicable checks still counted as pending;
+  - `excluded`: checks on assets no longer in scope, and checks from other catalog versions, so totals reconcile;
+  - `limits`: every blocked, partial or unapproved not-applicable check, with the analyst's reason and the catalog's own `limitations` text. At most 200, with `limits_truncated`.
+- **Page:**
+  - The headline completion and the "assessed of applicable" figures are the server's strings.
+  - A category × status matrix (pass, fail, partial, blocked, pending, not applicable, applicable, completion) with an "All checks" row from the server totals.
+  - "N/A (nothing applicable)" instead of a number, and an explanation of what counts.
+  - Exclusions in words and the open items with reason and limitation.
+  - No progress bars and no client arithmetic.
+- **Tests:**
+  - The coverage integration test checks the limit list, rationale and limitation across the not-applicable lifecycle, a blocked check, and exclusions after scope revocation (they reconcile with the total).
+  - `e2e/coverage-ui.mjs` (added to `check-web-ui.sh`) uses deliberately odd counts. It asserts every matrix cell, N/A wording, exclusions, limits and truncation, no progress elements, and phone width.
+  - Mutations detected (5):
+    - client-side percentage;
+    - N/A shown as 0%;
+    - reason hidden;
+    - unapproved not-applicable checks not listed;
+    - exclusions not counted.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 810 passed.
+  - `scripts/check-db.sh -q`: 193 passed.
+  - `scripts/check-web-ui.sh`: 8 PASS.
+
+## 2026-12-03 — Re-review at 4a81fc3
+- **M6-06:** Accept with notes. Marked Done.
+  - The reason for clearing a score was discarded. This is now fixed; see below.
+  - The database does not itself require a rationale for a new vector (older rows); `set_cvss` and the API do.
+  - The list has no contradiction marker.
+- **M6-05:** Changes requested.
+  - **(Major)** Values on lines next to a flag (CSV, YAML blocks, tables, wrapped JSON) were still shown.
+  - **(Major)** Line-break and obfuscation flags were recorded once per file.
+- **M2-13:** Changes requested (minor).
+  - Leaks: e-mail-label exclusions for `owner`, `mail` and `to`; lowercase-only bearer tokens.
+  - False positives: `*.py` context, Nmap `type`/`method`, "the bearer McDonald".

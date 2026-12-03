@@ -399,14 +399,14 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Redacted derivative default; restricted access enforced.
   - Status: Verified, awaiting review
 
-- [ ] **M6-06 — Build finding review and severity UI**
+- [x] **M6-06 — Build finding review and severity UI**
   - Dependency: M6-05
   - Acceptance: Evidence, contradiction, status and CVSS rationale visible.
-  - Status: Verified, awaiting review
 
 - [ ] **M6-07 — Build coverage matrix and limits display**
   - Dependency: M6-06
   - Acceptance: Counts match deterministic backend, no fake progress.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-08 — Build local model and budget settings**
   - Dependency: M6-07

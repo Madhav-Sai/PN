@@ -6073,8 +6073,38 @@ def test_r3_4_and_5_coverage_needs_approved_na_and_current_scope(
         },
         headers=plain,
     ).json()
-    unapproved = upload_client.get(route, headers=plain).json()["checks"]
+    report = upload_client.get(route, headers=plain).json()
+    unapproved = report["checks"]
     assert unapproved["applicable"] == 12  # Unapproved N/A still counts as work to do.
+    # M6-07: the open item is listed as a limit, with its reason and the catalog's
+    # own limitation; nothing is counted twice or dropped.
+    assert report["na_awaiting_approval"] == 1
+    (limit,) = [item for item in report["limits"] if item["id"] == seg["id"]]
+    assert limit["status"] == "not_applicable_unapproved"
+    assert limit["rationale"] == "Single flat lab network" and limit["limitation"]
+    assert report["excluded"] == {"out_of_scope_assets": 0, "other_catalog_versions": 0}
+    assert report["checks"]["total"] == len(checks)
+    blocked_check = next(
+        c for c in checks if c["id"] != seg["id"] and c["asset_id"] is not None
+    )
+    blocked = upload_client.post(
+        f"/v1/checks/{blocked_check['id']}/status",
+        json={
+            "status": "blocked",
+            "rationale": "Host unreachable from the jump box",
+            "version": blocked_check["version"],
+        },
+        headers=plain,
+    )
+    assert blocked.status_code == 200, blocked.text
+    report = upload_client.get(route, headers=plain).json()
+    statuses = {item["id"]: item["status"] for item in report["limits"]}
+    assert statuses == {
+        seg["id"]: "not_applicable_unapproved",
+        blocked_check["id"]: "blocked",
+    }
+    assert report["checks"]["by_status"]["blocked"] == 1
+    assert report["limits_truncated"] is False
     assert (
         upload_client.post(
             f"/v1/checks/{seg['id']}/na-approval", json={"version": 2}, headers=plain
@@ -6088,9 +6118,14 @@ def test_r3_4_and_5_coverage_needs_approved_na_and_current_scope(
             headers=reviewer,
         )
         assert approved.status_code == 200, approved.text
-    assert upload_client.get(route, headers=plain).json()["checks"]["applicable"] == 11
+    approved_report = upload_client.get(route, headers=plain).json()
+    assert approved_report["checks"]["applicable"] == 11
+    assert approved_report["na_awaiting_approval"] == 0
+    assert [item["status"] for item in approved_report["limits"]] == ["blocked"]
     # A check this test has not changed, so its listed version is still current.
-    untouched = next(c for c in checks if c["id"] != seg["id"])
+    untouched = next(
+        c for c in checks if c["id"] not in (seg["id"], blocked_check["id"])
+    )
     with as_member(organizations, "reviewer") as (connection, _):
         with pytest.raises(IntegrityError), connection.begin_nested():
             connection.execute(
@@ -6107,12 +6142,16 @@ def test_r3_4_and_5_coverage_needs_approved_na_and_current_scope(
 
     # Once the scope is revoked, per-asset checks stop counting toward coverage.
     assert decide(upload_client, headers, revision, "revocation").status_code == 200
-    revoked = upload_client.get(route, headers=plain).json()["checks"]
+    revoked_report = upload_client.get(route, headers=plain).json()
+    revoked = revoked_report["checks"]
     assert (
         revoked["total"] == 1
         and revoked["applicable"] == 0
         and revoked["completion"] == "N/A"
     )
+    # The checks that stopped counting are reported, so the totals reconcile.
+    assert revoked_report["excluded"]["out_of_scope_assets"] == len(checks) - 1
+    assert revoked_report["limits"] == []
 
 
 def test_r3_reviewers_inspect_redacted_sources_but_cannot_download(

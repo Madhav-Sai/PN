@@ -51,7 +51,9 @@ try {
       if (url.pathname === `/v1/engagements/${ENG}/findings`) return json([]);
       if (url.pathname === `/v1/engagements/${ENG}/coverage`) {
         return json({ checks: { total: 0, applicable: 0, assessed: 0, completion: "N/A", by_status: {} },
-          by_category: {}, in_scope_assets: 0, assessed_assets: 0, asset_completion: "N/A", catalog: "c" });
+          by_category: {}, in_scope_assets: 0, assessed_assets: 0, asset_completion: "N/A", catalog: "c",
+          na_awaiting_approval: 0, excluded: { out_of_scope_assets: 0, other_catalog_versions: 0 }, limits: [],
+          limits_truncated: false });
       }
       return json({ detail: "not found" }, 404);
     });
