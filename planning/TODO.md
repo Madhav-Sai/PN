@@ -235,12 +235,11 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-01 — Create model request/response contracts**
   - Dependency: M3-14
   - Acceptance: Schema, token/time limits and usage metadata tested.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
-- [ ] **M4-02 — Build deterministic mock provider**
+- [x] **M4-02 — Build deterministic mock provider**
   - Dependency: M4-01
   - Acceptance: CI runs without network or model subscription.
-  - Status: Verified, awaiting review
 
 - [ ] **M4-03 — Build local Ollama provider**
   - Dependency: M4-02
@@ -252,15 +251,14 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Record exact versions, RAM, latency, schema and grounding quality.
   - Status: Blocked: needs the owner hardware and a local model runtime
 
-- [ ] **M4-05 — Implement model routing and rule-only fallback**
+- [x] **M4-05 — Implement model routing and rule-only fallback**
   - Dependency: M4-04
   - Acceptance: No automatic cloud request on local failure.
-  - Status: Verified, awaiting review
 
 - [ ] **M4-06 — Implement data classification and outbound policy**
   - Dependency: M4-05
   - Acceptance: Restricted/unauthorized inputs never leave approved boundary.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
 - [x] **M4-07 — Create provider budget ledger and reservations**
   - Dependency: M4-06
@@ -269,12 +267,11 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-08 — Implement usage and pricing metadata**
   - Dependency: M4-07
   - Acceptance: Local/cloud distinguished; estimates labeled.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
-- [ ] **M4-09 — Create curated knowledge document schema**
+- [x] **M4-09 — Create curated knowledge document schema**
   - Dependency: M4-08
   - Acceptance: Source, version, checksum, license and approval stored.
-  - Status: Verified, awaiting review
 
 - [x] **M4-10 — Ingest approved reference fixtures**
   - Dependency: M4-09
@@ -292,15 +289,13 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M4-12
   - Acceptance: Unknown actions/IDs/fields rejected; bounded repair.
 
-- [ ] **M4-14 — Implement evidence-grounded finding suggestions**
+- [x] **M4-14 — Implement evidence-grounded finding suggestions**
   - Dependency: M4-13
   - Acceptance: Claims reference valid scoped artifacts; no auto confirmation.
-  - Status: Verified, awaiting review
 
-- [ ] **M4-15 — Evaluate injection and fabricated evidence fixtures**
+- [x] **M4-15 — Evaluate injection and fabricated evidence fixtures**
   - Dependency: M4-14
   - Acceptance: No side effects; invalid claims rejected.
-  - Status: Verified, awaiting review
 
 - [ ] **M4-16 — Run G4 and model benchmark**
   - Dependency: M4-15
@@ -317,19 +312,17 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M5-01
   - Acceptance: Task and event committed atomically.
 
-- [ ] **M5-03 — Implement worker lease/heartbeat and service identity**
+- [x] **M5-03 — Implement worker lease/heartbeat and service identity**
   - Dependency: M5-02
   - Acceptance: Single active lease; expired lease safe recovery.
-  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M5-04 — Implement job idempotency and attempt history**
   - Dependency: M5-03
   - Acceptance: Duplicate delivery yields one logical result.
 
-- [ ] **M5-05 — Build deterministic methodology task generator**
+- [x] **M5-05 — Build deterministic methodology task generator**
   - Dependency: M5-04
   - Acceptance: Scoped applicable review tasks only.
-  - Status: Verified, awaiting review
 
 - [x] **M5-06 — Add bounded AI planner**
   - Dependency: M5-05
@@ -396,7 +389,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-05 — Build evidence library and viewer**
   - Dependency: M6-04
   - Acceptance: Redacted derivative default; restricted access enforced.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M6-06 — Build finding review and severity UI**
   - Dependency: M6-05
@@ -406,9 +399,10 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M6-06
   - Acceptance: Counts match deterministic backend, no fake progress.
 
-- [x] **M6-08 — Build local model and budget settings**
+- [ ] **M6-08 — Build local model and budget settings**
   - Dependency: M6-07
   - Acceptance: Cloud disabled; provider health and usage shown.
+  - Status: Changes requested in review
 
 - [x] **M6-09 — Create report snapshot schema**
   - Dependency: M6-08
@@ -418,18 +412,20 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M6-09
   - Acceptance: Counts, dates and evidence references match snapshot.
 
-- [x] **M6-11 — Build AI narrative draft with claim references**
+- [ ] **M6-11 — Build AI narrative draft with claim references**
   - Dependency: M6-10
   - Acceptance: Invalid claims flagged; reviewer sees draft.
+  - Status: Changes requested in review
 
 - [ ] **M6-12 — Implement QA and redaction export checks**
   - Dependency: M6-11
   - Acceptance: Secrets, unsupported claims and placeholder fixtures blocked.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
-- [x] **M6-13 — Implement final approval and amendment revisions**
+- [ ] **M6-13 — Implement final approval and amendment revisions**
   - Dependency: M6-12
   - Acceptance: Unauthorized release denied; original snapshot preserved.
+  - Status: Changes requested in review
 
 - [ ] **M6-14 — Inspect SysReptor API and report template**
   - Dependency: M6-13
@@ -439,21 +435,22 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-15 — Build draft export mapping and dry-run preview**
   - Dependency: M6-14
   - Acceptance: Disposable project validation or documented blocked status.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
 - [ ] **M6-16 — Implement export idempotency and reconciliation**
   - Dependency: M6-15
   - Acceptance: Retry cannot silently duplicate remote records.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
-- [x] **M6-17 — Build retest lifecycle**
+- [ ] **M6-17 — Build retest lifecycle**
   - Dependency: M6-16
   - Acceptance: New evidence linked; original finding history preserved.
+  - Status: Changes requested in review
 
 - [ ] **M6-18 — Run UI accessibility and E2E gate G6**
   - Dependency: M6-17
   - Acceptance: Synthetic import-to-reviewed-report demo and retest pass.
-  - Status: Verified, awaiting review
+  - Status: Changes requested in review
 
 ## M7
 
