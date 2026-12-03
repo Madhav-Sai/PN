@@ -257,6 +257,46 @@ def test_completeness_follows_the_scanner_record():
     assert run("greenbone_xml", stopped).output["complete"] is False
 
 
+def test_nessus_only_imports_hosts_from_the_top_level_report():
+    extra = (
+        "<Metadata><Report><ReportHost name='192.0.2.99'>"
+        + item(pluginID="7")
+        + "</ReportHost></Report></Metadata>"
+    ).encode()
+    for marker in (b"<Report name='r'>", b"</NessusClientData_v2>"):
+        data = nessus(item()).replace(marker, extra + marker, 1)
+        outcome = run("nessus_v2", data)
+        assert outcome.status is Status.COMPLETED, outcome.error
+        assert outcome.output["complete"] is True
+        assert [host["address"] for host in outcome.output["hosts"]] == ["192.0.2.1"]
+        assert [record["locator"] for record in outcome.output["observations"]] == [
+            "/NessusClientData_v2/Report/ReportHost[1]/ReportItem[1]"
+        ]
+
+
+def test_nessus_ignores_metadata_and_items_outside_their_exact_paths():
+    data = nessus(
+        "<ReportItem port='443' protocol='tcp' severity='0' pluginID='2'>"
+        "<risk_factor>None</risk_factor><metadata><ReportItem>"
+        "<risk_factor>High</risk_factor></ReportItem></metadata></ReportItem>"
+        "<metadata><ReportHost><HostProperties><tag name='HOST_END'>ignored</tag>"
+        "<tag name='host-ip'>192.0.2.99</tag></HostProperties>"
+        + item(pluginID="7")
+        + "</ReportHost></metadata>",
+        tags="",
+    )
+    outcome = run("nessus_v2", data)
+    assert outcome.status is Status.COMPLETED, outcome.error
+    assert outcome.output["complete"] is False
+    assert [host["address"] for host in outcome.output["hosts"]] == ["192.0.2.1"]
+    (record,) = outcome.output["observations"]
+    assert record["observation_id"] == "192.0.2.1-tcp-443-2"
+    assert (
+        record["locator"] == "/NessusClientData_v2/Report/ReportHost[1]/ReportItem[1]"
+    )
+    assert record["attributes"]["risk_factor"] == "None"
+
+
 @pytest.mark.parametrize(
     "count", [(500, 1), (2, 2), None], ids=["filtered", "paged", "no-counts"]
 )

@@ -2679,6 +2679,14 @@ Screenshots from the running stack are in `docs/release/screenshots/`.
 
 **Limitation:** neither adapter has been checked against a real Nessus or Greenbone export.
 
+## 2026-12-03 — M8-01 Nessus provenance follow-up
+
+- **Ownership:** Codex on `codex/m8-01-nessus-provenance`, base `8fa7b5d`. This review fix can run alongside the independent M7 reviews. It touches the Nessus adapter, parser tests and its own backlog entry.
+- **Acceptance:** A Nessus host, item and metadata field may contribute evidence only from the canonical report structure. Synthetic misplaced tags must not affect the reported inventory, provenance or completeness. Valid fixture output stays stable and the scope-classification integration tests still pass.
+- **Verification:** `uv run --locked pytest -q tests/test_scanner_report_parsers.py` passed 48 tests. The three scanner provenance, scope and incomplete-report integration cases passed on a disposable native PostgreSQL 17.12 instance (`uv run --locked pytest -q integration_tests/test_membership_access.py -k m8_01`).
+- **Full check:** `scripts/check.sh` passed all 961 tests and all lint and type checks when run alone. The first run, concurrent with the M7-07 full suite, exceeded the one-second limit in one redaction timing test.
+- **Handoff:** M8-01 stays `Verified, awaiting review`. The fix uses synthetic fixtures, and real scanner export compatibility still needs verification.
+
 ## 2026-12-03 — Review of M7-01..03 and the staging rehearsal, and fixes
 **Verdicts (independent reviewer, at 454194c):**
 - M7-01, M7-02 and M7-03: Accept with notes, now **Done**.

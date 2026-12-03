@@ -28,6 +28,10 @@ from apps.parser.scanner_common import (
 
 FORMAT = "nessus-v2"
 ROOT = "NessusClientData_v2"
+REPORT_PATH = (ROOT, "Report")
+HOST_PATH = (*REPORT_PATH, "ReportHost")
+ITEM_PATH = (*HOST_PATH, "ReportItem")
+TAG_PATH = (*HOST_PATH, "HostProperties", "tag")
 SEVERITIES = {"0": "info", "1": "low", "2": "medium", "3": "high", "4": "critical"}
 ITEM_TEXT = frozenset({"risk_factor", "cvss3_base_score", "cvss_base_score", "cve"})
 TAGS = frozenset(
@@ -67,30 +71,30 @@ class Collector(safe_xml.Reader):
         return f"/{ROOT}/Report/ReportHost[{self.host.index}]"
 
     def wants_text(self, name: str) -> bool:
-        parent = self.path[-2] if len(self.path) > 1 else None
-        if name == "tag" and parent == "HostProperties":
+        path = tuple(self.path)
+        if path == TAG_PATH:
             return self.tag in TAGS
-        return parent == "ReportItem" and name in ITEM_TEXT and self.item is not None
+        return path[:-1] == ITEM_PATH and name in ITEM_TEXT
 
     def start(self, name: str, attributes: dict[str, str]) -> None:
-        parent = self.path[-2] if len(self.path) > 1 else None
-        if parent is None:
+        path = tuple(self.path)
+        if len(path) == 1:
             if name != ROOT or self.root_seen:
                 raise fail("not_nessus_v2")
             self.root_seen = True
-        elif name == "Report" and parent == ROOT:
+        elif path == REPORT_PATH:
             self.reports += 1
             if self.reports > 1:
                 raise fail("multiple_reports")
-        elif name == "ReportHost" and parent == "Report":
+        elif path == HOST_PATH:
             if len(self.hosts) >= MAX_HOSTS:
                 raise fail("too_many_hosts")
             self.host = Host(len(self.hosts) + 1, attributes.get("name", ""))
         elif self.host is None:
             return
-        elif name == "tag" and parent == "HostProperties":
+        elif path == TAG_PATH:
             self.tag = attributes.get("name")
-        elif name == "ReportItem" and parent == "ReportHost":
+        elif path == ITEM_PATH:
             self.results += 1
             if self.results > MAX_RESULTS:
                 raise fail("too_many_results")
@@ -102,20 +106,20 @@ class Collector(safe_xml.Reader):
             }
 
     def end(self, name: str, value: str | None) -> None:
-        parent = self.path[-2] if len(self.path) > 1 else None
-        if name == "tag" and parent == "HostProperties" and self.host is not None:
+        path = tuple(self.path)
+        if path == TAG_PATH and self.host is not None:
             if self.tag in TAGS and value is not None:
                 self.host.tags[self.tag] = value
             self.tag = None
-        elif name in ITEM_TEXT and parent == "ReportItem" and self.item is not None:
+        elif path[:-1] == ITEM_PATH and name in ITEM_TEXT and self.item is not None:
             if name == "cve":
                 self.item["cve"].append(value or "")
             else:
                 self.item[name] = value
-        elif name == "ReportItem" and self.item is not None and self.host is not None:
+        elif path == ITEM_PATH and self.item is not None and self.host is not None:
             self.host.items.append(self.item)
             self.item = None
-        elif name == "ReportHost" and self.host is not None:
+        elif path == HOST_PATH and self.host is not None:
             self.hosts.append(self.host)
             self.host = None
 
