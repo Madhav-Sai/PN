@@ -52,8 +52,14 @@ def load_template(path: Path = DEFAULT_TEMPLATE) -> FieldTemplate:
     names = [f.name for f in template.fields]
     if len(set(names)) != len(names):
         raise ValueError("field names must be unique")
-    if "finding_id" not in {f.source for f in template.fields}:
-        raise ValueError("a template must carry the finding ID, for reconciliation")
+    # The exporter reconciles on this exact field, so it must be named and sourced so.
+    if not any(
+        f.name == "pn_finding_id" and f.source == "finding_id" and f.required
+        for f in template.fields
+    ):
+        raise ValueError(
+            "a template must carry the finding ID as a required pn_finding_id field"
+        )
     return template
 
 

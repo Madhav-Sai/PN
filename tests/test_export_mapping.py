@@ -39,3 +39,14 @@ def test_a_template_must_carry_the_finding_id(tmp_path):
     path.write_text(json.dumps(bad))
     with pytest.raises(ValueError, match="finding ID"):
         load_template(path)
+
+
+def test_the_reconciliation_field_must_be_exactly_pn_finding_id(tmp_path):
+    bad = json.loads(load_template().model_dump_json())
+    for field in bad["fields"]:
+        if field["source"] == "finding_id":
+            field["name"] = "external_ref"  # The exporter reads pn_finding_id.
+    path = tmp_path / "t.json"
+    path.write_text(json.dumps(bad))
+    with pytest.raises(ValueError, match="pn_finding_id"):
+        load_template(path)

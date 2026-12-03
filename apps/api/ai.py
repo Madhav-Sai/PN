@@ -66,6 +66,7 @@ class UsageRow(BaseModel):
     local: bool
     mode: str
     outcome: str
+    cost_basis: str
     requests: int
     input_tokens: int
     output_tokens: int
@@ -148,6 +149,7 @@ def ai_router(
                     ModelUsage.local,
                     ModelUsage.mode,
                     ModelUsage.outcome,
+                    ModelUsage.cost_basis,
                     func.count().label("requests"),
                     func.coalesce(func.sum(ModelUsage.input_tokens), 0).label("input"),
                     func.coalesce(func.sum(ModelUsage.output_tokens), 0).label(
@@ -164,6 +166,7 @@ def ai_router(
                     ModelUsage.local,
                     ModelUsage.mode,
                     ModelUsage.outcome,
+                    ModelUsage.cost_basis,
                 )
                 .order_by(func.count().desc(), ModelUsage.provider, ModelUsage.model)
             ).all()
@@ -195,6 +198,7 @@ def ai_router(
                     local=row.local,
                     mode=row.mode,
                     outcome=row.outcome,
+                    cost_basis=row.cost_basis,
                     requests=row.requests,
                     input_tokens=row.input,
                     output_tokens=row.output,

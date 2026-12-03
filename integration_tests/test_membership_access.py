@@ -6855,6 +6855,11 @@ def test_only_a_reviewer_releases_a_checked_snapshot_and_amendments_preserve_it(
     first, first_text = clean_snapshot(organizations, engagement, 2, "Legacy TLS")
     second, _ = clean_snapshot(organizations, engagement, 3, "Legacy TLS (corrected)")
     route = f"/v1/report-snapshots/{first}/releases"
+    exported = f"/v1/report-snapshots/{first}/exports/report.md"
+    draft = upload_client.get(exported, headers=plain)
+    assert draft.headers["x-report-status"] == "draft"
+    assert "DRAFT: not released" in draft.text
+    assert "report-r2-draft.md" in draft.headers["content-disposition"]
     # The lead who built it cannot release it; neither can an analyst.
     assert upload_client.post(route, json=reason, headers=plain).status_code == 403
     with other_session(upload_client, organizations, "analyst") as analyst:
@@ -6883,6 +6888,10 @@ def test_only_a_reviewer_releases_a_checked_snapshot_and_amendments_preserve_it(
         assert released.status_code == 201, released.text
         original = released.json()
         assert original["amends_release_id"] is None
+        final = upload_client.get(exported, headers=plain)
+        assert final.headers["x-report-status"] == "released"
+        assert "DRAFT" not in final.text and original["id"] in final.text
+        assert "report-r2-released.md" in final.headers["content-disposition"]
         # A second first release is refused; a change is an amendment.
         again = upload_client.post(
             f"/v1/report-snapshots/{second}/releases", json=reason, headers=reviewer
@@ -7159,7 +7168,8 @@ def test_retests_link_new_evidence_and_never_change_the_finding(
     with other_session(upload_client, organizations, "reviewer") as reviewer:
         early = upload_client.post(decision, json=fixed, headers=reviewer)
         assert early.json()["detail"]["code"] == "evidence_required"
-    link = upload_client.post(
+    # The evidence the finding was confirmed on is not retest evidence.
+    old = upload_client.post(
         f"/v1/retests/{retest}/evidence",
         json={
             "artifact_id": observation["artifact_id"],
@@ -7167,6 +7177,17 @@ def test_retests_link_new_evidence_and_never_change_the_finding(
             "locator": "/observations/0",
             "relation": "shows_fixed",
         },
+        headers=plain,
+    )
+    assert old.json()["detail"]["code"] == "evidence_not_new"
+    fresh = upload_client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"text": "Retest scan: only TLS 1.2 and 1.3 offered on 192.0.2.10"},
+        headers=plain,
+    ).json()
+    link = upload_client.post(
+        f"/v1/retests/{retest}/evidence",
+        json={"artifact_id": fresh["id"], "locator": "note", "relation": "shows_fixed"},
         headers=plain,
     )
     assert link.status_code == 201, link.text
@@ -7181,11 +7202,7 @@ def test_retests_link_new_evidence_and_never_change_the_finding(
         )
     late = upload_client.post(
         f"/v1/retests/{retest}/evidence",
-        json={
-            "artifact_id": observation["artifact_id"],
-            "locator": "/observations/1",
-            "relation": "context",
-        },
+        json={"artifact_id": fresh["id"], "locator": "note", "relation": "context"},
         headers=plain,
     )
     assert late.json()["detail"]["code"] == "retest_closed"
@@ -7295,13 +7312,17 @@ def test_g6_import_to_reviewed_report_and_retest(
     retest = upload_client.post(
         f"/v1/findings/{finding['id']}/retests", json={}, headers=plain
     ).json()["id"]
+    rescan = upload_client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"text": "Retest: legacy TLS still accepted on 192.0.2.10"},
+        headers=plain,
+    ).json()
     assert (
         upload_client.post(
             f"/v1/retests/{retest}/evidence",
             json={
-                "artifact_id": observation["artifact_id"],
-                "observation_id": observation["id"],
-                "locator": "/observations/0",
+                "artifact_id": rescan["id"],
+                "locator": "note",
                 "relation": "shows_present",
             },
             headers=plain,

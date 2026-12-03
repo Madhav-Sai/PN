@@ -103,7 +103,7 @@ try {
   const saved = page.waitForEvent("download");
   await page.locator('[data-snapshot="1"]').getByRole("button", { name: "Remediation tracker (CSV)" }).click();
   const file = await saved;
-  check(file.suggestedFilename() === "remediation-r1.csv", `filename ${file.suggestedFilename()}`);
+  check(file.suggestedFilename() === "remediation-r1-draft.csv", `filename ${file.suggestedFilename()}`);
   check(exportsAsked[0]?.name === "remediation.csv" && exportsAsked[0]?.org === ORG, "export lacks tenant header");
 
   // An AI draft: invalid claims are marked, and the draft says it is not reviewed.

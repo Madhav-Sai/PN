@@ -63,9 +63,12 @@ def prepare_outbound(
             messages.append(message)
             continue
         result = redact_text(message.content)
+        if result.text is None:
+            # Content the redactor refuses is never sent: a structured denial.
+            reasons.append(f"redaction_unsupported_{result.unsupported}")
+            continue
         masked += sum(hit.action.value == "masked" for hit in result.hits)
         ambiguous = ambiguous or result.ambiguous
-        assert result.text is not None
         messages.append(message.model_copy(update={"content": result.text}))
     if ambiguous:
         reasons.append("ambiguous_content_needs_review")

@@ -55,13 +55,20 @@ class ModelRequest(BaseModel):
             raise ValueError("the first message must be the trusted system instruction")
         if any(m.role is Role.SYSTEM for m in self.messages[1:]):
             raise ValueError("only one system message is allowed")
-        if estimate_tokens(self) > MAX_INPUT_TOKENS:
+        if input_token_bound(self) > MAX_INPUT_TOKENS:
             raise ValueError("request exceeds the input token limit")
         return self
 
 
+def input_token_bound(request: ModelRequest) -> int:
+    """A hard upper bound on input tokens: byte-level tokenizers emit at most one token
+    per UTF-8 byte, plus per-message framing. This, not an estimate, enforces the limit."""
+    data = sum(len(message.content.encode("utf-8")) for message in request.messages)
+    return data + 8 * len(request.messages)
+
+
 def estimate_tokens(request: ModelRequest) -> int:
-    """Conservative estimate (about 3 characters per token) used before any call."""
+    """A typical-case estimate (about 3 characters per token), for reporting only."""
     characters = sum(len(message.content) for message in request.messages)
     return characters // 3 + 8 * len(request.messages)
 

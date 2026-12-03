@@ -85,6 +85,10 @@ def check_paragraph(paragraph: Paragraph, content: dict[str, Any]) -> list[str]:
             problems.append(f"unknown_finding: {claim.finding_id[:64]}")
             continue
         cited.append(finding)
+        if not claim.evidence_link_ids:
+            problems.append(
+                f"no_evidence_cited: the claim on {claim.finding_id} cites no evidence link"
+            )
         links = {e["link_id"] for e in finding["evidence"]}
         for link in claim.evidence_link_ids:
             if link not in links:

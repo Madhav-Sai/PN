@@ -23,7 +23,8 @@ def record_usage(
     reservation_id: UUID | None = None,
     run_id: UUID | None = None,
 ) -> UUID:
-    usage = routed.response.usage if routed.response else None
+    # A discarded answer (cut off, timed out) still spent tokens: record them.
+    usage = routed.usage or (routed.response.usage if routed.response else None)
     values: dict[str, object] = {
         "org_id": org_id,
         "engagement_id": engagement_id,

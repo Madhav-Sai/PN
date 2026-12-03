@@ -212,3 +212,17 @@ def test_csv_exports_match_the_snapshot_and_cannot_run_formulas():
     coverage = list(csv.reader(io.StringIO(coverage_csv(CONTENT))))
     assert coverage[-1] == ["all", "1", "1", "0", "1", "0", "0", "3", "2", "66.6%"]
     assert render("coverage.csv", CONTENT, SNAPSHOT) == coverage_csv(CONTENT)
+
+
+def test_the_report_says_whether_it_is_released():
+    draft = render_markdown(CONTENT, SNAPSHOT)
+    assert "**DRAFT: not released. Not for distribution.**" in draft
+    release = {
+        "id": "rel-2",
+        "approved_at": "2026-12-03T10:00:00+00:00",
+        "approved_by": "rev-1",
+        "amends_release_id": "rel-1",
+    }
+    released = render_markdown(CONTENT, SNAPSHOT, release)
+    assert "DRAFT" not in released
+    assert "release `rel-2`" in released and "amending release `rel-1`" in released

@@ -2504,3 +2504,21 @@ Reviewed all 21 entries awaiting review or re-review at `8ba0801c8499280ea326509
 - **5 in `tests/test_redaction.py`:** f-string templates (`curl -u admin:{PASSWORD}`, `-----BEGIN RSA PRIVATE KEY-----\n{KEY_BODY}`) whose values are built at runtime.
 
 The 12 unique fingerprints are recorded in `.gitleaksignore` with this reason. The BACKLOG prose is reworded so future edits do not trigger the rule; a scan of `planning/` is clean.
+
+## 2026-12-03 — Codex review findings fixed (re-review needed)
+- **M6-13 (P1):** downloads now say whether they are the report.
+  - An unreleased snapshot's `report.md` opens with "**DRAFT: not released. Not for distribution.**". A released one states the release, reviewer, time and any amended release.
+  - Every export has an `X-Report-Status` header (draft or released) and a file name like `report-r2-draft.md` or `report-r2-released.md`; the page uses the same names.
+  - Tested before and after release.
+- **M6-17 (P1):** retest evidence must be new, from an artifact received after the round was scheduled. The database refuses older evidence with `evidence_not_new`. The tests link a fresh rescan note; the original evidence is refused.
+- **M6-15 (P2):** a template must carry a required `pn_finding_id` field sourced from the finding ID, the exact field the exporter reconciles on (tested).
+- **M6-11 (P2):** a claim that cites no evidence link is flagged `no_evidence_cited` (tested).
+- **M4-06 (P2):** content the redactor refuses gives a structured outbound denial (`redaction_unsupported_<reason>`) instead of an assert, and is never sent.
+- **M4-08 / M6-08 (P2):** a discarded answer (cut off, timed out, errored) keeps the provider's usage, so tokens and cost are recorded. The status page groups usage by cost basis.
+- **M4-01 (P2):** the input limit is now a hard bound of one token per UTF-8 byte plus framing. The 3-characters-per-token estimate is kept only for reporting. Token-dense text, such as 4-byte emoji, is refused (tested).
+- **G6 secrets scan:** triaged; see above.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 845 passed.
+  - `scripts/check-db.sh -q`: 204 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.
+  - `scripts/check-secrets.sh`: PASS.

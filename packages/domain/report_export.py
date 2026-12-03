@@ -47,8 +47,25 @@ def _table(header: list[str], rows: Iterable[list[str]]) -> list[str]:
     return lines
 
 
-def render_markdown(content: dict[str, Any], snapshot: dict[str, Any]) -> str:
-    """The technical report draft: facts only, in a fixed order."""
+def release_line(release: dict[str, Any] | None) -> str:
+    """Whether this text is the released report, stated in the report itself."""
+    if release is None:
+        return "**DRAFT: not released. Not for distribution.**"
+    line = (
+        f"Released {md(release['approved_at'])} by reviewer `{release['approved_by']}` "
+        f"(release `{release['id']}`)"
+    )
+    if release.get("amends_release_id"):
+        line += f", amending release `{release['amends_release_id']}`"
+    return line + "."
+
+
+def render_markdown(
+    content: dict[str, Any],
+    snapshot: dict[str, Any],
+    release: dict[str, Any] | None = None,
+) -> str:
+    """The technical report: facts only, in a fixed order, marked draft or released."""
     engagement = content["engagement"]
     scope = content["scope"]
     method = content["methodology"]
@@ -56,6 +73,8 @@ def render_markdown(content: dict[str, Any], snapshot: dict[str, Any]) -> str:
     checks = coverage["checks"]
     lines: list[str] = [
         f"# {md(engagement['name'])}: assessment report data",
+        "",
+        release_line(release),
         "",
         f"Snapshot revision {snapshot['revision']}, taken {md(content['taken_at'])}, "
         f"SHA-256 `{snapshot['content_sha256']}`.",
@@ -254,10 +273,15 @@ EXPORTS = {
 }
 
 
-def render(name: str, content: dict[str, Any], snapshot: dict[str, Any]) -> str:
+def render(
+    name: str,
+    content: dict[str, Any],
+    snapshot: dict[str, Any],
+    release: dict[str, Any] | None = None,
+) -> str:
     kind = EXPORTS[name][1]
     if kind == "markdown":
-        return render_markdown(content, snapshot)
+        return render_markdown(content, snapshot, release)
     if kind == "remediation":
         return remediation_csv(content)
     return coverage_csv(content)

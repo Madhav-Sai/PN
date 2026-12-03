@@ -326,7 +326,7 @@ export default function ReportsPage() {
       await downloadFile(
         `/v1/report-snapshots/${snapshot.id}/exports/${name}`,
         org.id,
-        `${stem}-r${snapshot.revision}.${extension}`,
+        `${stem}-r${snapshot.revision}-${releases.some((r) => r.snapshot_id === snapshot.id) ? "released" : "draft"}.${extension}`,
       );
     } catch {
       setMessage({ kind: "error", text: "The download failed." });

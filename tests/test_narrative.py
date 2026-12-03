@@ -47,7 +47,7 @@ def test_valid_claims_pass_and_invalid_claims_are_flagged_per_paragraph():
 
 
 def test_malformed_output_is_repaired_once_then_refused():
-    good = answer(para("Legacy TLS on 192.0.2.10.", claim("f1")))
+    good = answer(para("Legacy TLS on 192.0.2.10.", claim("f1", "l1")))
     repaired = draft_narrative(ModelRouter(MockProvider(["not json", good])), CONTENT)
     assert repaired.outcome is Outcome.DRAFTED and repaired.invalid_paragraphs == 0
     extra = json.dumps({"sections": [], "approve": True})
@@ -62,3 +62,10 @@ def test_no_model_means_no_draft_and_findings_are_untrusted_input():
     request = build_request(CONTENT)
     assert all(m.untrusted for m in request.messages[1:])
     assert "f1" in request.messages[0].content
+
+
+def test_a_claim_without_evidence_links_is_flagged():
+    script = answer(para("Legacy TLS is accepted.", claim("f1")))
+    result = draft_narrative(ModelRouter(MockProvider([script])), CONTENT)
+    (only,) = result.draft["sections"][0]["paragraphs"]
+    assert [p.split(":")[0] for p in only["problems"]] == ["no_evidence_cited"]

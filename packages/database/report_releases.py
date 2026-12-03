@@ -132,3 +132,16 @@ def get_release(connection: Connection, release_id: UUID) -> ReleaseRecord:
     if row is None:
         raise ReleaseRefused("release_unavailable")
     return ReleaseRecord(*row)
+
+
+def release_of_snapshot(
+    connection: Connection, snapshot_id: UUID
+) -> ReleaseRecord | None:
+    """The release that names this snapshot, if any (at most one, by the chain rule)."""
+    row = connection.execute(
+        select(*FIELDS)
+        .where(ReportRelease.snapshot_id == snapshot_id)
+        .order_by(ReportRelease.approved_at.desc())
+        .limit(1)
+    ).one_or_none()
+    return ReleaseRecord(*row) if row else None

@@ -235,7 +235,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-01 — Create model request/response contracts**
   - Dependency: M3-14
   - Acceptance: Schema, token/time limits and usage metadata tested.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M4-02 — Build deterministic mock provider**
   - Dependency: M4-01
@@ -258,7 +258,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-06 — Implement data classification and outbound policy**
   - Dependency: M4-05
   - Acceptance: Restricted/unauthorized inputs never leave approved boundary.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M4-07 — Create provider budget ledger and reservations**
   - Dependency: M4-06
@@ -267,7 +267,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M4-08 — Implement usage and pricing metadata**
   - Dependency: M4-07
   - Acceptance: Local/cloud distinguished; estimates labeled.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M4-09 — Create curated knowledge document schema**
   - Dependency: M4-08
@@ -402,7 +402,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-08 — Build local model and budget settings**
   - Dependency: M6-07
   - Acceptance: Cloud disabled; provider health and usage shown.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M6-09 — Create report snapshot schema**
   - Dependency: M6-08
@@ -415,7 +415,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-11 — Build AI narrative draft with claim references**
   - Dependency: M6-10
   - Acceptance: Invalid claims flagged; reviewer sees draft.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [ ] **M6-12 — Implement QA and redaction export checks**
   - Dependency: M6-11
@@ -425,7 +425,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-13 — Implement final approval and amendment revisions**
   - Dependency: M6-12
   - Acceptance: Unauthorized release denied; original snapshot preserved.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [ ] **M6-14 — Inspect SysReptor API and report template**
   - Dependency: M6-13
@@ -435,7 +435,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-15 — Build draft export mapping and dry-run preview**
   - Dependency: M6-14
   - Acceptance: Disposable project validation or documented blocked status.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [ ] **M6-16 — Implement export idempotency and reconciliation**
   - Dependency: M6-15
@@ -445,12 +445,12 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-17 — Build retest lifecycle**
   - Dependency: M6-16
   - Acceptance: New evidence linked; original finding history preserved.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [ ] **M6-18 — Run UI accessibility and E2E gate G6**
   - Dependency: M6-17
   - Acceptance: Synthetic import-to-reviewed-report demo and retest pass.
-  - Status: Changes requested in review
+  - Status: Changes requested in review; fixed, awaiting re-review
 
 ## M7
 

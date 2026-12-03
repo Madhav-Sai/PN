@@ -31,6 +31,7 @@ from packages.database.report_releases import (
     ReleaseRefused,
     get_release,
     list_releases,
+    release_of_snapshot,
     release_snapshot,
 )
 from packages.database.report_snapshots import (
@@ -250,22 +251,37 @@ def reports_router(
             ) as (connection, _, _):
                 record = get_snapshot_record(connection, snapshot_id)
                 text, digest = snapshot_content(connection, snapshot_id)
+                released = release_of_snapshot(connection, snapshot_id)
         except SnapshotRefused as error:
             raise refused(error) from None
+        release = (
+            {
+                "id": str(released.id),
+                "approved_at": released.approved_at.isoformat(),
+                "approved_by": str(released.approved_by),
+                "amends_release_id": str(released.amends_release_id)
+                if released.amends_release_id
+                else None,
+            }
+            if released is not None and released.snapshot_sha256 == digest
+            else None
+        )
         body = render(
             name,
             json.loads(text),
             {"revision": record.revision, "content_sha256": digest},
+            release,
         )
+        status = "released" if release else "draft"
         stem, _, extension = name.partition(".")
+        stem = f"{stem}-r{record.revision}-{status}"
         return Response(
             content=body.encode("utf-8"),
             media_type=EXPORTS[name][0],
             headers={
                 **PRIVATE_HEADERS,
-                "Content-Disposition": (
-                    f'attachment; filename="{stem}-r{record.revision}.{extension}"'
-                ),
+                "Content-Disposition": (f'attachment; filename="{stem}.{extension}"'),
+                "X-Report-Status": status,
                 "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "default-src 'none'; sandbox",
                 "X-Snapshot-SHA256": digest,

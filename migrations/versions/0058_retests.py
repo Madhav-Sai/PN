@@ -6,7 +6,8 @@ The finding row and its revision history are never changed by a retest; its curr
 remediation state is the latest closed round. Closed rounds and their evidence are
 immutable, so the history of every retest is preserved too.
 
-Dispositions that claim something about the target (fixed, partially fixed, still
+Retest evidence must be new: from an artifact received after the round was
+scheduled. Dispositions that claim something about the target (fixed, partially fixed, still
 open) need at least one new evidence link; accepted risk and unable to verify need
 only the reason.
 """
@@ -117,6 +118,16 @@ BEGIN
         WHERE r.id = NEW.retest_id AND r.status = 'scheduled'
     ) THEN
         RAISE EXCEPTION 'evidence is added only to a scheduled retest'
+            USING ERRCODE = '23514';
+    END IF;
+    -- Retest evidence is new: an artifact received after the round was scheduled,
+    -- not the evidence the finding was confirmed on.
+    IF NOT EXISTS (
+        SELECT 1 FROM sentinel.artifacts AS a
+        JOIN sentinel.retests AS r ON r.id = NEW.retest_id
+        WHERE a.id = NEW.artifact_id AND a.received_at >= r.requested_at
+    ) THEN
+        RAISE EXCEPTION 'retest evidence must be received after the retest was scheduled'
             USING ERRCODE = '23514';
     END IF;
     IF NEW.observation_id IS NOT NULL AND NOT EXISTS (
@@ -277,6 +288,7 @@ def upgrade() -> None:
         "retests",
         "retest_evidence",
         "observations",
+        "artifacts",
     ):
         op.execute(
             f"CREATE POLICY retest_check_{table} ON sentinel.{table} "
@@ -326,7 +338,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("retest_evidence", schema="sentinel")
     op.drop_table("retests", schema="sentinel")
-    for table in ("findings", "memberships", "observations"):
+    for table in ("findings", "memberships", "observations", "artifacts"):
         op.execute(f"DROP POLICY retest_check_{table} ON sentinel.{table}")
     for name in ("check_retest", "check_retest_evidence", "protect_retest_rows"):
         op.execute(f"DROP FUNCTION sentinel.{name}()")

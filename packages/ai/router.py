@@ -14,6 +14,7 @@ from packages.ai.contracts import (
     ModelResponse,
     Provider,
     ProviderError,
+    Usage,
 )
 from packages.ai.outbound import OutboundPolicy, prepare_outbound
 
@@ -29,6 +30,9 @@ class Routed:
     reason: str
     provider: str | None = None
     response: ModelResponse | None = None
+    # What the provider reported spending, kept even when its answer was not used
+    # (cut off, timed out, errored), so usage and cost are never under-recorded.
+    usage: Usage | None = None
 
     @property
     def degraded(self) -> bool:
@@ -91,5 +95,6 @@ class ModelRouter:
                 Mode.RULE_ONLY,
                 f"{provider.name}_{response.finish_reason.value}",
                 provider.name,
+                usage=response.usage,
             )
-        return Routed(Mode.MODEL, "ok", provider.name, response)
+        return Routed(Mode.MODEL, "ok", provider.name, response, response.usage)

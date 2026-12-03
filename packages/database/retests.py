@@ -26,6 +26,7 @@ MESSAGES = (
     ("independent reviewer", "reviewer_required"),
     ("needs new evidence", "evidence_required"),
     ("observation must come", "observation_mismatch"),
+    ("received after the retest", "evidence_not_new"),
     ("ck_retest_decision", "reason_required"),
     ("row-level security", "permission_denied"),
     ("foreign key", "artifact_unavailable"),
