@@ -450,6 +450,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-02 — Harden Compose services and private networks**
   - Dependency: M7-01
   - Acceptance: Non-root services, no public internal ports, no target egress.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-03 — Implement production configuration validation**
   - Dependency: M7-02

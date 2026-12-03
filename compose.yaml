@@ -10,6 +10,17 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets:
       - postgres_password
+    # Runs as the image's postgres user from the start, so the image's root
+    # entrypoint path (and its gosu helper) is never used.
+    user: postgres
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - db-data:/var/lib/postgresql/data
     networks:
@@ -29,6 +40,8 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    security_opt:
+      - no-new-privileges:true
     group_add:
       - "10003"
     environment:
@@ -71,6 +84,7 @@ services:
     build:
       context: apps/web
       dockerfile: Dockerfile
+    # Bound to loopback only: a TLS reverse proxy in front is the only way in (M7-05).
     ports:
       - "127.0.0.1:${PN_WEB_PORT:-3000}:3000"
     read_only: true
@@ -78,8 +92,12 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    security_opt:
+      - no-new-privileges:true
+    # ingress publishes the port; services reaches the private API for /v1.
     networks:
       - ingress
+      - services
     healthcheck:
       test:
         - CMD
@@ -92,6 +110,7 @@ services:
 
 networks:
   ingress:
+  # No route out: the database, API and parser cannot reach targets or the internet.
   services:
     internal: true
 

@@ -2574,3 +2574,20 @@ The 12 unique fingerprints are recorded in `.gitleaksignore` with this reason. T
   - The pgvector image's Critical and High fixable findings are all in `gosu`'s Go standard library: accepted risk, with the reasons in DEPENDENCIES.md. The digest is already the newest published.
   - node: 3 Medium, none fixable.
 - **Owner decisions needed:** license confirmation, and whether to move to Python 3.13.
+
+## 2026-12-03 — M7-02 harden Compose services and private networks: Verified, awaiting review
+- **Defect found and fixed:** the web server was only on `ingress`, so its `/v1` rewrite to `http://api:8000` could never reach the API. Nothing had been deployed as a whole. It is now on `ingress` and the internal `services` network.
+- **Database hardening:**
+  - Runs as the image's `postgres` user from the start, so the root entrypoint path and its `gosu` (the subject of the M7-01 Go CVEs) are never used.
+  - `read_only`, tmpfs for `/tmp` and `/var/run/postgresql`, `cap_drop: ALL`, `no-new-privileges`.
+  - Verified: `docker compose up db` is healthy, running as uid 999.
+- **API and web:** gained `no-new-privileges`. They were already non-root (10001; `node`), read-only and without capabilities.
+- **Exposure:**
+  - Only `web` publishes a port, bound to 127.0.0.1.
+  - `services` is `internal: true` (no route out), so the database and API have no egress to targets or the internet. The parser keeps `network_mode: none`.
+- **Tests:** `tests/test_compose_hardening.py` pins all of the above (non-root user from the compose file or Dockerfile `USER`, cap drop, read-only, no-new-privileges, loopback-only port, back-end services only on internal networks, web able to reach the API).
+- **Open for M7-04/05 (owner):**
+  1. The API's OIDC token and JWKS calls need a route to the identity provider. With `services` internal, that must be an IdP on the private network or an allowlisting egress proxy, chosen with the staging host.
+  2. The web container's `ingress` network has general egress; it only proxies to the API. A TLS reverse proxy in front, and egress rules on the host, belong to M7-04/05.
+  3. The local development secret file had to be readable by uid 999. Production secrets handling is M7-05.
+- `scripts/check.sh`: exit 0, 851 passed.
