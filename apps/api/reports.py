@@ -2,12 +2,12 @@
 
 import json
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy.engine import Engine
 
 from apps.api.access import organization_access
@@ -18,11 +18,17 @@ from packages.ai.narrative import Outcome as NarrativeOutcome
 from packages.ai.narrative import draft_narrative
 from packages.ai.router import ModelRouter, Routed
 from packages.auth.store import AuthStore
+from packages.database.audit import Outcome, record_event
 from packages.database.report_narratives import (
     get_narrative_record,
     list_narratives,
     narrative_content,
     store_narrative,
+)
+from packages.database.report_releases import (
+    ReleaseRefused,
+    list_releases,
+    release_snapshot,
 )
 from packages.database.report_snapshots import (
     SnapshotRecord,
@@ -89,6 +95,37 @@ class QaOut(BaseModel):
     passed: bool
     blockers: list[IssueOut]
     warnings: list[IssueOut]
+
+
+class ReleaseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)
+    ]
+    narrative_id: UUID | None = None
+    amends_release_id: UUID | None = None
+
+
+class ReleaseOut(BaseModel):
+    id: UUID
+    engagement_id: UUID
+    snapshot_id: UUID
+    snapshot_sha256: str
+    narrative_id: UUID | None
+    amends_release_id: UUID | None
+    reason: str
+    approved_by: UUID
+    approved_at: datetime
+
+
+RELEASE_STATUS = {
+    "already_released": 409,
+    "already_amended": 409,
+    "amendment_not_newer": 409,
+    "narrative_mismatch": 409,
+    "snapshot_changed": 409,
+    "not_a_reviewer": 403,
+}
 
 
 class NarrativeOut(BaseModel):
@@ -360,5 +397,100 @@ def reports_router(
             blockers=[IssueOut(**vars(i)) for i in result.blockers],
             warnings=[IssueOut(**vars(i)) for i in result.warnings],
         )
+
+    @router.post("/v1/report-snapshots/{snapshot_id}/releases", status_code=201)
+    def release(
+        request: Request,
+        response: Response,
+        snapshot_id: UUID,
+        body: ReleaseInput,
+        org_id: OrgHeader,
+    ) -> ReleaseOut:
+        """A reviewer's release: refused unless the release checks pass right now."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.RELEASE_REPORT,
+                csrf_origin=origin,
+                isolation="REPEATABLE READ",
+            ) as (connection, access, principal):
+                record = get_snapshot_record(connection, snapshot_id)
+                text, digest = snapshot_content(connection, snapshot_id)
+                draft = None
+                if body.narrative_id is not None:
+                    if (
+                        get_narrative_record(connection, body.narrative_id).snapshot_id
+                        != snapshot_id
+                    ):
+                        raise ReleaseRefused("narrative_mismatch")
+                    draft = json.loads(narrative_content(connection, body.narrative_id))
+                result = check_release(
+                    json.loads(text),
+                    {"revision": record.revision, "content_sha256": digest},
+                    draft,
+                )
+                if not result.passed:
+                    blocked = JSONResponse(
+                        {
+                            "detail": {
+                                "detail": "release checks failed",
+                                "code": "qa_blocked",
+                                "blockers": [vars(i) for i in result.blockers],
+                            }
+                        },
+                        status_code=409,
+                        headers=PRIVATE_HEADERS,
+                    )
+                    record_event(
+                        connection,
+                        org_id=access.org_id,
+                        actor=principal.id,
+                        action="report.release_denied",
+                        object_type="report_snapshot",
+                        object_id=snapshot_id,
+                        outcome=Outcome.DENIED,
+                        reason=f"qa_blocked: {len(result.blockers)} blockers",
+                    )
+                    return blocked  # type: ignore[return-value]
+                made = release_snapshot(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    engagement_id=record.engagement_id,
+                    snapshot_id=snapshot_id,
+                    snapshot_sha256=digest,
+                    reason=body.reason,
+                    narrative_id=body.narrative_id,
+                    amends_release_id=body.amends_release_id,
+                )
+        except SnapshotRefused as error:
+            raise refused(error) from None
+        except ReleaseRefused as error:
+            raise HTTPException(
+                RELEASE_STATUS.get(error.reason, 409),
+                {"detail": "release refused", "code": error.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return ReleaseOut.model_validate(made, from_attributes=True)
+
+    @router.get("/v1/engagements/{engagement_id}/releases")
+    def releases(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        org_id: OrgHeader,
+    ) -> list[ReleaseOut]:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_REPORTS
+        ) as (connection, _, _):
+            return [
+                ReleaseOut.model_validate(r, from_attributes=True)
+                for r in list_releases(connection, engagement_id)
+            ]
 
     return router

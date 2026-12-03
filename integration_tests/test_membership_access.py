@@ -121,6 +121,7 @@ from packages.database.models import (
     OrgBudget,
     Relationship,
     ReportNarrative,
+    ReportRelease,
     ReportSnapshot,
     Run,
     RunTransitionRule,
@@ -6758,6 +6759,161 @@ def test_narrative_draft_flags_invalid_claims_and_reviewers_see_it(
             assert sorted(tasks) == ["model", "rule_only"]
             with pytest.raises(ProgrammingError), connection.begin_nested():
                 connection.execute(update(ReportNarrative).values(content="{}"))
+
+
+# --- M6-13 release and amendment ---------------------------------------------------
+
+
+def clean_snapshot(organizations, engagement, revision, title):
+    """A snapshot as the builder would store it, from synthetic report content."""
+    from tests.test_report_export import CONTENT
+
+    content = {
+        **CONTENT,
+        "engagement": {**CONTENT["engagement"], "id": str(engagement)},
+    }
+    content["findings"] = [{**CONTENT["findings"][1], "title": title}]
+    text = canonical(content)
+    snapshot_id = uuid4()
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            insert(ReportSnapshot).values(
+                id=snapshot_id,
+                org_id=organizations.org,
+                engagement_id=engagement,
+                revision=revision,
+                schema_version="pn.report-snapshot.v1",
+                scope_revision=1,
+                content=text,
+                content_sha256=hashlib.sha256(text.encode()).hexdigest(),
+                created_by=organizations.people["lead"],
+            )
+        )
+    return str(snapshot_id), text
+
+
+def test_only_a_reviewer_releases_a_checked_snapshot_and_amendments_preserve_it(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "release")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    reason = {"reason": "Reviewed against the evidence and QA"}
+    # The fixture's synthetic authorization reference is placeholder text: blocked.
+    fixture = upload_client.post(
+        f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+    ).json()
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        blocked = upload_client.post(
+            f"/v1/report-snapshots/{fixture['id']}/releases",
+            json=reason,
+            headers=reviewer,
+        )
+        assert blocked.status_code == 409
+        detail = blocked.json()["detail"]
+        assert detail["code"] == "qa_blocked"
+        assert "placeholder" in {b["check"] for b in detail["blockers"]}
+        assert "SYNTHETIC" not in blocked.text
+
+    first, first_text = clean_snapshot(organizations, engagement, 2, "Legacy TLS")
+    second, _ = clean_snapshot(organizations, engagement, 3, "Legacy TLS (corrected)")
+    route = f"/v1/report-snapshots/{first}/releases"
+    # The lead who built it cannot release it; neither can an analyst.
+    assert upload_client.post(route, json=reason, headers=plain).status_code == 403
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert (
+            upload_client.post(route, json=reason, headers=analyst).status_code == 403
+        )
+    # Nor can the lead bypass the API: row security refuses the insert.
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                insert(ReportRelease).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    snapshot_id=UUID(first),
+                    snapshot_sha256=hashlib.sha256(first_text.encode()).hexdigest(),
+                    reason="Lead releasing alone",
+                    qa_passed=True,
+                    approved_by=organizations.people["lead"],
+                )
+            )
+
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        short = upload_client.post(route, json={"reason": "ok"}, headers=reviewer)
+        assert short.status_code == 422
+        released = upload_client.post(route, json=reason, headers=reviewer)
+        assert released.status_code == 201, released.text
+        original = released.json()
+        assert original["amends_release_id"] is None
+        # A second first release is refused; a change is an amendment.
+        again = upload_client.post(
+            f"/v1/report-snapshots/{second}/releases", json=reason, headers=reviewer
+        )
+        assert again.json()["detail"]["code"] == "already_released"
+        backwards = upload_client.post(
+            f"/v1/report-snapshots/{fixture['id']}/releases",
+            json={**reason, "amends_release_id": original["id"]},
+            headers=reviewer,
+        )
+        assert backwards.status_code == 409  # QA, and older than the release.
+        amended = upload_client.post(
+            f"/v1/report-snapshots/{second}/releases",
+            json={**reason, "amends_release_id": original["id"]},
+            headers=reviewer,
+        )
+        assert amended.status_code == 201, amended.text
+        twice = upload_client.post(
+            f"/v1/report-snapshots/{second}/releases",
+            json={**reason, "amends_release_id": original["id"]},
+            headers=reviewer,
+        )
+        assert twice.json()["detail"]["code"] == "already_amended"
+    listed = upload_client.get(
+        f"/v1/engagements/{engagement}/releases", headers=plain
+    ).json()
+    assert [r["id"] for r in listed] == [original["id"], amended.json()["id"]]
+    # The original release and its snapshot are untouched and cannot be changed.
+    detail = upload_client.get(f"/v1/report-snapshots/{first}", headers=plain).json()
+    assert canonical(detail["content"]) == first_text
+    # The database itself refuses an amendment that does not move forward.
+    third, third_text = clean_snapshot(organizations, engagement, 4, "Later")
+    with as_member(organizations, "reviewer") as (connection, _):
+        with pytest.raises(IntegrityError, match="newer snapshot"):
+            with connection.begin_nested():
+                connection.execute(
+                    insert(ReportRelease).values(
+                        org_id=organizations.org,
+                        engagement_id=engagement,
+                        snapshot_id=UUID(first),
+                        snapshot_sha256=hashlib.sha256(first_text.encode()).hexdigest(),
+                        amends_release_id=UUID(amended.json()["id"]),
+                        reason="Amending with an older snapshot",
+                        qa_passed=True,
+                        approved_by=organizations.people["reviewer"],
+                    )
+                )
+        # And a release must name the snapshot's exact content.
+        with pytest.raises(IntegrityError, match="snapshot content"):
+            with connection.begin_nested():
+                connection.execute(
+                    insert(ReportRelease).values(
+                        org_id=organizations.org,
+                        engagement_id=engagement,
+                        snapshot_id=UUID(third),
+                        snapshot_sha256="0" * 64,
+                        amends_release_id=UUID(amended.json()["id"]),
+                        reason="Wrong content hash here",
+                        qa_passed=True,
+                        approved_by=organizations.people["reviewer"],
+                    )
+                )
+    with organizations.admin.begin() as connection:
+        for statement in (
+            update(ReportRelease).values(reason="Rewritten later on"),
+            delete(ReportRelease),
+        ):
+            with pytest.raises(IntegrityError), connection.begin_nested():
+                connection.execute(statement)
 
 
 # --- M4-09 curated knowledge documents -----------------------------------------------

@@ -2291,3 +2291,35 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - `scripts/check.sh`: exit 0, 830 passed.
   - `scripts/check-db.sh -q`: 198 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
+
+## 2026-12-03 — M6-13 final approval and amendment revisions: Verified, awaiting review
+- **Migration 0057 `report_releases`:** append-only.
+  - A trigger refuses update, delete and truncate.
+  - `qa_passed` must be true, and the reason must be at least 10 characters.
+  - The insert policy allows an organization reviewer only, as themselves.
+  - A definer trigger checks consistency: the release names the snapshot's exact content hash; a draft must belong to that snapshot; there is one first release per engagement (also a partial unique index against races); an amendment names a release of the same engagement with an older snapshot; each release is amended at most once.
+- **API:**
+  - `POST /v1/report-snapshots/{id}/releases` (new permission `release_report`, reviewer only; CSRF; REPEATABLE READ). It runs the M6-12 checks at that moment and refuses 409 `qa_blocked` with blockers and no matched text, recording a denial audit.
+  - Database refusals map to codes: `already_released`, `already_amended`, `amendment_not_newer`, `narrative_mismatch`, `snapshot_changed`.
+  - `GET /v1/engagements/{id}/releases`.
+- **Web:** the Reports page shows the released report and its amendments. A reviewer releases with a recorded reason, the next release is an amendment, and refusals are in words. Leads see no release control.
+- **Tests:**
+  - The fixture snapshot is blocked by QA (placeholder), with no matched text.
+  - Lead and analyst get 403; a direct lead insert is refused by row security; a short reason gets 422.
+  - Release, then a second first release is refused; amendment works and a double amendment is refused.
+  - The database refuses an older-snapshot amendment and a wrong content hash.
+  - The original snapshot text is unchanged; the owner cannot update or delete releases.
+  - The e2e test was extended.
+  - Mutations detected (3): QA skipped, lead allowed to insert, amendment order not checked.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 830 passed.
+  - `scripts/check-db.sh -q`: 199 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.
+
+## Handover (paused at the owner's request, 2026-12-03)
+- **Verified, awaiting independent review:**
+  - M6-05: preview withheld when flags cannot be located;
+  - M6-08 through M6-13.
+- The review agent hit its usage limit during the M6-05/M6-08 re-review. Resume it, or start a fresh review, at 455aa73 and later.
+- **Next task:** M6-14 (inspect the SysReptor API and report template). This needs owner input: which SysReptor deployment and version, and whether a disposable project may be used. No external access without approval.
+- **Environment:** after a container restart, start Docker (`dockerd`) before `scripts/check-db.sh`.

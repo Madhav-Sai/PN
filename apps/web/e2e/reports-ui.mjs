@@ -15,7 +15,8 @@ const LEAD = ["read_organization", "read_engagement_draft", "create_report_snaps
 const REVIEWER = ["read_organization", "read_reports"];
 const snap = (revision) => ({ id: `s${revision}`, engagement_id: ENG, revision, schema_version: "pn.report-snapshot.v1",
   scope_revision: 2, content_sha256: String(revision).repeat(64), created_by: "u1", created_at: "2026-12-03T09:00:00Z" });
-const state = { snapshots: [snap(1)], narratives: [], modelUp: true };
+const state = { snapshots: [snap(1)], narratives: [], modelUp: true, releases: [] };
+const releases = [];
 const narrative = { id: "n1", snapshot_id: "s1", provider: "mock", model: "llama3.1:8b", prompt_version: "narrative.v1",
   invalid_paragraphs: 1, content_sha256: "9".repeat(64), created_by: "u1", created_at: "2026-12-03T10:00:00Z",
   content: { schema: "narrative-draft.v1", sections: [{ heading: "Summary", paragraphs: [
@@ -52,6 +53,16 @@ try {
       return json(made, 201);
     }
     if (path.endsWith("/report-snapshots")) return json(path.includes(NOSCOPE) ? [] : state.snapshots);
+    if (path.endsWith("/releases") && request.method() === "POST") {
+      const body = request.postDataJSON();
+      releases.push(body);
+      if (path.includes("/s2/")) return json({ detail: { detail: "release checks failed", code: "qa_blocked", blockers: [] } }, 409);
+      const made = { id: `r${state.releases.length + 1}`, snapshot_id: "s1", amends_release_id: body.amends_release_id ?? null,
+        reason: body.reason, approved_by: "u2", approved_at: "2026-12-03T11:00:00Z" };
+      state.releases.push(made);
+      return json(made, 201);
+    }
+    if (path.endsWith("/releases")) return json(state.releases);
     if (path.endsWith("/narratives") && request.method() === "POST") {
       if (!state.modelUp) return json({ detail: { detail: "ollama_unavailable", code: "model_unavailable" } }, 409);
       state.narratives = [narrative];
@@ -76,6 +87,8 @@ try {
 
   await page.goto(`${BASE}/engagements/${ENG}/reports?org=${ORG}`);
   await page.getByRole("heading", { name: "Snapshot revision 1" }).waitFor();
+  check(await page.getByTestId("no-release").isVisible(), "no-release state");
+  check((await page.getByRole("button", { name: /Release this snapshot/ }).count()) === 0, "lead can release");
   check(await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reports" }).isVisible(), "nav");
   await page.getByRole("button", { name: "Take snapshot now" }).click();
   await page.getByText("Snapshot revision 2 taken.").waitFor();
@@ -112,11 +125,25 @@ try {
   await page.getByRole("button", { name: "Take snapshot now" }).click();
   await page.getByText("No scope revision was ever approved").waitFor();
 
-  permissions = REVIEWER;
+  permissions = [...REVIEWER, "release_report"];
   await page.goto(`${BASE}/engagements/${ENG}/reports?org=${ORG}`);
   await page.getByRole("heading", { name: "Snapshot revision 1" }).waitFor();
   check((await page.getByRole("button", { name: "Take snapshot now" }).count()) === 0, "reviewer can take snapshots");
   check((await page.getByRole("button", { name: /Draft narrative/ }).count()) === 0, "reviewer can draft");
+  // A reviewer releases with a reason; a blocked snapshot says why; the next is an amendment.
+  const one = page.locator('[data-snapshot="1"]');
+  const releaseButton = one.getByRole("button", { name: "Release this snapshot as the report" });
+  check(await releaseButton.isDisabled(), "release enabled without a reason");
+  await one.getByLabel("Reason for release (recorded)").fill("Reviewed against the evidence");
+  await releaseButton.click();
+  await one.getByText("Released.", { exact: true }).waitFor();
+  check((await page.getByTestId("releases").innerText()).includes("Released: snapshot revision 1"), "release not listed");
+  check(releases[0]?.amends_release_id === undefined, "first release sent as an amendment");
+  const two = page.locator('[data-snapshot="2"]');
+  await two.getByLabel("Reason for release (recorded)").fill("Corrected the summary text");
+  await two.getByRole("button", { name: "Release as an amendment of the current report" }).click();
+  await two.getByText("The release checks found blockers.").waitFor();
+  check(releases[1]?.amends_release_id === "r1", "amendment does not name the release");
   await page.locator('[data-snapshot="1"]').getByRole("button", { name: "Show narrative drafts" }).click();
   await page.locator('[data-snapshot="1"]').getByRole("button", { name: "Read" }).click();
   await page.getByTestId("narrative").waitFor();

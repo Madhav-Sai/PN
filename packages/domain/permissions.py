@@ -36,6 +36,7 @@ class Permission(StrEnum):
     READ_AI_STATUS = "read_ai_status"
     CREATE_REPORT_SNAPSHOT = "create_report_snapshot"
     READ_REPORTS = "read_reports"
+    RELEASE_REPORT = "release_report"
 
 
 ROLE_PERMISSIONS = {
@@ -86,6 +87,7 @@ ROLE_PERMISSIONS = {
             Permission.APPROVE_NOT_APPLICABLE,
             Permission.READ_ARTIFACT,
             Permission.READ_REPORTS,
+            Permission.RELEASE_REPORT,
         }
     ),
     MembershipRole.CLIENT: frozenset(),

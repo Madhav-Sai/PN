@@ -27,6 +27,7 @@ from sqlalchemy import (
     Uuid,
     false,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -1552,5 +1553,53 @@ class ReportNarrative(Base):
     content_sha256: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ReportRelease(Base):
+    """Append-only reviewer release of a snapshot, or an amendment of one (0057)."""
+
+    __tablename__ = "report_releases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "snapshot_id"],
+            [
+                "sentinel.report_snapshots.org_id",
+                "sentinel.report_snapshots.engagement_id",
+                "sentinel.report_snapshots.id",
+            ],
+        ),
+        UniqueConstraint("amends_release_id", name="uq_report_release_amends_once"),
+        Index(
+            "uq_report_release_first",
+            "org_id",
+            "engagement_id",
+            unique=True,
+            postgresql_where=text("amends_release_id IS NULL"),
+        ),
+        Index(
+            "ix_sentinel_report_releases_engagement",
+            "org_id",
+            "engagement_id",
+            "approved_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    snapshot_id: Mapped[UUID] = mapped_column(Uuid())
+    snapshot_sha256: Mapped[str] = mapped_column(String(64))
+    narrative_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.report_narratives.id")
+    )
+    amends_release_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.report_releases.id")
+    )
+    reason: Mapped[str] = mapped_column(String(2000))
+    qa_passed: Mapped[bool] = mapped_column(Boolean())
+    approved_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    approved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

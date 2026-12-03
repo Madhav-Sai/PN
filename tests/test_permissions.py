@@ -48,6 +48,8 @@ EXPECTED = {
         "approve_not_applicable",
         "read_artifact",
         "read_reports",
+        # M6-13: only a reviewer releases a report.
+        "release_report",
     },
     MembershipRole.CLIENT: set(),
 }

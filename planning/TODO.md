@@ -434,6 +434,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-13 — Implement final approval and amendment revisions**
   - Dependency: M6-12
   - Acceptance: Unauthorized release denied; original snapshot preserved.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-14 — Inspect SysReptor API and report template**
   - Dependency: M6-13

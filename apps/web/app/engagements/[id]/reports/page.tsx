@@ -175,6 +175,62 @@ function Drafts({ snapshot, org, canDraft }: { snapshot: Snapshot; org: string; 
   );
 }
 
+type Release = {
+  id: string;
+  snapshot_id: string;
+  amends_release_id: string | null;
+  reason: string;
+  approved_by: string;
+  approved_at: string;
+};
+
+const RELEASE_REFUSALS: Record<string, string> = {
+  qa_blocked: "The release checks found blockers. Fix them in a new snapshot first.",
+  already_released: "This engagement already has a released report; release a newer snapshot as an amendment.",
+  already_amended: "That release was already amended.",
+  amendment_not_newer: "An amendment must release a newer snapshot.",
+};
+
+/** A reviewer's release of one snapshot, or an amendment of the latest release. */
+function ReleaseForm({ snapshot, org, latest, onDone }: {
+  snapshot: Snapshot; org: string; latest: Release | null; onDone: () => Promise<void>;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ kind: "error" | "info"; text: string } | null>(null);
+  async function release() {
+    setBusy(true);
+    setNote(null);
+    try {
+      await api(`/v1/report-snapshots/${snapshot.id}/releases`, org, {
+        method: "POST",
+        body: { reason: reason.trim(), ...(latest ? { amends_release_id: latest.id } : {}) },
+      });
+      setReason("");
+      setNote({ kind: "info", text: latest ? "Released as an amendment." : "Released." });
+      await onDone();
+    } catch (failure) {
+      const code = failure instanceof ApiError ? failure.code : undefined;
+      setNote({ kind: "error", text: (code && RELEASE_REFUSALS[code]) || "The release was refused." });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const label = latest ? "Release as an amendment of the current report" : "Release this snapshot as the report";
+  return (
+    <div className="release">
+      <label className="field">
+        Reason for release (recorded)
+        <textarea rows={2} value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <button type="button" onClick={() => void release()} disabled={busy || reason.trim().length < 10}>
+        {label}
+      </button>
+      {note && <Notice kind={note.kind}>{note.text}</Notice>}
+    </div>
+  );
+}
+
 const REFUSALS: Record<string, string> = {
   scope_never_approved: "No scope revision was ever approved, so there is nothing to report against.",
   concurrent_snapshot: "Another snapshot was taken at the same moment. Try again.",
@@ -185,6 +241,7 @@ export default function ReportsPage() {
   const session = useSession();
   const org = session.state === "ready" ? session.current : null;
   const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
+  const [releases, setReleases] = useState<Release[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -192,7 +249,12 @@ export default function ReportsPage() {
   const load = useCallback(async () => {
     if (!org) return;
     try {
-      setSnapshots(await api<Snapshot[]>(`/v1/engagements/${id}/report-snapshots`, org.id));
+      const [list, released] = await Promise.all([
+        api<Snapshot[]>(`/v1/engagements/${id}/report-snapshots`, org.id),
+        api<Release[]>(`/v1/engagements/${id}/releases`, org.id),
+      ]);
+      setSnapshots(list);
+      setReleases(released);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : "Could not load report snapshots");
     }
@@ -242,6 +304,23 @@ export default function ReportsPage() {
         A snapshot fixes the confirmed findings, scope, coverage and limitations at one moment. It never changes;
         every export is generated from it, so the same snapshot always gives the same files.
       </p>
+      <h2>Released report</h2>
+      {releases.length === 0 ? (
+        <p data-testid="no-release">Nothing has been released. A reviewer releases a snapshot that passes the checks.</p>
+      ) : (
+        <ol data-testid="releases">
+          {releases.map((item) => {
+            const revision = snapshots.find((s) => s.id === item.snapshot_id)?.revision;
+            return (
+              <li key={item.id} data-release={item.id}>
+                {item.amends_release_id ? "Amendment" : "Released"}: snapshot revision {revision ?? "?"},{" "}
+                <When value={item.approved_at} />. Reason: {item.reason}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <h2>Snapshots</h2>
       {can(org, "create_report_snapshot") && (
         <button type="button" onClick={() => void take()} disabled={busy}>
           {busy ? "Taking snapshot…" : "Take snapshot now"}
@@ -269,6 +348,14 @@ export default function ReportsPage() {
                 ))}
               </div>
               <QaCheck snapshot={snapshot} org={org.id} label="Check for release" />
+              {can(org, "release_report") && (
+                <ReleaseForm
+                  snapshot={snapshot}
+                  org={org.id}
+                  latest={releases.length ? releases[releases.length - 1] : null}
+                  onDone={load}
+                />
+              )}
               <Drafts snapshot={snapshot} org={org.id} canDraft={can(org, "create_report_snapshot")} />
             </li>
           ))}
