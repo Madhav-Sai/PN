@@ -2208,3 +2208,27 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - Reviewers read but cannot create; analysts and other tenants get nothing.
   - A snapshot is refused without an approved scope.
   - Mutations detected (4): unreviewed findings included, trigger removed, hash check removed, reviewer read removed.
+
+## 2026-12-03 — M6-10 deterministic Markdown and CSV exports: Verified, awaiting review
+- `packages/domain/report_export.py` renders `report.md`, `remediation.csv` and `coverage.csv` from snapshot content alone. There are no live reads and no generated text, so the same snapshot gives the same bytes.
+  - **Findings order:** rating, then title, then ID.
+  - **Markdown sections:** scope, summary (severity table and counts not reported), coverage matrix, limitations (standing, excluded, open checks with reason and limitation), and per-finding facts with an evidence table of artifact SHA-256 and locator.
+  - **Escaping:** analyst and evidence text is escaped so it cannot add Markdown structure, links or HTML.
+  - **CSV:** cells that could start a formula get a leading `'`.
+- **API:** `GET /v1/report-snapshots/{id}/exports/{report.md|remediation.csv|coverage.csv}` (`read_reports`).
+  - The snapshot's hash is re-verified on read.
+  - Response headers: attachment, nosniff, sandbox CSP, `X-Snapshot-SHA256`.
+  - Unknown names get 422.
+- **Web:** a Reports page at `/engagements/{id}/reports` with a nav item.
+  - The lead can take a snapshot; refusals are shown in words.
+  - Each snapshot shows revision, time, scope revision and SHA-256, with download buttons. Downloads fetch with the tenant header and save as a file; nothing is rendered.
+  - Reviewers can read but not take snapshots.
+- **Tests:**
+  - Unit: determinism and facts, escaping of hostile text, CSV order, values and formula guard.
+  - Integration: export bytes equal the renderer's output for the stored content, a finding not yet confirmed is absent, 403 for analysts, 422 for unknown names.
+  - `e2e/reports-ui.mjs`.
+  - Mutations detected (4): no escaping, no formula guard, unordered findings, wrong counts.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 822 passed.
+  - `scripts/check-db.sh -q`: 197 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.

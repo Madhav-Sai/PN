@@ -180,6 +180,11 @@ from packages.domain.policy import (
     ScopeContext,
     evaluate,
 )
+from packages.domain.report_export import (
+    coverage_csv,
+    remediation_csv,
+    render_markdown,
+)
 from packages.domain.runs import (
     RUN_TRANSITIONS,
     TASK_TRANSITIONS,
@@ -6540,6 +6545,26 @@ def test_report_snapshot_is_immutable_and_holds_only_reviewed_findings(
     listed = upload_client.get(route, headers=plain).json()
     assert [s["revision"] for s in listed] == [2, 1]
 
+    # M6-10: exports are rendered from the stored snapshot only, byte for byte.
+    exports = f"/v1/report-snapshots/{first['id']}/exports"
+    report = upload_client.get(f"{exports}/report.md", headers=plain)
+    assert report.status_code == 200, report.text
+    assert report.headers["content-type"].startswith("text/markdown")
+    assert report.headers["x-snapshot-sha256"] == first["content_sha256"]
+    assert "attachment" in report.headers["content-disposition"]
+    assert report.content == render_markdown(content, first).encode()
+    assert "Weak SSH ciphers offered" not in report.text  # Not confirmed then.
+    assert upload_client.get(f"{exports}/report.md", headers=plain).content == (
+        report.content
+    )
+    remediation = upload_client.get(f"{exports}/remediation.csv", headers=plain)
+    assert remediation.text == remediation_csv(content)
+    assert confirmed["id"] in remediation.text
+    assert upload_client.get(f"{exports}/coverage.csv", headers=plain).text == (
+        coverage_csv(content)
+    )
+    assert upload_client.get(f"{exports}/other.txt", headers=plain).status_code == 422
+
     # No role can change or remove a snapshot, not even the table owner.
     with as_member(organizations, "lead") as (connection, _):
         with pytest.raises(ProgrammingError), connection.begin_nested():
@@ -6584,6 +6609,10 @@ def test_report_snapshot_is_immutable_and_holds_only_reviewed_findings(
         assert upload_client.post(route, headers=reviewer).status_code == 403
     with other_session(upload_client, organizations, "analyst") as analyst:
         assert upload_client.get(route, headers=analyst).status_code == 403
+        assert (
+            upload_client.get(f"{exports}/report.md", headers=analyst).status_code
+            == 403
+        )
     other = {**plain, "X-Organization-ID": str(organizations.unrelated)}
     assert (
         upload_client.get(

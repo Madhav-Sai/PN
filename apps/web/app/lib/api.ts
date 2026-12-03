@@ -100,3 +100,26 @@ export function useOrg(search: URLSearchParams): string | null {
   const org = search.get("org");
   return org && UUID.test(org) ? org : null;
 }
+
+
+/** Fetches a file the API returns as an attachment and saves it; never rendered. */
+export async function downloadFile(path: string, org: string, filename: string): Promise<void> {
+  const response = await fetch(path, {
+    headers: { "X-Organization-ID": org },
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    reportStatus(response.status);
+    throw new ApiError(response.status, undefined, `download failed (${response.status})`);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}

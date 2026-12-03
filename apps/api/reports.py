@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -24,6 +24,7 @@ from packages.database.report_snapshots import (
 from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
+from packages.domain.report_export import EXPORTS, render
 
 REFUSED = {
     "engagement_unavailable": 404,
@@ -127,6 +128,42 @@ def reports_router(
             raise refused(error) from None
         return SnapshotDetail(
             **SnapshotOut.of(record).model_dump(), content=json.loads(text)
+        )
+
+    @router.get("/v1/report-snapshots/{snapshot_id}/exports/{name}")
+    def export(
+        request: Request,
+        snapshot_id: UUID,
+        name: Literal["report.md", "remediation.csv", "coverage.csv"],
+        org_id: OrgHeader,
+    ) -> Response:
+        """A file rendered only from the snapshot; the same snapshot gives the same bytes."""
+        try:
+            with organization_access(
+                request, store, engine, org_id, Permission.READ_REPORTS
+            ) as (connection, _, _):
+                record = get_snapshot_record(connection, snapshot_id)
+                text, digest = snapshot_content(connection, snapshot_id)
+        except SnapshotRefused as error:
+            raise refused(error) from None
+        body = render(
+            name,
+            json.loads(text),
+            {"revision": record.revision, "content_sha256": digest},
+        )
+        stem, _, extension = name.partition(".")
+        return Response(
+            content=body.encode("utf-8"),
+            media_type=EXPORTS[name][0],
+            headers={
+                **PRIVATE_HEADERS,
+                "Content-Disposition": (
+                    f'attachment; filename="{stem}-r{record.revision}.{extension}"'
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "X-Snapshot-SHA256": digest,
+            },
         )
 
     return router

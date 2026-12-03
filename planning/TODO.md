@@ -419,6 +419,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-10 — Build deterministic Markdown and CSV exports**
   - Dependency: M6-09
   - Acceptance: Counts, dates and evidence references match snapshot.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-11 — Build AI narrative draft with claim references**
   - Dependency: M6-10
