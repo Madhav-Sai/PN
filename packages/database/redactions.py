@@ -1,5 +1,6 @@
 """Create redacted derivatives and serve a restricted preview of them."""
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -18,15 +19,11 @@ from packages.database.artifacts import (
 from packages.database.audit import Outcome, record_event
 from packages.database.models import Artifact, ArtifactDerivative
 from packages.domain.identity import ArtifactId, ArtifactSource, EngagementId, UserId
-from packages.domain.redaction import (
-    HIGH_ENTROPY,
-    REDACTOR,
-    VERSION,
-    redact,
-)
+from packages.domain.redaction import REDACTOR, VERSION, redact
 from packages.storage.objects import ObjectStore
 
 PREVIEW_CHARACTERS = 64 * 1024
+PREVIEW_RUN = re.compile(r"[A-Za-z0-9+/=_-]{32,}")
 
 
 @dataclass(frozen=True)
@@ -152,10 +149,10 @@ def restricted_preview(
             withheld=True,
         )
     _, data = read_artifact(connection, store, existing.derived_artifact_id)
-    text = data.decode("utf-8")
+    # Mask complete runs before applying the display limit.
+    text = PREVIEW_RUN.sub("[FLAGGED:review]", data.decode("utf-8"))
     truncated = len(text) > PREVIEW_CHARACTERS
-    # Brackets keep masks ([REDACTED:kind]) out of a run.
-    text = HIGH_ENTROPY.sub("[FLAGGED:review]", text[:PREVIEW_CHARACTERS])
+    text = text[:PREVIEW_CHARACTERS]
     return Preview(
         existing.derived_artifact_id,
         text,
