@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import os
+import ssl
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote_plus, urlencode, urlsplit
@@ -47,6 +48,9 @@ class OIDCSettings:
     client_id: str
     client_secret: str = field(repr=False)
     public_origin: str
+    # A private CA to trust for the provider (an internal identity provider); the
+    # system trust store is used otherwise. Never taken from proxy or TLS env vars.
+    ca_file: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -95,6 +99,7 @@ class OIDCSettings:
             client_id=required("OIDC_CLIENT_ID"),
             client_secret=secret,
             public_origin=required("PUBLIC_BASE_URL").removesuffix("/"),
+            ca_file=os.environ.get("OIDC_CA_FILE") or None,
         )
 
     @property
@@ -141,6 +146,9 @@ class OIDCClient:
                 timeout=5.0,
                 follow_redirects=False,
                 trust_env=False,
+                verify=ssl.create_default_context(cafile=settings.ca_file)
+                if settings.ca_file
+                else True,
             ) as client:
                 response = client.post(
                     settings.token_endpoint,

@@ -102,7 +102,9 @@ def check_production(environ: Mapping[str, str]) -> list[str]:
         host = (parts.hostname or "").lower()
         if parts.scheme != "https":
             problems.append(f"{name} must be https")
-        if host in LOCAL_HOSTS or host.endswith((".test", ".example", ".invalid")):
+        if host in LOCAL_HOSTS or host.endswith(
+            (".test", ".example", ".invalid", ".localhost")
+        ):
             problems.append(f"{name} points at a local or reserved test host")
     for name in TRACING:
         if environ.get(name, "").strip().lower() not in ("", "0", "false", "no"):

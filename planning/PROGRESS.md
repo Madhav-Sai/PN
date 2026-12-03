@@ -2610,3 +2610,41 @@ With `PN_ENV=production` the API refuses to start when:
 **Tests:** `tests/test_production_config.py`: a full production configuration passes; 12 refusal cases, each naming the variable and not the value; development and unset modes need nothing; an unknown mode is refused. Mutation detected: the weak-secret check removed.
 
 `scripts/check.sh`: exit 0, 865 passed.
+
+## 2026-12-03 — Local staging rehearsal (towards M7-04/05; M7-04 itself needs the owner's hardware)
+**For the first time, the full product runs as one system** (`scripts/staging-local.sh`):
+- Caddy for HTTPS, with its own local CA; loopback only.
+- Dex as the OIDC provider, with two demo users.
+- PostgreSQL, using the bootstrap roles plus dedicated `pn_auth_app` and `pn_runtime_app` logins.
+- Alembic migrations, and an operator provisioning command.
+- The API, parser and web app.
+
+`apps/web/e2e/staging-smoke.mjs` **passes**:
+- real sign-in through Dex over HTTPS;
+- engagement, scope draft and approval;
+- a note, its redaction and the preview;
+- the evidence page rendering real data;
+- a reviewer signing in separately, being refused engagement creation and able to read the preview.
+
+Screenshots from the running stack are in `docs/release/screenshots/`.
+
+**Defects found and fixed by running the real stack:**
+1. The API image lacked the migrations and `alembic.ini`; they are added, along with the `.dockerignore` entries.
+2. The default export template lived in `fixtures/`, which is not in the image, so the API crashed at start. It moved to `packages/integrations/finding-fields.v1.json`.
+3. The evidence volume could not be created by the non-root API; `/artifacts` is now pre-created, owned by 10001 with mode 0700.
+4. The sign-in client could not trust a private identity-provider CA. New optional `OIDC_CA_FILE`; environment and proxy settings are still ignored.
+5. There was no way to create organizations or members except hand-written SQL. New `python -m apps.api.admin provision spec.json`; it is idempotent, and sign-in still never creates users.
+
+**Also:** production configuration now refuses `.localhost` origins. `docs/DEVELOPMENT.md` documents the rehearsal.
+
+**Observation to check:** an engagement shows "Status: draft" while its approved scope is in force. Confirm whether activation is a separate, intended step.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 865 passed.
+- `scripts/check-db.sh -q`: 205 passed.
+
+**Still needs the owner for M7-04 and M7-05:**
+- the real host;
+- the real identity provider and its CA;
+- real TLS certificates;
+- approval to deploy.

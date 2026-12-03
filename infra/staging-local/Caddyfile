@@ -1,0 +1,14 @@
+# Local staging rehearsal only: TLS from Caddy's own local CA, loopback only.
+{
+	local_certs
+	admin off
+	auto_https disable_redirects
+}
+
+https://sentinel.localhost:8443 {
+	reverse_proxy web:3000
+}
+
+https://idp.localhost:8443 {
+	reverse_proxy dex:5556
+}

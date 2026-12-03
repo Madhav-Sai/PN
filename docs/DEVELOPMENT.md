@@ -78,3 +78,16 @@ Use [the backlog](../planning/BACKLOG.csv), [progress tracker](../planning/PROGR
 The engagement draft API accepts `POST /v1/engagements` with `{"name":"Synthetic review","assessment_type":"network"}`. Supply the selected organization in `X-Organization-ID`, a per-operation `Idempotency-Key` and the same trusted origin and CSRF header used for logout. The caller needs an active lead membership. Follow the response's `Location` with the same organization header to read the draft. The draft remains inactive pending scope authorization.
 
 Create a scope draft with `POST /v1/engagements/{id}/scope-revisions` and the same organization, idempotency and CSRF headers. Include `authorization_reference`, `emergency_contact`, timezone-aware `starts_at` and `expires_at`, `targets`, optional `exclusions`, `allowed_activities` and `retention_days`. Classification defaults to confidential. Targets are normalized without network access. The API assigns a revision number and returns the digest of the canonical snapshot. Changing the scope creates a new revision.
+
+## Local staging rehearsal (full stack with sign-in)
+
+`scripts/staging-local.sh up` builds the images and starts the whole stack on this machine, loopback only:
+- Caddy for HTTPS, with its own local CA;
+- a Dex identity provider with two demo users;
+- PostgreSQL with dedicated auth and runtime logins;
+- the migrations and a provisioned "Demo Assessments" organization (lead and reviewer);
+- the API, parser and web app.
+
+It prints the sign-in address (`https://sentinel.localhost:8443`) and the demo passwords. Secrets are generated under `local-data/staging/`, which git ignores. Behind a TLS-intercepting proxy, set `PN_BUILD_CA_FILE` to its CA certificate for the build. `node apps/web/e2e/staging-smoke.mjs` signs in through Dex and runs a real engagement end to end. Stop the stack with `scripts/staging-local.sh down`.
+
+This is development only (`PN_ENV=development`). Production refuses `.localhost` origins, development credentials and secrets passed as plain variables (see `apps/api/config.py`). To give real people access, an operator runs `python -m apps.api.admin provision spec.json` with the migration login. Sign-in never creates users.

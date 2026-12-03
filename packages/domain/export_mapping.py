@@ -25,7 +25,7 @@ Source = Literal[
     "finding_id",
 ]
 DEFAULT_TEMPLATE = (
-    Path(__file__).resolve().parents[2] / "fixtures/sysreptor/finding-fields.v1.json"
+    Path(__file__).resolve().parents[1] / "integrations/finding-fields.v1.json"
 )
 
 

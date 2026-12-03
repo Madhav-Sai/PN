@@ -20,3 +20,12 @@ methodologies/*
 !methodologies/*/
 methodologies/*/*
 !methodologies/*/*.json
+!alembic.ini
+!migrations/
+migrations/*
+!migrations/env.py
+!migrations/script.py.mako
+!migrations/versions/
+migrations/versions/*
+!migrations/versions/*.py
+!packages/integrations/*.json
