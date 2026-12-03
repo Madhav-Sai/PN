@@ -2323,3 +2323,32 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - The review agent hit its usage limit during the M6-05/M6-08 re-review. Resume it, or start a fresh review, at 455aa73 and later.
 - **Next task:** M6-14 (inspect the SysReptor API and report template). This needs owner input: which SysReptor deployment and version, and whether a disposable project may be used. No external access without approval.
 - **Environment:** after a container restart, start Docker (`dockerd`) before `scripts/check-db.sh`.
+
+## 2026-12-03 — M6-14 blocked; M6-17 retest lifecycle: Verified, awaiting review
+- **M6-14:** Blocked. There is no SysReptor deployment here, and external access needs owner approval. Needed from the owner:
+  - base URL and version;
+  - project design and template;
+  - a scoped API token stored outside the model;
+  - approval to use a disposable project.
+- **M6-17, migration 0058:** `retests` and `retest_evidence`.
+  - The lead schedules a round on a confirmed finding only. Rounds are numbered by the database, with at most one open round per finding.
+  - The lead links new evidence while the round is open; an observation must come from the cited artifact.
+  - An independent organization reviewer (not the requester) closes the round with fixed, partially fixed, still open, accepted risk or unable to verify, and a reason of 10+ characters.
+  - Fixed, partially fixed and still open need new evidence first.
+  - Closed rounds and all evidence are immutable, and nothing can be deleted, the owner included.
+  - The finding row and its revision history are never touched.
+  - Row security: the lead reads, schedules and adds evidence; the reviewer reads and closes.
+- **API:**
+  - `GET/POST /v1/findings/{id}/retests`;
+  - `POST /v1/retests/{id}/evidence`;
+  - `POST /v1/retests/{id}/decision`;
+  - refusals mapped to codes.
+- **Web:** a Retests section on the finding page lists rounds with outcome, reason and evidence. The lead schedules and links evidence from the evidence library; the reviewer closes with an outcome and reason.
+- **Tests:**
+  - Integration: the full lifecycle; a candidate is refused; a double open round is refused; the lead cannot close; "fixed" without evidence is refused; closed rounds are refused; accepted risk needs no evidence; the finding and its history are unchanged; the owner cannot update or delete; analysts get 403.
+  - e2e extended.
+  - Mutations detected (3): any finding status, evidence rule off, closed rounds mutable.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 830 passed.
+  - `scripts/check-db.sh -q`: 200 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.

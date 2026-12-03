@@ -55,6 +55,7 @@ for (const f of Object.values(state)) history[f.id] = [{ ...snapshot(f), revisio
   snapshot: { finding: {} } }, snapshot(f)];
 const posts = [];
 let refuseNext = null;
+const retests = { [SCORED]: [] };
 
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
@@ -91,11 +92,35 @@ try {
         return json(Object.values(state).filter((f) => !status || f.status === status)
           .map(({ evidence, instances, conflicts, ...rest }) => ({ ...rest, evidence: [], instances: [], conflicts: null })));
       }
+      if (path === `/v1/engagements/${ENG}/artifacts`) return json([{ id: "a1", display_name: "retest-scan.xml" }]);
+      const retestPath = path.match(/^\/v1\/retests\/([^/]+)\/(evidence|decision)$/);
+      if (retestPath) {
+        const body = request.postDataJSON();
+        posts.push({ path, body, csrf: request.headers()["x-csrf-token"] });
+        const round = retests[SCORED].find((r) => r.id === retestPath[1]);
+        if (retestPath[2] === "evidence") {
+          round.evidence.push({ id: `e${round.evidence.length}`, artifact_id: body.artifact_id, locator: body.locator,
+            relation: body.relation });
+          return json({ id: "link" }, 201);
+        }
+        if (["fixed", "partially_fixed", "still_open"].includes(body.disposition) && !round.evidence.length) {
+          return json({ detail: { detail: "retest refused", code: "evidence_required" } }, 409);
+        }
+        Object.assign(round, { status: "completed", disposition: body.disposition, reason: body.reason });
+        return json({ status: "completed" });
+      }
       const one = path.match(/^\/v1\/findings\/([^/]+)(\/[a-z]+)?$/);
       const current = one && state[one[1]];
       if (!current) return json({ detail: "finding unavailable" }, 404);
       if (!one[2]) return json(current);
       if (one[2] === "/revisions") return json(history[current.id]);
+      if (one[2] === "/retests" && request.method() === "GET") return json(retests[current.id] ?? []);
+      if (one[2] === "/retests") {
+        const list = (retests[current.id] ??= []);
+        list.push({ id: `rt${list.length + 1}`, round: list.length + 1, status: "scheduled", scheduled_for: null,
+          disposition: null, reason: null, decided_at: null, evidence: [] });
+        return json({ id: `rt${list.length}` }, 201);
+      }
       const body = request.postDataJSON();
       posts.push({ path, body, csrf: request.headers()["x-csrf-token"] });
       if (refuseNext) {
@@ -224,6 +249,36 @@ try {
   await record.click();
   await page.getByText("Decision recorded.").waitFor();
   check((await page.getByTestId("status-line").innerText()).includes("needs evidence"), "status not reloaded");
+  // Retest: the lead's evidence is required for "fixed"; the reviewer closes the round.
+  state[SCORED] = { ...state[SCORED], status: "confirmed" };
+  await page.goto(`${BASE}/findings/${SCORED}?org=${ORG}`);
+  const retest = page.getByTestId("retests");
+  await retest.waitFor();
+  check((await retest.getByRole("button", { name: "Schedule a retest" }).count()) === 0, "reviewer can schedule");
+  await page.context().close();
+  permissions = LEAD;
+  me = "u-lead";
+  page = await newPage();
+  await page.goto(`${BASE}/findings/${SCORED}?org=${ORG}`);
+  await page.getByTestId("retests").getByRole("button", { name: "Schedule a retest" }).click();
+  await page.getByText("Retest scheduled.").waitFor();
+  await page.getByLabel("Artifact").selectOption("a1");
+  await page.getByLabel("Locator").fill("/observations/0");
+  await page.getByRole("button", { name: "Link evidence" }).click();
+  await page.getByText("Evidence linked.").waitFor();
+  check(posts.some((p) => p.path.endsWith("/evidence") && p.body.relation === "shows_fixed" && p.csrf === CSRF),
+    "evidence not sent");
+  await page.context().close();
+  permissions = REVIEWER;
+  me = "u-rev";
+  page = await newPage();
+  await page.goto(`${BASE}/findings/${SCORED}?org=${ORG}`);
+  await page.getByLabel("Reason (recorded)").fill("Retest scan shows TLS 1.2+ only");
+  await page.getByRole("button", { name: "Close retest" }).click();
+  await page.getByText("Retest closed.").waitFor();
+  check((await page.locator('[data-round="1"]').innerText()).includes("fixed — Retest scan shows TLS 1.2+ only"),
+    "closed round not shown");
+  check((await page.getByTestId("status-line").innerText()).includes("confirmed"), "finding status changed");
   await page.goto(`${BASE}/findings/${CLOSED}?org=${ORG}`);
   await page.getByText("This finding is decided (rejected).").waitFor();
   check((await page.getByText("Not reproducible on retest").count()) >= 1, "review reason not shown");

@@ -1603,3 +1603,84 @@ class ReportRelease(Base):
     approved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class Retest(Base):
+    """A retest round of a confirmed finding (0058); closed rounds are immutable."""
+
+    __tablename__ = "retests"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "finding_id"],
+            [
+                "sentinel.findings.org_id",
+                "sentinel.findings.engagement_id",
+                "sentinel.findings.id",
+            ],
+        ),
+        UniqueConstraint("org_id", "engagement_id", "id", name="uq_retest_binding"),
+        UniqueConstraint("finding_id", "round", name="uq_retest_round"),
+        Index(
+            "uq_retest_open",
+            "finding_id",
+            unique=True,
+            postgresql_where=text("status = 'scheduled'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    finding_id: Mapped[UUID] = mapped_column(Uuid())
+    round: Mapped[int] = mapped_column(Integer())
+    status: Mapped[str] = mapped_column(String(9))
+    scheduled_for: Mapped[date | None] = mapped_column(Date())
+    requested_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    disposition: Mapped[str | None] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(String(2000))
+    decided_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RetestEvidence(Base):
+    __tablename__ = "retest_evidence"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "retest_id"],
+            [
+                "sentinel.retests.org_id",
+                "sentinel.retests.engagement_id",
+                "sentinel.retests.id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "artifact_id"],
+            [
+                "sentinel.artifacts.org_id",
+                "sentinel.artifacts.engagement_id",
+                "sentinel.artifacts.id",
+            ],
+        ),
+        Index("ix_sentinel_retest_evidence_retest", "org_id", "retest_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    retest_id: Mapped[UUID] = mapped_column(Uuid())
+    artifact_id: Mapped[UUID] = mapped_column(Uuid())
+    observation_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.observations.id")
+    )
+    locator: Mapped[str] = mapped_column(String(256))
+    relation: Mapped[str] = mapped_column(String(13))
+    note: Mapped[str | None] = mapped_column(String(1000))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

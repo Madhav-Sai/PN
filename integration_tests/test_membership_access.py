@@ -123,6 +123,8 @@ from packages.database.models import (
     ReportNarrative,
     ReportRelease,
     ReportSnapshot,
+    Retest,
+    RetestEvidence,
     Run,
     RunTransitionRule,
     ScopeRevision,
@@ -6914,6 +6916,134 @@ def test_only_a_reviewer_releases_a_checked_snapshot_and_amendments_preserve_it(
         ):
             with pytest.raises(IntegrityError), connection.begin_nested():
                 connection.execute(statement)
+
+
+# --- M6-17 retest lifecycle ---------------------------------------------------------
+
+
+def test_retests_link_new_evidence_and_never_change_the_finding(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "retest"
+    )
+    made = [
+        upload_client.post(
+            f"/v1/engagements/{engagement}/findings",
+            json={**draft_body(asset_id, service_id, observation), "title": title},
+            headers=plain,
+        ).json()
+        for title in ("Legacy TLS protocol versions enabled", "Unconfirmed banner")
+    ]
+    confirmed, candidate = made
+    assert (
+        review(
+            upload_client,
+            organizations,
+            confirmed,
+            "confirm",
+            "Export reviewed",
+            confirmed["revision"],
+        ).status_code
+        == 200
+    )
+    finding_route = f"/v1/findings/{confirmed['id']}"
+    before = upload_client.get(finding_route, headers=plain).json()
+    history = upload_client.get(finding_route + "/revisions", headers=plain).json()
+
+    assert (
+        upload_client.post(
+            f"/v1/findings/{candidate['id']}/retests", json={}, headers=plain
+        ).json()["detail"]["code"]
+        == "finding_not_confirmed"
+    )
+    scheduled = upload_client.post(
+        finding_route + "/retests", json={"scheduled_for": "2027-01-15"}, headers=plain
+    )
+    assert scheduled.status_code == 201, scheduled.text
+    retest = scheduled.json()["id"]
+    again = upload_client.post(finding_route + "/retests", json={}, headers=plain)
+    assert again.json()["detail"]["code"] == "retest_already_open"
+
+    decision = f"/v1/retests/{retest}/decision"
+    fixed = {"disposition": "fixed", "reason": "Retest shows only TLS 1.2 and 1.3"}
+    # The lead who scheduled it cannot close it.
+    assert upload_client.post(decision, json=fixed, headers=plain).status_code == 403
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        early = upload_client.post(decision, json=fixed, headers=reviewer)
+        assert early.json()["detail"]["code"] == "evidence_required"
+    link = upload_client.post(
+        f"/v1/retests/{retest}/evidence",
+        json={
+            "artifact_id": observation["artifact_id"],
+            "observation_id": observation["id"],
+            "locator": "/observations/0",
+            "relation": "shows_fixed",
+        },
+        headers=plain,
+    )
+    assert link.status_code == 201, link.text
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        closed = upload_client.post(decision, json=fixed, headers=reviewer)
+        assert closed.status_code == 200, closed.text
+        assert (
+            upload_client.post(decision, json=fixed, headers=reviewer).json()["detail"][
+                "code"
+            ]
+            == "retest_closed"
+        )
+    late = upload_client.post(
+        f"/v1/retests/{retest}/evidence",
+        json={
+            "artifact_id": observation["artifact_id"],
+            "locator": "/observations/1",
+            "relation": "context",
+        },
+        headers=plain,
+    )
+    assert late.json()["detail"]["code"] == "retest_closed"
+
+    # A second round: accepted risk needs a reason, not evidence.
+    second = upload_client.post(
+        finding_route + "/retests", json={}, headers=plain
+    ).json()
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        accepted = upload_client.post(
+            f"/v1/retests/{second['id']}/decision",
+            json={"disposition": "accepted_risk", "reason": "Client accepted the risk"},
+            headers=reviewer,
+        )
+        assert accepted.status_code == 200, accepted.text
+        rounds = upload_client.get(finding_route + "/retests", headers=reviewer).json()
+    assert [(r["round"], r["disposition"]) for r in rounds] == [
+        (1, "fixed"),
+        (2, "accepted_risk"),
+    ]
+    assert rounds[0]["evidence"][0]["relation"] == "shows_fixed"
+    assert rounds[0]["scheduled_for"] == "2027-01-15"
+
+    # The finding and its history are untouched.
+    after = upload_client.get(finding_route, headers=plain).json()
+    assert (after["status"], after["revision"]) == ("confirmed", before["revision"])
+    assert upload_client.get(finding_route + "/revisions", headers=plain).json() == (
+        history
+    )
+    # Closed rounds and their evidence cannot be changed or removed by anyone.
+    with organizations.admin.begin() as connection:
+        for statement in (
+            update(Retest)
+            .where(Retest.id == UUID(retest))
+            .values(reason="Rewritten afterwards"),
+            delete(Retest),
+            delete(RetestEvidence),
+        ):
+            with pytest.raises(IntegrityError), connection.begin_nested():
+                connection.execute(statement)
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert (
+            upload_client.get(finding_route + "/retests", headers=analyst).status_code
+            == 403
+        )
 
 
 # --- M4-09 curated knowledge documents -----------------------------------------------

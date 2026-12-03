@@ -20,6 +20,7 @@ from apps.api.inventory import inventory_router
 from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
 from apps.api.reports import reports_router
+from apps.api.retests import retests_router
 from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
 from packages.ai.contracts import Provider
@@ -129,6 +130,9 @@ def create_app(
             )
             app.include_router(
                 approvals_router(auth_store, tenant_engine, oidc.settings.public_origin)
+            )
+            app.include_router(
+                retests_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(
                 ai_router(auth_store, tenant_engine, local_model, model_probe)

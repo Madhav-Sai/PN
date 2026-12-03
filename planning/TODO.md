@@ -439,6 +439,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-14 — Inspect SysReptor API and report template**
   - Dependency: M6-13
   - Acceptance: Record deployed version, fields, auth and permitted destination.
+  - Status: Blocked: needs owner-approved SysReptor instance, version and scoped credential
 
 - [ ] **M6-15 — Build draft export mapping and dry-run preview**
   - Dependency: M6-14
@@ -451,6 +452,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-17 — Build retest lifecycle**
   - Dependency: M6-16
   - Acceptance: New evidence linked; original finding history preserved.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-18 — Run UI accessibility and E2E gate G6**
   - Dependency: M6-17

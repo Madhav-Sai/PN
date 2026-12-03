@@ -217,6 +217,163 @@ function ReviewForm({ finding, org, onSaved }: { finding: Finding; org: string; 
   );
 }
 
+type RetestRound = {
+  id: string;
+  round: number;
+  status: "scheduled" | "completed";
+  scheduled_for: string | null;
+  disposition: string | null;
+  reason: string | null;
+  decided_at: string | null;
+  evidence: { id: string; artifact_id: string; locator: string; relation: string }[];
+};
+type ArtifactChoice = { id: string; display_name: string | null };
+
+const RETEST_REFUSALS: Record<string, string> = {
+  finding_not_confirmed: "Only a confirmed finding is retested.",
+  retest_already_open: "A retest round is already open.",
+  evidence_required: "Fixed, partially fixed and still open need new evidence linked first.",
+  retest_closed: "This round is closed.",
+  reviewer_required: "An independent reviewer closes a retest.",
+};
+
+/** Retest rounds: the finding itself never changes; each round keeps its evidence. */
+function Retests({ finding, org, canLead, canReview }: {
+  finding: Finding; org: string; canLead: boolean; canReview: boolean;
+}) {
+  const [rounds, setRounds] = useState<RetestRound[] | null>(null);
+  const [artifacts, setArtifacts] = useState<ArtifactChoice[]>([]);
+  const [note, setNote] = useState<{ kind: "error" | "info"; text: string } | null>(null);
+  const [artifact, setArtifact] = useState("");
+  const [locator, setLocator] = useState("");
+  const [relation, setRelation] = useState("shows_fixed");
+  const [disposition, setDisposition] = useState("fixed");
+  const [reason, setReason] = useState("");
+  const load = useCallback(async () => {
+    setRounds(await api<RetestRound[]>(`/v1/findings/${finding.id}/retests`, org));
+  }, [finding.id, org]);
+  useEffect(() => {
+    void load();
+    if (canLead) {
+      void api<ArtifactChoice[]>(`/v1/engagements/${finding.engagement_id}/artifacts?limit=200`, org)
+        .then(setArtifacts)
+        .catch(() => setArtifacts([]));
+    }
+  }, [load, canLead, finding.engagement_id, org]);
+
+  async function act(path: string, body: unknown, done: string) {
+    setNote(null);
+    try {
+      await api(path, org, { method: "POST", body });
+      setNote({ kind: "info", text: done });
+      await load();
+    } catch (failure) {
+      const code = failure instanceof ApiError ? failure.code : undefined;
+      setNote({ kind: "error", text: (code && RETEST_REFUSALS[code]) || "Refused." });
+    }
+  }
+
+  if (!rounds) return null;
+  const open = rounds.find((r) => r.status === "scheduled");
+  return (
+    <section data-testid="retests">
+      <h2>Retests</h2>
+      {rounds.length === 0 && <p>No retests yet.</p>}
+      <ol>
+        {rounds.map((r) => (
+          <li key={r.id} data-round={r.round} data-status={r.status}>
+            Round {r.round}:{" "}
+            {r.status === "scheduled"
+              ? `open${r.scheduled_for ? `, planned for ${r.scheduled_for}` : ""}`
+              : `${(r.disposition ?? "").replaceAll("_", " ")} — ${r.reason}`}
+            {r.evidence.length > 0 && (
+              <ul>
+                {r.evidence.map((e) => (
+                  <li key={e.id}>
+                    {e.relation.replaceAll("_", " ")}: <code>{e.locator}</code>{" "}
+                    <Link href={withOrg(`/artifacts/${e.artifact_id}`, org)}>source</Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ol>
+      {canLead && !open && finding.status === "confirmed" && (
+        <button type="button" onClick={() => void act(`/v1/findings/${finding.id}/retests`, {}, "Retest scheduled.")}>
+          Schedule a retest
+        </button>
+      )}
+      {canLead && open && (
+        <fieldset>
+          <legend>Link new evidence to round {open.round}</legend>
+          <label className="field">
+            Artifact
+            <select value={artifact} onChange={(e) => setArtifact(e.target.value)}>
+              <option value="">Choose…</option>
+              {artifacts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.display_name ?? a.id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Locator
+            <input value={locator} maxLength={256} onChange={(e) => setLocator(e.target.value)} />
+          </label>
+          <label className="field">
+            What it shows
+            <select value={relation} onChange={(e) => setRelation(e.target.value)}>
+              <option value="shows_fixed">Shows it fixed</option>
+              <option value="shows_present">Shows it still present</option>
+              <option value="context">Context</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={!artifact || !locator.trim()}
+            onClick={() =>
+              void act(`/v1/retests/${open.id}/evidence`, { artifact_id: artifact, locator: locator.trim(), relation }, "Evidence linked.")
+            }
+          >
+            Link evidence
+          </button>
+        </fieldset>
+      )}
+      {canReview && open && (
+        <fieldset>
+          <legend>Close round {open.round}</legend>
+          <label className="field">
+            Outcome
+            <select value={disposition} onChange={(e) => setDisposition(e.target.value)}>
+              <option value="fixed">Fixed</option>
+              <option value="partially_fixed">Partially fixed</option>
+              <option value="still_open">Still open</option>
+              <option value="accepted_risk">Accepted risk</option>
+              <option value="unable_to_verify">Unable to verify</option>
+            </select>
+          </label>
+          <label className="field">
+            Reason (recorded)
+            <textarea rows={2} value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <button
+            type="button"
+            disabled={reason.trim().length < 10}
+            onClick={() =>
+              void act(`/v1/retests/${open.id}/decision`, { disposition, reason: reason.trim() }, "Retest closed.")
+            }
+          >
+            Close retest
+          </button>
+        </fieldset>
+      )}
+      {note && <Notice kind={note.kind}>{note.text}</Notice>}
+    </section>
+  );
+}
+
 /** What changed in a revision, beyond its status: a review reason or a score change. */
 function change(entry: Revision, previous: Revision | undefined): string {
   const now = entry.snapshot.finding;
@@ -371,6 +528,13 @@ export default function FindingPage() {
           <ScoreForm key={finding.id} finding={finding} org={org.id} onSaved={saved} />
         )}
       </section>
+
+      <Retests
+        finding={finding}
+        org={org.id}
+        canLead={can(org, "draft_finding")}
+        canReview={can(org, "review_findings")}
+      />
 
       <h2>Status history</h2>
       <ol data-testid="history">
