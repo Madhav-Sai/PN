@@ -424,6 +424,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-11 — Build AI narrative draft with claim references**
   - Dependency: M6-10
   - Acceptance: Invalid claims flagged; reviewer sees draft.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-12 — Implement QA and redaction export checks**
   - Dependency: M6-11

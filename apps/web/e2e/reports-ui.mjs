@@ -15,7 +15,13 @@ const LEAD = ["read_organization", "read_engagement_draft", "create_report_snaps
 const REVIEWER = ["read_organization", "read_reports"];
 const snap = (revision) => ({ id: `s${revision}`, engagement_id: ENG, revision, schema_version: "pn.report-snapshot.v1",
   scope_revision: 2, content_sha256: String(revision).repeat(64), created_by: "u1", created_at: "2026-12-03T09:00:00Z" });
-const state = { snapshots: [snap(1)] };
+const state = { snapshots: [snap(1)], narratives: [], modelUp: true };
+const narrative = { id: "n1", snapshot_id: "s1", provider: "mock", model: "llama3.1:8b", prompt_version: "narrative.v1",
+  invalid_paragraphs: 1, content_sha256: "9".repeat(64), created_by: "u1", created_at: "2026-12-03T10:00:00Z",
+  content: { schema: "narrative-draft.v1", sections: [{ heading: "Summary", paragraphs: [
+    { text: "Legacy TLS is accepted.", claims: [{ finding_id: "f1", evidence_link_ids: ["l1"] }], problems: [] },
+    { text: "A critical issue was exploited.", claims: [], problems: ["no_claims: the paragraph cites no finding"] },
+  ] }] } };
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 const server = spawn("npx", ["next", "start", "--hostname", "127.0.0.1", "--port", String(PORT)], {
@@ -46,6 +52,13 @@ try {
       return json(made, 201);
     }
     if (path.endsWith("/report-snapshots")) return json(path.includes(NOSCOPE) ? [] : state.snapshots);
+    if (path.endsWith("/narratives") && request.method() === "POST") {
+      if (!state.modelUp) return json({ detail: { detail: "ollama_unavailable", code: "model_unavailable" } }, 409);
+      state.narratives = [narrative];
+      return json(narrative, 201);
+    }
+    if (path.endsWith("/narratives")) return json(state.narratives);
+    if (path === "/v1/report-narratives/n1") return json(narrative);
     const exported = path.match(/^\/v1\/report-snapshots\/([^/]+)\/exports\/(.+)$/);
     if (exported) {
       exportsAsked.push({ name: exported[2], org: request.headers()["x-organization-id"] });
@@ -67,6 +80,20 @@ try {
   check(file.suggestedFilename() === "remediation-r1.csv", `filename ${file.suggestedFilename()}`);
   check(exportsAsked[0]?.name === "remediation.csv" && exportsAsked[0]?.org === ORG, "export lacks tenant header");
 
+  // An AI draft: invalid claims are marked, and the draft says it is not reviewed.
+  const first = page.locator('[data-snapshot="1"]');
+  await first.getByRole("button", { name: "Draft narrative with the local model" }).click();
+  await first.getByText("Draft ready: 1 paragraph(s) with invalid claims.").waitFor();
+  await first.getByRole("button", { name: "Read" }).click();
+  const draft = page.getByTestId("narrative");
+  await draft.waitFor();
+  check((await draft.innerText()).includes("AI draft, not reviewed"), "draft not labelled");
+  check((await draft.locator('[data-invalid="true"]').count()) === 1, "invalid paragraph not marked");
+  check((await draft.locator('[data-invalid="true"]').innerText()).includes("no claims"), "problem not shown");
+  state.modelUp = false;
+  await first.getByRole("button", { name: "Draft narrative with the local model" }).click();
+  await first.getByText("No local model is available, so no draft was made.").waitFor();
+
   await page.goto(`${BASE}/engagements/${NOSCOPE}/reports?org=${ORG}`);
   await page.getByText("No snapshots yet.").waitFor();
   await page.getByRole("button", { name: "Take snapshot now" }).click();
@@ -76,6 +103,10 @@ try {
   await page.goto(`${BASE}/engagements/${ENG}/reports?org=${ORG}`);
   await page.getByRole("heading", { name: "Snapshot revision 1" }).waitFor();
   check((await page.getByRole("button", { name: "Take snapshot now" }).count()) === 0, "reviewer can take snapshots");
+  check((await page.getByRole("button", { name: /Draft narrative/ }).count()) === 0, "reviewer can draft");
+  await page.locator('[data-snapshot="1"]').getByRole("button", { name: "Show narrative drafts" }).click();
+  await page.locator('[data-snapshot="1"]').getByRole("button", { name: "Read" }).click();
+  await page.getByTestId("narrative").waitFor();
   await browser.close();
 } finally { stopServer(); }
 if (failures.length) { console.error("FAIL:\n  " + failures.join("\n  ")); process.exit(1); }

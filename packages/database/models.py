@@ -1516,3 +1516,41 @@ class ReportSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ReportNarrative(Base):
+    """Append-only AI draft of a snapshot's narrative (0056)."""
+
+    __tablename__ = "report_narratives"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id", "snapshot_id"],
+            [
+                "sentinel.report_snapshots.org_id",
+                "sentinel.report_snapshots.engagement_id",
+                "sentinel.report_snapshots.id",
+            ],
+        ),
+        Index(
+            "ix_sentinel_report_narratives_snapshot",
+            "org_id",
+            "snapshot_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    snapshot_id: Mapped[UUID] = mapped_column(Uuid())
+    schema_version: Mapped[str] = mapped_column(String(40))
+    prompt_version: Mapped[str] = mapped_column(String(40))
+    provider: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(120))
+    invalid_paragraphs: Mapped[int] = mapped_column(Integer())
+    content: Mapped[str] = mapped_column(Text())
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

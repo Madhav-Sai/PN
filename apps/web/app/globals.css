@@ -357,3 +357,13 @@ div.scope {
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
   gap: 0 1rem;
 }
+
+.claim-invalid {
+  border-left: 4px solid var(--error-fg);
+  padding-left: 0.75rem;
+}
+
+.claim-ok {
+  border-left: 4px solid var(--line);
+  padding-left: 0.75rem;
+}

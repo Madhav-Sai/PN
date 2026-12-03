@@ -6,13 +6,24 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.engine import Engine
 
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
+from packages.ai.contracts import ModelRequest
+from packages.ai.narrative import Outcome as NarrativeOutcome
+from packages.ai.narrative import draft_narrative
+from packages.ai.router import ModelRouter, Routed
 from packages.auth.store import AuthStore
+from packages.database.report_narratives import (
+    get_narrative_record,
+    list_narratives,
+    narrative_content,
+    store_narrative,
+)
 from packages.database.report_snapshots import (
     SnapshotRecord,
     SnapshotRefused,
@@ -21,6 +32,7 @@ from packages.database.report_snapshots import (
     list_snapshots,
     snapshot_content,
 )
+from packages.database.usage import record_usage
 from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
@@ -29,6 +41,8 @@ from packages.domain.report_export import EXPORTS, render
 REFUSED = {
     "engagement_unavailable": 404,
     "snapshot_unavailable": 404,
+    "narrative_unavailable": 404,
+    "narrative_integrity_failure": 409,
     "scope_never_approved": 409,
     "concurrent_snapshot": 409,
     "snapshot_integrity_failure": 409,
@@ -62,10 +76,31 @@ def refused(error: SnapshotRefused) -> HTTPException:
     )
 
 
+class NarrativeOut(BaseModel):
+    id: UUID
+    snapshot_id: UUID
+    provider: str
+    model: str
+    prompt_version: str
+    invalid_paragraphs: int
+    content_sha256: str
+    created_by: UUID
+    created_at: datetime
+
+
+class NarrativeDetail(NarrativeOut):
+    content: dict[str, Any]
+
+
 def reports_router(
-    store: AuthStore, engine: Engine, origin: str, catalog: LoadedCatalog
+    store: AuthStore,
+    engine: Engine,
+    origin: str,
+    catalog: LoadedCatalog,
+    model_router: ModelRouter | None = None,
 ) -> APIRouter:
     router = APIRouter()
+    models = model_router or ModelRouter()
 
     @router.post("/v1/engagements/{engagement_id}/report-snapshots", status_code=201)
     def create(
@@ -164,6 +199,113 @@ def reports_router(
                 "Content-Security-Policy": "default-src 'none'; sandbox",
                 "X-Snapshot-SHA256": digest,
             },
+        )
+
+    @router.post("/v1/report-snapshots/{snapshot_id}/narratives", status_code=201)
+    def draft(
+        request: Request, response: Response, snapshot_id: UUID, org_id: OrgHeader
+    ) -> NarrativeOut:
+        """Ask the local model for a draft and check every claim against the snapshot.
+
+        The snapshot is read in one transaction and the draft written in another; the
+        model call holds no database connection. Usage is recorded either way.
+        """
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.CREATE_REPORT_SNAPSHOT,
+                csrf_origin=origin,
+            ) as (connection, _, _):
+                snapshot = get_snapshot_record(connection, snapshot_id)
+                text, _ = snapshot_content(connection, snapshot_id)
+        except SnapshotRefused as error:
+            raise refused(error) from None
+        content = json.loads(text)
+        if not content["findings"]:
+            raise HTTPException(
+                409,
+                {"detail": "nothing to narrate", "code": "no_confirmed_findings"},
+                headers=PRIVATE_HEADERS,
+            )
+        calls: list[tuple[ModelRequest, Routed]] = []
+        result = draft_narrative(
+            models, content, on_call=lambda req, routed: calls.append((req, routed))
+        )
+        with organization_access(
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.CREATE_REPORT_SNAPSHOT,
+            csrf_origin=origin,
+        ) as (connection, access, principal):
+            for model_request, routed in calls:
+                record_usage(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    request=model_request,
+                    routed=routed,
+                    engagement_id=snapshot.engagement_id,
+                )
+            if result.outcome is not NarrativeOutcome.DRAFTED:
+                stored = None
+            else:
+                stored = store_narrative(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    snapshot=snapshot,
+                    result=result,
+                )
+        if stored is None:
+            code = (
+                "model_unavailable"
+                if result.outcome is NarrativeOutcome.RULE_ONLY
+                else "narrative_rejected"
+            )
+            # Returned, not raised, so the recorded usage commits.
+            return JSONResponse(  # type: ignore[return-value]
+                {"detail": {"detail": result.reason, "code": code}},
+                status_code=409,
+                headers=PRIVATE_HEADERS,
+            )
+        response.headers["Location"] = f"/v1/report-narratives/{stored.id}"
+        return NarrativeOut.model_validate(stored, from_attributes=True)
+
+    @router.get("/v1/report-snapshots/{snapshot_id}/narratives")
+    def narratives(
+        request: Request, response: Response, snapshot_id: UUID, org_id: OrgHeader
+    ) -> list[NarrativeOut]:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_REPORTS
+        ) as (connection, _, _):
+            return [
+                NarrativeOut.model_validate(r, from_attributes=True)
+                for r in list_narratives(connection, snapshot_id)
+            ]
+
+    @router.get("/v1/report-narratives/{narrative_id}")
+    def narrative(
+        request: Request, response: Response, narrative_id: UUID, org_id: OrgHeader
+    ) -> NarrativeDetail:
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request, store, engine, org_id, Permission.READ_REPORTS
+            ) as (connection, _, _):
+                record = get_narrative_record(connection, narrative_id)
+                text = narrative_content(connection, narrative_id)
+        except SnapshotRefused as error:
+            raise refused(error) from None
+        return NarrativeDetail(
+            **NarrativeOut.model_validate(record, from_attributes=True).model_dump(),
+            content=json.loads(text),
         )
 
     return router

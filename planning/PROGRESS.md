@@ -2232,3 +2232,39 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - `scripts/check.sh`: exit 0, 822 passed.
   - `scripts/check-db.sh -q`: 197 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
+
+## 2026-12-03 — M6-11 AI narrative draft with claim references: Verified, awaiting review
+- **`packages/ai/narrative.py`:**
+  - The model gets only the snapshot's confirmed-finding facts, as untrusted messages.
+  - It must return a strict JSON draft (sections, paragraphs, claims citing a finding ID and that finding's evidence-link IDs). Unknown fields are refused.
+  - There is one repair attempt; after that the draft is rejected.
+  - With no model, nothing is drafted (rule-only).
+- **Per-paragraph checks against the snapshot:**
+  - no claims;
+  - unknown finding;
+  - evidence not of the cited finding;
+  - a CVSS score, rating or IPv4 asset in the text that the cited findings do not have.
+  - Problems stay with the paragraph.
+- **Migration 0056 `report_narratives`:**
+  - Append-only, hash-checked canonical JSON, bound to its snapshot (same tenant and engagement).
+  - A trigger refuses update, delete and truncate.
+  - Readable by the lead and reviewers; inserts only by the lead for their own engagements.
+- **API:**
+  - `POST /v1/report-snapshots/{id}/narratives` (lead, CSRF). The snapshot is read in one transaction, the model is called with no transaction open, and usage and the draft are written in a second transaction.
+  - Without a draft it returns 409 (`model_unavailable` or `narrative_rejected`), and the usage still commits. A snapshot without confirmed findings gets 409.
+  - `GET` list per snapshot and `GET /v1/report-narratives/{id}` (lead and reviewer, hash re-verified).
+- **Configuration:** the app builds a local-only router from `OLLAMA_*`; tests inject a mock provider.
+- **Web:**
+  - The Reports page lets a lead draft and lets anyone with report access list and read drafts.
+  - A draft is labelled "AI draft, not reviewed". Invalid paragraphs are marked with their problems.
+  - With no model, the page says no draft was made and that the exports do not need one.
+- **Tests:**
+  - Unit: valid and invalid claims of each kind; repair, then refusal; rule-only; untrusted inputs.
+  - Integration: a mock draft with one invalid paragraph is stored and read by a reviewer; the reviewer cannot draft; a model outage stores nothing and records usage; the runtime role cannot update.
+  - The e2e test was extended.
+  - Mutations detected (2): claim checks off, usage not recorded.
+- **Limitation:** the checks are lexical (IDs, scores, ratings, IPv4). A claim in free prose that names no number or host can still be wrong; the reviewer reads it as an unreviewed draft.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 825 passed.
+  - `scripts/check-db.sh -q`: 198 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.

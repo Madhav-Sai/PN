@@ -18,6 +18,7 @@ MAX_TIMEOUT_SECONDS = 120.0
 class ModelTask(StrEnum):
     TRIAGE = "triage"
     FINDING_SUGGESTION = "finding_suggestion"
+    REPORT_NARRATIVE = "report_narrative"
 
 
 class Role(StrEnum):

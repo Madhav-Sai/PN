@@ -120,6 +120,7 @@ from packages.database.models import (
     Organization,
     OrgBudget,
     Relationship,
+    ReportNarrative,
     ReportSnapshot,
     Run,
     RunTransitionRule,
@@ -2172,7 +2173,9 @@ def sandbox_runner(parser, data):
 
 
 @contextmanager
-def make_client(organizations, artifact_store, runner, max_bytes=1024 * 1024):
+def make_client(
+    organizations, artifact_store, runner, max_bytes=1024 * 1024, model_provider=None
+):
     advisories = load_advisories(
         Path(__file__).resolve().parents[1] / "fixtures/advisories/v1/advisories.json"
     )
@@ -2193,6 +2196,7 @@ def make_client(organizations, artifact_store, runner, max_bytes=1024 * 1024):
         max_artifact_bytes=max_bytes,
         parse_runner=runner,
         advisories=advisories,
+        model_provider=model_provider,
     )
     with TestClient(app, base_url=ORIGIN) as client:
         yield client
@@ -6635,6 +6639,101 @@ def test_a_snapshot_needs_an_approved_scope(client, organizations):
     )
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "scope_never_approved"
+
+
+# --- M6-11 narrative drafts -------------------------------------------------------
+
+
+def test_narrative_draft_flags_invalid_claims_and_reviewers_see_it(
+    organizations, artifact_store
+):
+    model = MockProvider()
+    with make_client(
+        organizations, artifact_store, sandbox_runner, 4096, model_provider=model
+    ) as client:
+        engagement, plain, asset_id, service_id, observation = finding_setup(
+            client, organizations, "narrative"
+        )
+        made = client.post(
+            f"/v1/engagements/{engagement}/findings",
+            json=draft_body(asset_id, service_id, observation),
+            headers=plain,
+        ).json()
+        decided = review(
+            client, organizations, made, "confirm", "Export reviewed", made["revision"]
+        )
+        assert decided.status_code == 200, decided.text
+        snapshot = client.post(
+            f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+        ).json()
+        content = client.get(
+            f"/v1/report-snapshots/{snapshot['id']}", headers=plain
+        ).json()["content"]
+        finding = content["findings"][0]
+        link = finding["evidence"][0]["link_id"]
+        model.script.append(
+            json.dumps(
+                {
+                    "sections": [
+                        {
+                            "heading": "Summary",
+                            "paragraphs": [
+                                {
+                                    "text": "Legacy TLS versions are accepted.",
+                                    "claims": [
+                                        {
+                                            "finding_id": finding["id"],
+                                            "evidence_link_ids": [link],
+                                        }
+                                    ],
+                                },
+                                {
+                                    "text": "A critical issue was exploited on 203.0.113.9.",
+                                    "claims": [{"finding_id": str(uuid4())}],
+                                },
+                            ],
+                        }
+                    ]
+                }
+            )
+        )
+        route = f"/v1/report-snapshots/{snapshot['id']}/narratives"
+        created = client.post(route, headers=plain)
+        assert created.status_code == 201, created.text
+        body = created.json()
+        assert body["invalid_paragraphs"] == 1 and body["provider"] == "mock"
+        # The model saw only the snapshot's facts, as untrusted data.
+        request = model.requests[-1]
+        assert all(m.untrusted for m in request.messages[1:])
+        assert finding["id"] in request.messages[0].content
+
+        with other_session(client, organizations, "reviewer") as reviewer:
+            listed = client.get(route, headers=reviewer)
+            assert [n["id"] for n in listed.json()] == [body["id"]]
+            detail = client.get(
+                f"/v1/report-narratives/{body['id']}", headers=reviewer
+            ).json()
+            assert client.post(route, headers=reviewer).status_code == 403
+        good, bad = detail["content"]["sections"][0]["paragraphs"]
+        assert good["problems"] == []
+        assert {p.split(":")[0] for p in bad["problems"]} == {"unknown_finding"}
+
+        # Without a usable answer: no draft is stored, and the use is recorded.
+        model.script.extend([RuntimeError("down")])
+        refused = client.post(route, headers=plain)
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["code"] == "model_unavailable"
+        assert len(client.get(route, headers=plain).json()) == 1
+        with as_member(organizations, "lead") as (connection, _):
+            tasks = connection.execute(
+                select(ModelUsage.mode).where(
+                    ModelUsage.task == "report_narrative",
+                    ModelUsage.engagement_id == engagement,
+                )
+            ).scalars()
+            assert sorted(tasks) == ["model", "rule_only"]
+            with pytest.raises(ProgrammingError), connection.begin_nested():
+                connection.execute(update(ReportNarrative).values(content="{}"))
 
 
 # --- M4-09 curated knowledge documents -----------------------------------------------

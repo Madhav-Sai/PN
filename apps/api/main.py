@@ -22,7 +22,9 @@ from apps.api.policy import policy_router
 from apps.api.reports import reports_router
 from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
-from packages.ai.ollama import Health, OllamaSettings, check_health
+from packages.ai.contracts import Provider
+from packages.ai.ollama import Health, OllamaProvider, OllamaSettings, check_health
+from packages.ai.router import ModelRouter
 from packages.auth.oidc import OIDCClient, OIDCSettings
 from packages.auth.store import AuthStore
 from packages.database.connection import database_url
@@ -46,6 +48,7 @@ def create_app(
     advisories: Mapping[str, Advisory] | None = None,
     local_model: OllamaSettings | None = None,
     model_probe: Callable[[OllamaSettings], Health] = check_health,
+    model_provider: Provider | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="PN Sentinel",
@@ -97,9 +100,17 @@ def create_app(
                     auth_store, tenant_engine, oidc.settings.public_origin, catalog
                 )
             )
+            # Local only: the router has no cloud slot. Without a model, rule-only.
+            provider = model_provider or (
+                OllamaProvider(local_model) if local_model is not None else None
+            )
             app.include_router(
                 reports_router(
-                    auth_store, tenant_engine, oidc.settings.public_origin, catalog
+                    auth_store,
+                    tenant_engine,
+                    oidc.settings.public_origin,
+                    catalog,
+                    ModelRouter(provider),
                 )
             )
             if artifact_store is not None:
