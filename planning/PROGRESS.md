@@ -2497,3 +2497,10 @@ Reviewed all 21 entries awaiting review or re-review at `8ba0801c8499280ea326509
   7. **M4-01 (P2):** the characters-divided-by-three token heuristic is presented as a hard limit.
   8. **G6:** `scripts/check-secrets.sh` reports 21 history matches, to triage as synthetic fixtures or real credentials.
 - `check-db.sh` failed for Codex while pulling an image on its disk; it ran the integration tests directly instead (202 passed). Here it passes: 204.
+
+## 2026-12-03 — G6 secrets scan triaged
+`scripts/check-secrets.sh` (gitleaks 8.30.1) reported 21 history matches, which Codex found. All were inspected by file, line and redacted context. **None is a credential.**
+- **16 in `planning/BACKLOG.csv`:** task-note prose read as generic API keys ("…IOS/Juniper/FortiGate keys", "ConvertTo-SecureString", "nxc/kerbrute/secretsdump/lsassy credential lines").
+- **5 in `tests/test_redaction.py`:** f-string templates (`curl -u admin:{PASSWORD}`, `-----BEGIN RSA PRIVATE KEY-----\n{KEY_BODY}`) whose values are built at runtime.
+
+The 12 unique fingerprints are recorded in `.gitleaksignore` with this reason. The BACKLOG prose is reworded so future edits do not trigger the rule; a scan of `planning/` is clean.

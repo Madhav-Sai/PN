@@ -1,2 +1,18 @@
 # This exact historical line is a static HTTP 409 error message.
 d8dc0b57bee329be5c457c74b1362101b80b4bdb:apps/api/engagements.py:generic-api-key:112
+
+# Triaged 2026-12-03 (Codex G6 finding): no real credentials.
+# planning/BACKLOG.csv: task-note prose ("IOS/Juniper/FortiGate keys", "ConvertTo-SecureString").
+# tests/test_redaction.py: f-string templates; PASSWORD and KEY_BODY are built at runtime.
+16dc2029817247460ed4254019fe109540bfe06a:planning/BACKLOG.csv:generic-api-key:38
+455aa73a28998a73590e9d8141e3c1f1df8b69c4:planning/BACKLOG.csv:generic-api-key:38
+4a81fc3ddae15707fcb9b0e8b9b963c46c244c5b:planning/BACKLOG.csv:generic-api-key:38
+53eaefe44823518d3c29d81b728c979777cd0e50:planning/BACKLOG.csv:generic-api-key:38
+53eaefe44823518d3c29d81b728c979777cd0e50:tests/test_redaction.py:curl-auth-user:348
+53eaefe44823518d3c29d81b728c979777cd0e50:tests/test_redaction.py:private-key:376
+83c32a455b3e9fcdc7b33cbe2fc388a9a3a82d59:planning/BACKLOG.csv:generic-api-key:38
+89f8cced5ccbe8edc0add1d7bab2d2b0e02beb65:planning/BACKLOG.csv:generic-api-key:38
+8acb9aa0ed223e832c449da3c152911ffa8ac2c2:tests/test_redaction.py:curl-auth-user:263
+8acb9aa0ed223e832c449da3c152911ffa8ac2c2:tests/test_redaction.py:curl-auth-user:264
+d04095ef1d400789730d1e7f700b87920143cee8:planning/BACKLOG.csv:generic-api-key:38
+fd1213fe483d3ae41457dc926910fa06d8ac5765:planning/BACKLOG.csv:generic-api-key:38
