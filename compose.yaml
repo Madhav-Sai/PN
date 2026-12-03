@@ -52,6 +52,7 @@ services:
       - parser-spool:/spool
     networks:
       - services
+      - frontend
     healthcheck:
       test:
         - CMD
@@ -96,10 +97,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # ingress publishes the port; services reaches the private API for /v1.
+    # ingress publishes the port; frontend reaches the private API for /v1 and
+    # nothing else (no database, no internet).
     networks:
       - ingress
-      - services
+      - frontend
     healthcheck:
       test:
         - CMD
@@ -114,6 +116,9 @@ networks:
   ingress:
   # No route out: the database, API and parser cannot reach targets or the internet.
   services:
+    internal: true
+  # Web to API only: the web server cannot reach the database or the internet.
+  frontend:
     internal: true
 
 secrets:

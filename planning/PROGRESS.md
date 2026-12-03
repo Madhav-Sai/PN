@@ -2678,3 +2678,38 @@ Screenshots from the running stack are in `docs/release/screenshots/`.
 - `scripts/check-db.sh -q`: 208 passed.
 
 **Limitation:** neither adapter has been checked against a real Nessus or Greenbone export.
+
+## 2026-12-03 — Review of M7-01..03 and the staging rehearsal, and fixes
+**Verdicts (independent reviewer, at 454194c):**
+- M7-01, M7-02 and M7-03: Accept with notes, now **Done**.
+- Staging rehearsal: Changes requested.
+
+**All notes fixed:**
+1. **Major — staging shared the dev stack's Compose project** (`pn-sentinel-dev`). During the review this let a staging run reset two login passwords in the dev database.
+   - Staging now runs as its own project, `pn-sentinel-staging`, with its own containers and volumes. Verified running alongside the old dev database.
+   - The leftover `pn_auth_app`/`pn_runtime_app` logins in the old dev volume are only reachable on the internal network; `docker compose -p pn-sentinel-dev down -v` discards them.
+2. **Secrets readable by other host users.** The script now sets `local-data` to 0700, and the comment is corrected. Demo passwords go to `caddy hash-password` on stdin instead of as an argument.
+3. **Provisioning kept old roles silently.** It now applies and reports role changes. Its documentation says it bypasses row security, matches organizations by exact name, and is outside the user audit log, so the spec file and its output are the operator's record.
+4. **M7-02 — web and Caddy could reach the database.** Web now sits on a new internal `frontend` network shared only with the API. Caddy and Dex in staging use `frontend`, not `services`, and Caddy is read-only.
+   - Probed on the running stack: web→db blocked, caddy→db blocked, web→api ok.
+   - Tests now cover the staging overlay and the project name.
+5. **M7-01 — the web SBOM depended on the local install.** It is now built from the lockfile with `--package-lock-only`: 53 components covering every platform's optional native packages.
+   - The grype command is digest-pinned and scans a `docker save` archive, so it needs no Docker socket.
+   - The `gosu` rationale is corrected: Compose runs the db as postgres, so gosu is never executed.
+6. **M7-03 gaps closed.** The token, JWKS and authorization endpoints are now checked. These hosts are refused:
+   - loopback, link-local and unspecified addresses;
+   - short or numeric IPv4 forms;
+   - single-label names, `.local` and `.internal`.
+
+   Also: `OIDC_CA_FILE` must parse as PEM CA certificates, and `LANGSMITH_TRACING_V2` is refused. Private 10.x identity providers stay allowed.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 938 passed.
+- `scripts/check-db.sh -q`: 209 passed.
+- `scripts/check-supply-chain.sh`: exit 0.
+- `scripts/staging-local.sh up` with `staging-smoke.mjs`: PASS.
+
+**Still open:**
+- Web egress through the published `ingress` network. This needs the real reverse proxy as the only entry point (M7-04/05).
+- Database `sslmode` in production config (M7-05, TLS).
+- These follow-up fixes themselves await review.

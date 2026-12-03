@@ -51,6 +51,26 @@ def test_back_end_services_have_no_route_out():
     assert SERVICES["parser"]["network_mode"] == "none"
 
 
-def test_the_web_server_can_reach_the_private_api():
-    assert "services" in SERVICES["web"]["networks"]
-    assert "services" in SERVICES["api"]["networks"]
+def test_the_web_server_reaches_the_api_and_nothing_else_private():
+    web, api, db = (set(SERVICES[n]["networks"]) for n in ("web", "api", "db"))
+    shared = web & api
+    assert shared and shared <= INTERNAL
+    assert not web & db, "the web server must not share a network with the database"
+
+
+def test_staging_overlay_keeps_the_proxy_and_idp_away_from_the_database():
+    overlay = yaml.safe_load((ROOT / "infra/staging-local/compose.yaml").read_text())
+    db = set(SERVICES["db"]["networks"])
+    for name in ("caddy", "dex"):
+        service = overlay["services"][name]
+        assert not set(service["networks"]) & db, name
+        assert service["read_only"] is True, name
+        assert service["cap_drop"] == ["ALL"], name
+        assert "no-new-privileges:true" in service["security_opt"], name
+
+
+def test_staging_uses_its_own_compose_project():
+    script = (ROOT / "scripts/staging-local.sh").read_text()
+    assert "project=pn-sentinel-staging" in script
+    assert script.count('docker compose -p "$project"') == 2
+    assert "--plaintext" not in script

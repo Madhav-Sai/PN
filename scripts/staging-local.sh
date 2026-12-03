@@ -9,8 +9,11 @@
 # the demo users' passwords, once, to this terminal.
 set -eu
 cd "$(dirname "$0")/.."
+# Its own project, so staging never touches the development stack's containers,
+# database or volumes.
+project=pn-sentinel-staging
 compose() {
-    docker compose -f compose.yaml -f infra/staging-local/compose.yaml "$@"
+    docker compose -p "$project" -f compose.yaml -f infra/staging-local/compose.yaml "$@"
 }
 state=local-data/staging
 issuer=https://idp.localhost:8443/dex
@@ -22,6 +25,8 @@ fi
 
 umask 077
 mkdir -p "$state/api" local-data
+# Containers read the files below through their bind mounts; on the host only you can.
+chmod 0700 local-data
 random() { openssl rand -hex 24; }
 keep() { [ -s "$1" ] || random >"$1"; }
 [ -s local-data/postgres-password ] || random >local-data/postgres-password
@@ -34,13 +39,14 @@ cp "$state/oidc-client-secret" "$state/api/oidc-client-secret"
 printf 'postgresql+psycopg://pn_auth_app:%s@db/pn_sentinel\n' "$(cat "$state/auth-password")" >"$state/api/auth-url"
 printf 'postgresql+psycopg://pn_runtime_app:%s@db/pn_sentinel\n' "$(cat "$state/runtime-password")" >"$state/api/runtime-url"
 printf 'postgresql+psycopg://pn_dev:%s@db/pn_sentinel\n' "$(cat local-data/postgres-password)" >"$state/admin-url"
-# Containers read these as their own users; the directory stays private to you.
+# Containers read these as their own users; local-data (0700) keeps them private to you.
 chmod 0755 "$state" "$state/api"
 chmod 0644 "$state"/api/* local-data/postgres-password
 
+# The password goes in on standard input, never as an argument (visible in ps).
 hash() {
-    docker run --rm caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17 \
-        caddy hash-password --plaintext "$1"
+    docker run --rm -i caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17 \
+        caddy hash-password <"$1" | tail -n 1
 }
 # Dex's subject for a static user: base64url(protobuf{1: user id, 2: "local"}).
 subject() {
@@ -66,11 +72,11 @@ staticPasswords:
   - email: lead@pn.localhost
     username: Lena Lead
     userID: demo-lead
-    hash: "$(hash "$(cat "$state/lead-password")")"
+    hash: "$(hash "$state/lead-password")"
   - email: reviewer@pn.localhost
     username: Riya Reviewer
     userID: demo-reviewer
-    hash: "$(hash "$(cat "$state/reviewer-password")")"
+    hash: "$(hash "$state/reviewer-password")"
 EOF
 chmod 0644 "$state/dex.yaml"
 cat >"$state/provision.json" <<EOF
@@ -83,7 +89,7 @@ EOF
 chmod 0644 "$state/provision.json" "$state/admin-url"
 
 if [ -n "${PN_BUILD_CA_FILE:-}" ]; then
-    docker compose -f compose.yaml -f infra/staging-local/compose.yaml \
+    docker compose -p "$project" -f compose.yaml -f infra/staging-local/compose.yaml \
         -f infra/compose.proxy-ca.yaml build api web parser
 else
     compose build api web parser

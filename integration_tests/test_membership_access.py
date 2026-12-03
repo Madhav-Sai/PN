@@ -12495,3 +12495,29 @@ def test_evidence_library_lists_originals_with_redaction_status_only(
         organizations.runtime, organizations.foreign, organizations.unrelated
     ) as (connection, _):
         assert list_evidence(connection, engagement, limit=10, offset=0) == []
+
+
+def test_r_m7_provisioning_is_idempotent_and_reports_role_changes(organizations):
+    from apps.api.admin import provision
+
+    issuer = "https://id.provision.example/"
+    name = f"Provisioned {uuid4()}"
+    member = {"issuer": issuer, "subject": str(uuid4()), "name": "P Lead"}
+    first = provision({"organization": name, "members": [{**member, "role": "lead"}]})
+    assert first == {
+        "organizations": 1,
+        "users": 1,
+        "memberships": 1,
+        "roles_changed": 0,
+    }
+    same = provision({"organization": name, "members": [{**member, "role": "lead"}]})
+    assert same == {
+        "organizations": 0,
+        "users": 0,
+        "memberships": 0,
+        "roles_changed": 0,
+    }
+    changed = provision(
+        {"organization": name, "members": [{**member, "role": "reviewer"}]}
+    )
+    assert changed["roles_changed"] == 1 and changed["memberships"] == 0

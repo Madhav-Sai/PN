@@ -1,5 +1,7 @@
 """Production configuration validation (M7-03)."""
 
+import ssl
+
 import pytest
 
 from apps.api.config import check_production, require_valid
@@ -98,3 +100,49 @@ def test_outside_production_nothing_is_required():
     require_valid({"PN_ENV": "development"})
     with pytest.raises(RuntimeError, match="PN_ENV"):
         require_valid({"PN_ENV": "staging"})
+
+
+@pytest.mark.parametrize(
+    "name", ["OIDC_TOKEN_ENDPOINT", "OIDC_JWKS_URI", "OIDC_AUTHORIZATION_ENDPOINT"]
+)
+@pytest.mark.parametrize(
+    "host",
+    [
+        "127.0.0.1",
+        "127.1",
+        "2130706433",
+        "localhost.",
+        "idp.localhost",
+        "sentinel.local",
+        "[::1]",
+        "169.254.169.254",
+        "intranet",
+    ],
+)
+def test_every_identity_endpoint_refuses_local_hosts_in_any_spelling(
+    tmp_path, name, host
+):
+    env = {**good(tmp_path), name: f"https://{host}/x"}
+    assert f"{name} points at a local or reserved test host" in check_production(env)
+
+
+def test_a_private_network_identity_provider_is_allowed(tmp_path):
+    env = {**good(tmp_path), "OIDC_TOKEN_ENDPOINT": "https://10.20.0.5/token"}
+    assert check_production(env) == []
+
+
+def test_the_identity_provider_ca_file_must_hold_certificates(tmp_path):
+    bad = tmp_path / "ca.pem"
+    bad.write_text("not a certificate")
+    env = {**good(tmp_path), "OIDC_CA_FILE": str(bad)}
+    assert "OIDC_CA_FILE cannot be read as PEM CA certificates" in check_production(env)
+    missing = {**good(tmp_path), "OIDC_CA_FILE": str(tmp_path / "absent.pem")}
+    assert check_production(missing)
+    bundle = ssl.get_default_verify_paths().cafile
+    if bundle:
+        assert check_production({**good(tmp_path), "OIDC_CA_FILE": bundle}) == []
+
+
+def test_langsmith_tracing_v2_is_refused(tmp_path):
+    env = {**good(tmp_path), "LANGSMITH_TRACING_V2": "true"}
+    assert any("LANGSMITH_TRACING_V2" in p for p in check_production(env))

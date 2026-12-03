@@ -6,7 +6,10 @@ refuses to start unless it is empty. Operators run `python -m apps.api.config` t
 check a host before starting the service.
 """
 
+import ipaddress
 import os
+import socket
+import ssl
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -44,8 +47,58 @@ REQUIRED = (
     "ARTIFACT_ROOT",
     "PARSER_SPOOL",
 )
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
-TRACING = ("LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING")
+URLS = (
+    "PUBLIC_BASE_URL",
+    "OIDC_ISSUER",
+    "OIDC_AUTHORIZATION_ENDPOINT",
+    "OIDC_TOKEN_ENDPOINT",
+    "OIDC_JWKS_URI",
+)
+RESERVED_SUFFIXES = (
+    ".test",
+    ".example",
+    ".invalid",
+    ".localhost",
+    ".local",
+    ".internal",
+)
+TRACING = (
+    "LANGCHAIN_TRACING_V2",
+    "LANGSMITH_TRACING",
+    "LANGSMITH_TRACING_V2",
+    "LANGCHAIN_TRACING",
+)
+
+
+def _local_host(host: str) -> bool:
+    """Loopback, unspecified, link-local or reserved names, in any spelling."""
+    host = host.lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith(RESERVED_SUFFIXES):
+        return True
+    if "." not in host and ":" not in host and not host.isdigit():
+        return True  # A single-label name only resolves on a local network.
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            # Short and numeric IPv4 forms (127.1, 2130706433) that resolvers accept.
+            address = ipaddress.ip_address(socket.inet_ntoa(socket.inet_aton(host)))
+        except (OSError, ValueError):
+            return False
+    return (
+        address.is_loopback
+        or address.is_unspecified
+        or address.is_link_local
+        or address.is_reserved
+    )
+
+
+def _ca_file_problem(path: str) -> str | None:
+    try:
+        ssl.create_default_context(cafile=path)
+    except (OSError, ssl.SSLError, ValueError):
+        return "OIDC_CA_FILE cannot be read as PEM CA certificates"
+    return None
 
 
 def _read(path: str) -> str | None:
@@ -94,18 +147,24 @@ def check_production(environ: Mapping[str, str]) -> list[str]:
             problems.append(f"{name} has no password, a default one, or a short one")
     if environ.get("OIDC_CLIENT_ID", "").lower() in KNOWN_WEAK:
         problems.append("OIDC_CLIENT_ID is a development value")
-    for name in ("PUBLIC_BASE_URL", "OIDC_ISSUER"):
+    for name in URLS:
         value = environ.get(name, "")
         if not value:
             continue
-        parts = urlsplit(value)
-        host = (parts.hostname or "").lower()
+        try:
+            parts = urlsplit(value)
+            host = parts.hostname or ""
+        except ValueError:
+            problems.append(f"{name} is not a valid URL")
+            continue
         if parts.scheme != "https":
             problems.append(f"{name} must be https")
-        if host in LOCAL_HOSTS or host.endswith(
-            (".test", ".example", ".invalid", ".localhost")
-        ):
+        if _local_host(host):
             problems.append(f"{name} points at a local or reserved test host")
+    if environ.get("OIDC_CA_FILE"):
+        problem = _ca_file_problem(environ["OIDC_CA_FILE"])
+        if problem:
+            problems.append(problem)
     for name in TRACING:
         if environ.get(name, "").strip().lower() not in ("", "0", "false", "no"):
             problems.append(f"{name} must be unset or false (no external tracing)")

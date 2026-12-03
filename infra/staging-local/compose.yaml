@@ -13,12 +13,17 @@ services:
       - ALL
     cap_add:
       - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /config
     security_opt:
       - no-new-privileges:true
     networks:
       ingress: {}
       # The API reaches the identity provider through the proxy by its public name.
-      services:
+      # frontend, not services: the proxy never reaches the database.
+      frontend:
         aliases:
           - sentinel.localhost
           - idp.localhost
@@ -36,7 +41,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - services
+      - frontend
 
   api:
     environment:

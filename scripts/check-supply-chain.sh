@@ -9,7 +9,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 uv export --locked --no-dev --format cyclonedx1.5 --no-emit-project -o "$tmp/python.cdx.json" >/dev/null 2>&1
-(cd apps/web && npm sbom --omit=dev --sbom-format cyclonedx) >"$tmp/web.cdx.json"
+# From the lockfile, not node_modules: every platform's optional packages are listed,
+# so the result does not depend on the machine that installed them.
+(cd apps/web && npm sbom --omit=dev --sbom-format cyclonedx --package-lock-only) >"$tmp/web.cdx.json"
 python3 - "$tmp" <<'PY'
 import json, sys
 def parts(path):

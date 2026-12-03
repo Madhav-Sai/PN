@@ -9,14 +9,18 @@ idempotent, so it can be re-run:
                   "name": "Lena Lead", "role": "lead"}]}
 
 It connects with DATABASE_URL_FILE, which must be the migration or owner login; the
-runtime and auth logins cannot write these tables.
+runtime and auth logins cannot write these tables, and this login bypasses row
+security, so keep it to the operator. The organization is matched by its exact name.
+An existing member's role is changed to the one in the file and reported. The audit
+log records actions by signed-in users only, so keep the spec files and this
+command's output as the operator's record of grants.
 """
 
 import json
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from packages.database.connection import database_url
@@ -30,7 +34,7 @@ def provision(spec: dict[str, object]) -> dict[str, int]:
     if not name or not isinstance(members, list):
         raise ValueError("an organization name and a members list are required")
     engine = create_engine(database_url())
-    added = {"organizations": 0, "users": 0, "memberships": 0}
+    added = {"organizations": 0, "users": 0, "memberships": 0, "roles_changed": 0}
     with engine.begin() as connection:
         org_id = connection.scalar(
             select(Organization.id).where(Organization.name == name)
@@ -59,13 +63,23 @@ def provision(spec: dict[str, object]) -> dict[str, int]:
                     .returning(User.id)
                 )
                 added["users"] += 1
-            made = connection.execute(
-                insert(Membership)
-                .values(org_id=org_id, user_id=user_id, role=role)
-                .on_conflict_do_nothing()
-                .returning(Membership.user_id)
-            ).first()
-            added["memberships"] += made is not None
+            current = connection.scalar(
+                select(Membership.role).where(
+                    Membership.org_id == org_id, Membership.user_id == user_id
+                )
+            )
+            if current is None:
+                connection.execute(
+                    insert(Membership).values(org_id=org_id, user_id=user_id, role=role)
+                )
+                added["memberships"] += 1
+            elif MembershipRole(current) is not role:
+                connection.execute(
+                    update(Membership)
+                    .where(Membership.org_id == org_id, Membership.user_id == user_id)
+                    .values(role=role)
+                )
+                added["roles_changed"] += 1
     engine.dispose()
     return added
 
@@ -77,7 +91,8 @@ def main(argv: list[str]) -> int:
     result = provision(json.loads(Path(argv[1]).read_text("utf-8")))
     print(
         f"provisioned: {result['organizations']} organization(s), "
-        f"{result['users']} user(s), {result['memberships']} membership(s)"
+        f"{result['users']} user(s), {result['memberships']} membership(s), "
+        f"{result['roles_changed']} role change(s)"
     )
     return 0
 

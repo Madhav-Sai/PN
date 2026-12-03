@@ -442,20 +442,17 @@ CSV is canonical. Update both via generation; record actual test evidence before
 
 ## M7
 
-- [ ] **M7-01 — Pin production dependency and container versions**
+- [x] **M7-01 — Pin production dependency and container versions**
   - Dependency: M6-18
   - Acceptance: SBOM, licenses and known vulnerabilities reviewed.
-  - Status: Verified, awaiting review
 
-- [ ] **M7-02 — Harden Compose services and private networks**
+- [x] **M7-02 — Harden Compose services and private networks**
   - Dependency: M7-01
   - Acceptance: Non-root services, no public internal ports, no target egress.
-  - Status: Verified, awaiting review
 
-- [ ] **M7-03 — Implement production configuration validation**
+- [x] **M7-03 — Implement production configuration validation**
   - Dependency: M7-02
   - Acceptance: Dev auth and default secrets rejected.
-  - Status: Verified, awaiting review
 
 - [ ] **M7-04 — Deploy private staging on selected host**
   - Dependency: M7-03
