@@ -1,0 +1,61 @@
+# Backup and restore (M7-06; restore drill is M7-07)
+
+Targets for the pilot, from the design: **RPO 24 hours, RTO 4 hours**. These are targets until a restore drill (M7-07) measures them.
+
+## What a backup contains
+
+`python3 -m apps.ops.backup create --to DIR --recipients FILE` writes one directory per run, `DIR/<UTC time>-<random>/`:
+
+| File | Content |
+|---|---|
+| `database.dump.age` | `pg_dump --format=custom` of `pn_sentinel`: every table, row-security policy, trigger and function, the audit chain and the Alembic version |
+| `artifacts.tar.age` | The API's evidence store (`ARTIFACT_ROOT`): every quarantined, accepted and rejected original, by content hash |
+| `manifest.json` | Format, ID, time, schema version, git commit, recipient public keys, and size and SHA-256 of each encrypted file and of its plaintext |
+
+Both streams are encrypted with [age](https://age-encryption.org) to the listed recipients as they are read, so no plaintext copy is written anywhere. A run writes to `.partial-<id>` and renames it only when everything succeeded. A failed run leaves no backup behind and exits non-zero.
+
+**Consistency.** The database is dumped first, then the evidence store. Evidence originals are immutable and named by hash, so every object the dump refers to is already in the store; objects uploaded in between are harmless extras. Do not run retention deletion (M7-09) at the same time as a backup.
+
+**Not included, on purpose:**
+- Database role passwords, the OIDC client secret and other mounted secrets. They are re-issued on restore, which keeps keys apart from backups.
+- The login roles themselves. `infra/postgres/bootstrap-roles.sql` recreates the group roles.
+- Model weights and container images. They are pinned by digest in `docs/release/DEPENDENCIES.md`.
+
+## Keys
+
+- Create the backup key **off the server**: `age-keygen -o pn-backup-identity.txt`. Keep that file offline, for example on an encrypted USB drive in a safe, with a second copy held by a second person.
+- Put only the public key (`age1…`, printed by `age-keygen -y`) in the recipients file on the server. List two recipients if two people should each be able to restore.
+- The tool refuses a recipients file that contains a private key. Because the server never holds the private key, a stolen server or backup disk cannot decrypt a backup.
+- To rotate, add the new public key, take a backup, verify it restores with the new identity, then remove the old key. Old backups stay readable only with the old identity until they expire.
+
+## Where backups go
+
+Use a destination that is **not on the server's own disk**: a NAS share, an external drive, or synced object storage. The directory is created with mode 0700. `verify` needs no key and checks every file's size and hash against the manifest, so it can run on the backup host.
+
+## Schedule and retention
+
+Run daily (RPO 24 h). Example host crontab, from the checkout:
+
+```
+17 2 * * *  cd /srv/pn-sentinel && PN_COMPOSE="-f compose.yaml -f /srv/pn-sentinel/compose.prod.yaml" python3 -m apps.ops.backup create --to /mnt/pn-backups --recipients /etc/pn-sentinel/backup-recipients.txt >>/var/log/pn-backup.log 2>&1
+```
+
+- Each successful `create` then prunes. Backups older than `--keep-days` (default 30) are deleted, but the newest `--keep-min` (default 7) are always kept. `prune` touches only directories with this tool's names. It also removes failed `.partial-*` runs older than a day.
+- Retention of backups is part of the deletion policy. When an engagement's data must be deleted (M7-09), it remains in backups until they expire, so the retention period must fit within the contract's deletion deadline.
+- Until M7-08 adds alerts, check `pn-backup.log` for `FAIL` and confirm a new directory appears each day.
+
+## Restore (outline; the drill in M7-07 records timings and checks)
+
+1. Start an **isolated** stack with its own Compose project and no client network access.
+2. Run `bootstrap-roles.sql` and create fresh login roles with new passwords.
+3. `verify` the backup.
+4. Decrypt on the restore host with the offline identity:
+   - `age -d -i identity.txt database.dump.age | pg_restore --dbname=pn_sentinel --exit-on-error`
+   - `age -d -i identity.txt artifacts.tar.age | tar -x -C <ARTIFACT_ROOT>`
+5. Check the following:
+   - the plaintext SHA-256 values against the manifest;
+   - every artifact's stored hash against its object;
+   - the audit chain;
+   - the global and engagement stop flags.
+
+   Then start the API.

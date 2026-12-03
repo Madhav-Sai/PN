@@ -2713,3 +2713,35 @@ Screenshots from the running stack are in `docs/release/screenshots/`.
 - Web egress through the published `ingress` network. This needs the real reverse proxy as the only entry point (M7-04/05).
 - Database `sslmode` in production config (M7-05, TLS).
 - These follow-up fixes themselves await review.
+
+## 2026-12-03 — M7-06 Encrypted backup (Verified, awaiting review)
+**Why now:** this task follows M7-05, which waits on the owner's host and TLS. It was built and proven on the local staging stack instead.
+
+**What was built:** `python3 -m apps.ops.backup create|prune|verify` (standard library only).
+- Streams a custom-format `pg_dump` and a tar of the evidence store through `age`, so no plaintext is written to disk.
+- The server holds public keys only; a recipients file containing a private key is refused.
+- Each backup has a manifest with SHA-256 values for both the plaintext and the encrypted files.
+- A backup only appears once complete (temporary `.partial-` directory, then rename); a failed run leaves nothing.
+- `verify` needs no key.
+- Retention is 30 days, always keeping the newest 7. Pruning only touches backups this tool named.
+
+**Docs:** `docs/operations/backup-restore.md` covers contents, exclusions (secrets are re-issued on restore), key custody and rotation, destination, cron schedule, how retention interacts with deletion, and a restore outline.
+
+**Tests:** `tests/test_backup.py` (9, using real age):
+- decrypts only with the right key;
+- no plaintext on disk;
+- tampering detected without the key;
+- a failed source leaves no backup;
+- private keys refused as recipients;
+- retention rules;
+- the command line.
+
+**Live check on staging:** the backup decrypted to a valid `pg_restore` archive (57 tables with data) and an intact evidence tar. The decrypted copy was deleted afterwards.
+
+**Commands:** `scripts/check.sh`: exit 0, 947 passed.
+
+**Owner decisions:**
+- the off-host backup destination;
+- who holds the offline key, and the second copy.
+
+**Next:** the M7-07 restore drill into an isolated stack.

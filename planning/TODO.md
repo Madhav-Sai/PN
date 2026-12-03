@@ -465,6 +465,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-06 — Implement encrypted backup of DB and artifacts**
   - Dependency: M7-05
   - Acceptance: Manifest and retention documented.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-07 — Run restore and power-loss simulation**
   - Dependency: M7-06
