@@ -62,7 +62,7 @@ Run daily (RPO 24 h). Example host crontab, from the checkout:
 
 ## Restore drill (M7-07)
 
-Run a drill after every schema change and at least monthly. It uses a throwaway Compose project, `pn-sentinel-drill`, and never touches the live stack.
+Run a drill after every schema change and at least monthly. Reserve the Compose project name `pn-sentinel-drill` for the throwaway restore database. Restore and crash use the repository's `compose.yaml` with that fixed project name. `PN_COMPOSE` selects the source for the fingerprint and backup. Restore and crash refuse Compose file overrides.
 
 ```
 export PN_COMPOSE="..."            # the live stack, as for backups
@@ -73,14 +73,14 @@ python3 -m apps.ops.drill crash     # needs the drill stack left up by --keep
 docker compose -p pn-sentinel-drill -f compose.yaml down -v
 ```
 
-- **Fingerprint.** For every table in the `sentinel` schema it records the row count and an order-independent digest of all rows. It also records the global stop flag, every engagement's stop flag, every organization's audit chain recomputed from scratch, and each artifact's object key, SHA-256 and size. Take the fingerprint while no one is working, immediately before the backup, so that the two match.
+- **Fingerprint.** It records row counts and order-independent digests for tables in `sentinel` and `sentinel_graph`, and the revision from `public.alembic_version`. It also records the global and engagement stop flags, recomputed audit chains, and each artifact's key, SHA-256 and size. Take a fresh fingerprint while no one is working, immediately before the backup. Older fingerprints without checkpoint and schema revision data must be regenerated.
 - **Restore.** Verifies the backup, recreates the roles, then restores the dump. The evidence store is extracted into a private temporary directory, which is deleted afterwards. The drill then checks:
   - both plaintext streams against the manifest;
   - every artifact object against its recorded SHA-256 and size;
   - the restored fingerprint against `before.json`.
 
   It reports the elapsed time against the 4-hour RTO. Any difference makes it exit non-zero. **Stop the release and keep the previous backup.**
-- **Crash.** Commits numbered writes, then kills the database container with SIGKILL partway through and restarts it. It checks that:
+- **Crash.** Commits numbered writes and waits for acknowledgements from the first tenth before killing the disposable database container with SIGKILL. If the writer exits early or the acknowledgements time out, the command exits non-zero and reports the drill as inconclusive. After restart it checks that:
   - every commit acknowledged before the kill survived;
   - the survivors form a gap-free prefix;
   - the fingerprint, stop flags and audit chains are unchanged.
