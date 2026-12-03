@@ -51,12 +51,18 @@ try {
     const page = await context.newPage();
     await page.route("**/v1/**", async (route) => {
       const request = route.request();
-      const path = new URL(request.url()).pathname;
+      const url = new URL(request.url());
+      const path = url.pathname;
       const json = (body, status = 200) =>
         route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
       if (path === "/v1/me") return json({ id: "u-rev", display_name: "Rae Reviewer" });
       if (path === "/v1/organizations") return json([{ id: ORG, name: "Acme", role: "reviewer", permissions }]);
-      if (path === "/v1/approvals") return json(Object.values(state));
+      if (path === "/v1/approvals") {
+        const limit = Number(url.searchParams.get("limit"));
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        check(limit > 0 && limit <= 200, `inbox requested without a page size: ${url.search}`);
+        return json(Object.values(state).slice(offset, offset + limit));
+      }
       const decision = path.match(/^\/v1\/approvals\/([^/]+)\/decision$/);
       if (decision) {
         const id = decision[1];
@@ -86,7 +92,7 @@ try {
   const a1 = page.locator('[data-approval="a1"]');
   const text = await a1.innerText();
   for (const needed of ["Gateway review", "3 (approved)", "192.0.2.0/28", "192.0.2.9", "SOW-2026-17", HASH,
-    "Export synthetic report snapshot a1", "Expires"]) {
+    "Export synthetic report snapshot a1", "Expires", "evidence import"]) {
     check(text.includes(needed), `card lacks ${needed}`);
   }
   check((await page.locator('[data-approval="a3"]').innerText()).includes("Expired: it can no longer be decided"),
@@ -119,6 +125,20 @@ try {
   await own.getByLabel(/Reason for your decision/).fill("self");
   await own.getByRole("button", { name: "Grant this request" }).click();
   await own.getByText("a requester cannot decide their own approval").waitFor();
+
+  // A superseded scope is called out; a request that expires while the page is open
+  // loses its decision controls without a reload.
+  state.revoked = approval("revoked", { scope: { ...scope, status: "revoked" } });
+  state.soon = approval("soon", { expires_at: new Date(Date.now() + 6000).toISOString() });
+  await page.goto(`${BASE}/approvals?org=${ORG}`);
+  const soon = page.locator('[data-approval="soon"]');
+  await soon.getByRole("button", { name: "Grant this request" }).waitFor();
+  check((await page.locator('[data-approval="revoked"]').innerText()).includes("Scope revision 3 is revoked, no longer approved"),
+    "revoked scope not called out");
+  await soon.getByText("Expired: it can no longer be decided").waitFor({ timeout: 15000 });
+  check((await soon.locator("button").count()) === 0, "expired-while-open card still offers a decision");
+  delete state.revoked;
+  delete state.soon;
 
   // A role without the permission gets an explanation, not the inbox.
   permissions = ["read_organization"];

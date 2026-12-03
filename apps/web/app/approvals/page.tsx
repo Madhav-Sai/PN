@@ -7,9 +7,21 @@ import { useSession } from "../lib/session";
 import type { Approval } from "../lib/types";
 import { Notice, Status, When } from "../lib/ui";
 
-function Scope({ approval }: { approval: Approval }) {
+const PAGE = 100;
+
+function Scope({ approval, now }: { approval: Approval; now: number }) {
   const scope = approval.scope;
+  const windowEnded = Date.parse(scope.expires_at) <= now;
   return (
+    <>
+    {(scope.status !== "approved" || windowEnded) && (
+      <Notice kind="error">
+        {scope.status !== "approved"
+          ? `Scope revision ${scope.revision} is ${scope.status}, no longer approved.`
+          : "The scope window has ended."}{" "}
+        A grant cannot make this scope usable; the server re-checks the scope in force before anything runs.
+      </Notice>
+    )}
     <dl className="rules">
       <dt>Engagement</dt>
       <dd>{approval.engagement_name}</dd>
@@ -21,6 +33,8 @@ function Scope({ approval }: { approval: Approval }) {
       <dd>{scope.targets.join(", ") || "—"}</dd>
       <dt>Exclusions</dt>
       <dd>{scope.exclusions.join(", ") || "none"}</dd>
+      <dt>Allowed activities</dt>
+      <dd data-testid="activities">{scope.allowed_activities.map((a) => a.replaceAll("_", " ")).join(", ") || "none"}</dd>
       <dt>Authorization reference</dt>
       <dd>{scope.authorization_reference ?? "—"}</dd>
       <dt>Scope window</dt>
@@ -28,6 +42,7 @@ function Scope({ approval }: { approval: Approval }) {
         <When value={scope.starts_at} /> to <When value={scope.expires_at} />
       </dd>
     </dl>
+    </>
   );
 }
 
@@ -77,15 +92,21 @@ function Decide({ approval, org, onDecided }: { approval: Approval; org: string;
   );
 }
 
-function Card({ approval, org, onDecided }: { approval: Approval; org: string; onDecided: (a: Approval) => void }) {
+/** Expired by the server's clock when loaded, or since then by this page's clock. */
+function isExpired(approval: Approval, now: number): boolean {
+  return approval.expired || Date.parse(approval.expires_at) <= now;
+}
+
+function Card({ approval, org, now, onDecided }: { approval: Approval; org: string; now: number; onDecided: (a: Approval) => void }) {
   const pending = approval.status === "pending";
+  const expired = isExpired(approval, now);
   return (
-    <li className="approval" data-approval={approval.id} data-state={approval.expired && pending ? "expired" : approval.status}>
+    <li className="approval" data-approval={approval.id} data-state={expired && pending ? "expired" : approval.status}>
       <h3>{approval.action.replaceAll("_", " ")}</h3>
       <p>
         <Status value={approval.status} />{" "}
         {pending &&
-          (approval.expired ? (
+          (expired ? (
             <strong>Expired: it can no longer be decided.</strong>
           ) : (
             <>
@@ -102,13 +123,13 @@ function Card({ approval, org, onDecided }: { approval: Approval; org: string; o
       <p className="hint">
         Requested <When value={approval.requested_at} />
       </p>
-      <Scope approval={approval} />
+      <Scope approval={approval} now={now} />
       {approval.reason && (
         <p>
           <strong>Reviewer reason:</strong> {approval.reason} (<When value={approval.decided_at} />)
         </p>
       )}
-      {pending && !approval.expired && <Decide approval={approval} org={org} onDecided={onDecided} />}
+      {pending && !expired && <Decide approval={approval} org={org} onDecided={onDecided} />}
     </li>
   );
 }
@@ -118,21 +139,36 @@ export default function ApprovalsPage() {
   const org = session.state === "ready" ? session.current : null;
   const [approvals, setApprovals] = useState<Approval[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
-  const load = useCallback(() => {
-    if (!org) return;
-    api<Approval[]>("/v1/approvals", org.id)
-      .then(setApprovals)
-      .catch((failure) => setError(failure instanceof ApiError ? failure.message : "Could not load approvals"));
-  }, [org]);
-  useEffect(load, [load]);
+  // Decidable requests come first from the server; further pages hold the rest.
+  const load = useCallback(
+    (offset: number) => {
+      if (!org) return;
+      api<Approval[]>(`/v1/approvals?limit=${PAGE}&offset=${offset}`, org.id)
+        .then((page) => {
+          setApprovals((current) => (offset === 0 ? page : [...(current ?? []), ...page]));
+          setMore(page.length === PAGE);
+        })
+        .catch((failure) => setError(failure instanceof ApiError ? failure.message : "Could not load approvals"));
+    },
+    [org],
+  );
+  useEffect(() => load(0), [load]);
+  // A request that expires while the page is open loses its decision controls.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   if (!org) return null;
   if (error) return <Notice kind="error">{error}</Notice>;
   if (!approvals) return <p>Loading…</p>;
   const replace = (next: Approval) => setApprovals((all) => all?.map((a) => (a.id === next.id ? next : a)) ?? null);
-  const open = approvals.filter((a) => a.status === "pending" && !a.expired);
-  const rest = approvals.filter((a) => !(a.status === "pending" && !a.expired));
+  const decidable = (a: Approval) => a.status === "pending" && !isExpired(a, now);
+  const open = approvals.filter(decidable);
+  const rest = approvals.filter((a) => !decidable(a));
   return (
     <div className="page">
       <h1>Approvals</h1>
@@ -144,7 +180,7 @@ export default function ApprovalsPage() {
         ) : (
           <ul className="approvals">
             {open.map((approval) => (
-              <Card key={approval.id} approval={approval} org={org.id} onDecided={replace} />
+              <Card key={approval.id} approval={approval} org={org.id} now={now} onDecided={replace} />
             ))}
           </ul>
         )}
@@ -154,11 +190,16 @@ export default function ApprovalsPage() {
         {rest.length > 0 && (
           <ul className="approvals">
             {rest.map((approval) => (
-              <Card key={approval.id} approval={approval} org={org.id} onDecided={replace} />
+              <Card key={approval.id} approval={approval} org={org.id} now={now} onDecided={replace} />
             ))}
           </ul>
         )}
       </section>
+      {more && (
+        <button type="button" onClick={() => load(approvals.length)}>
+          Show more requests
+        </button>
+      )}
     </div>
   );
 }

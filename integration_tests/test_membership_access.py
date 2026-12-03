@@ -10892,7 +10892,8 @@ def test_approval_inbox_shows_the_exact_scope_input_and_expiry(client, organizat
     assert first["expired"] is False and items[str(brief.id)]["expired"] is True
     # Pending first, soonest expiry first.
     order = [item["id"] for item in listed.json()]
-    assert order.index(str(brief.id)) < order.index(str(lasting.id))
+    # Decidable requests come before expired ones, which can no longer be decided.
+    assert order.index(str(lasting.id)) < order.index(str(brief.id))
 
     route = f"/v1/approvals/{lasting.id}/decision"
     rejected = client.post(
@@ -10950,6 +10951,138 @@ def test_approval_inbox_shows_the_exact_scope_input_and_expiry(client, organizat
             ).scalar_one()
             == 0
         )
+    # The function's own organization check, not only the membership join: the
+    # reviewer gets nothing without the approval's organization set as context.
+    reviewer_id = str(organizations.people["reviewer"])
+    for org_setting in (None, "", str(organizations.unrelated)):
+        with organizations.runtime.begin() as connection:
+            connection.execute(
+                text("SELECT set_config('sentinel.user_id', :user, true)"),
+                {"user": reviewer_id},
+            )
+            if org_setting is not None:
+                connection.execute(
+                    text("SELECT set_config('sentinel.org_id', :org, true)"),
+                    {"org": org_setting},
+                )
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM sentinel.approval_context(:id)"),
+                    {"id": str(lasting.id)},
+                ).scalar_one()
+                == 0
+            ), org_setting
+
+
+def test_run_control_checks_the_version_under_the_row_lock(
+    upload_client, organizations, artifact_store
+):
+    """A change committed while the request waits must still make its view stale."""
+    from packages.database.run_control import pause_run
+
+    engagement, plain = checks_engagement(upload_client, organizations, "run-race")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    route = f"/v1/runs/{run}"
+    seen = upload_client.get(route, headers=plain).json()
+    assert seen["state"] == "running"
+    holding, release, result = threading.Event(), threading.Event(), {}
+
+    def other_lead():
+        with as_member(organizations, "lead") as (connection, _):
+            pause_run(
+                connection,
+                org_id=organizations.org,
+                actor=organizations.people["lead"],
+                run_id=run,
+                reason="paused by another lead",
+            )
+            holding.set()
+            release.wait(10)
+
+    def stale_cancel():
+        result["response"] = upload_client.post(
+            f"{route}/cancel",
+            json={"reason": "stale view", "expected_version": seen["version"]},
+            headers=plain,
+        )
+
+    first = threading.Thread(target=other_lead)
+    first.start()
+    assert holding.wait(10)
+    second = threading.Thread(target=stale_cancel)
+    second.start()
+    time.sleep(1.5)  # The request is now waiting on the other lead's row lock.
+    release.set()
+    first.join(15)
+    second.join(15)
+    response = result["response"]
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "stale_run_version"
+    assert response.json()["run"]["state"] == "paused"
+
+
+def test_run_blocked_reasons_match_what_resume_refuses(
+    upload_client, organizations, artifact_store
+):
+    """A live task bound to another revision, or an unbound run, is reported."""
+    engagement, plain = checks_engagement(upload_client, organizations, "run-bound")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    run = new_run(organizations, engagement)
+    coordinate_run(organizations, engagement, run)
+    route = f"/v1/runs/{run}"
+    assert upload_client.get(route, headers=plain).json()["blocked"] == []
+    with organizations.admin.begin() as connection:
+        bound = connection.scalar(select(Run.scope_revision).where(Run.id == run))
+        task = connection.scalar(
+            select(Task.id).where(Task.run_id == run).order_by(Task.id).limit(1)
+        )
+        connection.execute(text("ALTER TABLE sentinel.tasks DISABLE TRIGGER USER"))
+        connection.execute(
+            update(Task)
+            .where(Task.id == task)
+            .values(state="queued", scope_revision=bound + 1)
+        )
+        connection.execute(text("ALTER TABLE sentinel.tasks ENABLE TRIGGER USER"))
+    assert upload_client.get(route, headers=plain).json()["blocked"] == [
+        "scope_changed"
+    ]
+    with organizations.admin.begin() as connection:
+        connection.execute(text("ALTER TABLE sentinel.runs DISABLE TRIGGER USER"))
+        connection.execute(update(Run).where(Run.id == run).values(scope_revision=None))
+        connection.execute(text("ALTER TABLE sentinel.runs ENABLE TRIGGER USER"))
+    assert upload_client.get(route, headers=plain).json()["blocked"] == [
+        "scope_unbound"
+    ]
+
+
+def test_approval_inbox_puts_decidable_requests_before_expired_ones(
+    client, organizations
+):
+    """Expired requests stay "pending"; they must not push live ones off the page."""
+    engagement, _, _ = approved_scope(client, organizations, "inbox-order")
+    expired = [
+        request_export(
+            organizations, engagement, f"inbox-old-{n}", lifetime=timedelta(seconds=1)
+        )
+        for n in range(3)
+    ]
+    time.sleep(1.5)
+    later = request_export(organizations, engagement, "inbox-later")
+    sooner = request_export(
+        organizations, engagement, "inbox-sooner", lifetime=timedelta(minutes=5)
+    )
+    reviewer = draft_session(client, organizations, "reviewer")
+    route = f"/v1/approvals?engagement_id={engagement}"
+    first = client.get(route + "&limit=2", headers=reviewer).json()
+    assert [item["id"] for item in first] == [str(sooner.id), str(later.id)]
+    assert not any(item["expired"] for item in first)
+    rest = client.get(route + "&limit=10&offset=2", headers=reviewer).json()
+    assert {item["id"] for item in rest} == {str(a.id) for a in expired}
+    assert all(item["expired"] for item in rest)
+    for bad in ("limit=0", "limit=201", "offset=-1"):
+        assert client.get(f"{route}&{bad}", headers=reviewer).status_code == 422
 
 
 # --- M6-05 evidence library -----------------------------------------------------

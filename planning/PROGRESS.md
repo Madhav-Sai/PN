@@ -1883,3 +1883,66 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - `scripts/check-db.sh -q -rf`: 188 passed.
 - `scripts/check-web-ui.sh`: 5 PASS.
 - One existing timing bound (4 MB unclosed key headers, <5 s) was raised to <12 s. It is linear at about 1.2 s/MB; the bound guards a quadratic bug that took minutes.
+
+## 2026-12-03 — M6-05 evidence library and viewer; independent review at 83c32a4 and fixes
+
+### M6-05: Verified, awaiting review (commits 5aa7703, b5d7725 and this one)
+- **API:** `GET /v1/engagements/{id}/artifacts` (needs `read_artifact`) lists originals only: no derived copies and no object keys.
+  - Newest first, `limit` 1–200 (default 100) and `offset`.
+  - Each item carries the current redactor version's copy, or `null`, with counts only (masked, flagged, ambiguous).
+  - Reviewers can read it. Analysts get 403; other tenants get 403/404 and nothing under RLS.
+- **Library page** `/engagements/{id}/evidence`, with an "Evidence" nav item:
+  - States the redaction status in words: no copy (content hidden), redacted, or values flagged for review.
+  - Shows classification and a non-accepted state, and pages through the list.
+  - Upload (raw body; type pre-chosen from the file and re-checked by the server; refusal reasons in words; header-safe name) and an analyst note are offered only with `upload_artifact`.
+- **Viewer** `/artifacts/{id}` is redacted by default:
+  - Content appears only as the server's redacted preview. With no copy, nothing is shown; a lead can "Create redacted copy". Content the redactor refuses says why and stays hidden.
+  - The original is never rendered. With `download_artifact` only, it sits behind a closed "Original file (restricted)" section with a warning (stronger for restricted classification) and a required acknowledgement before the single-use link. Redemption is audited (`artifact.downloaded`).
+  - Reviewers see no upload, redaction or download controls.
+- **Tests:**
+  - `test_evidence_library_lists_originals_with_redaction_status_only`: 3 mutations detected (derivatives listed, stale redactor version counted, wrong permission).
+  - `e2e/evidence-ui.mjs`, added to `check-web-ui.sh`: 3 mutations detected (download without acknowledgement, download section without permission, wrong status wording).
+  - Fieldsets no longer overflow at phone width.
+- **Limitations (recorded, not fixed):**
+  - An unknown or invisible engagement returns `[]`, not 404. Reviewers cannot see engagement rows, so a visibility check would refuse them.
+  - Content the redactor refused shows the same as "not yet redacted" in the list; the viewer gives the reason when redaction is attempted.
+  - Offset paging can skip or repeat rows under concurrent uploads.
+
+### Independent review at 83c32a4 (reviewer reproduced: check.sh 751, check-db 188, web-ui 5 PASS)
+**M6-02: Accept with notes.** Marked Done.
+- Note: the engagement-list cursor has no tie-breaker for identical `created_at`. Recorded.
+
+**M6-03: Changes requested.** Fixed:
+1. **(Major)** The run page re-read the run only on run or task events, so a stop made elsewhere, the global stop, expiry or revocation left "nothing blocks this run" showing while the page said "Live".
+   - Now every poll re-reads the run and its tasks, and "Live: checked" is set only after that re-read.
+   - e2e: the server's blocked list changes with no event and the page follows. Mutation detected: the old event-only refresh.
+2. **(Minor)** `expected_version` was compared against an unlocked read, so a pause committed meanwhile let a stale cancel through.
+   - The version is now compared under the run row lock, taken in the same order as the lifecycle functions.
+   - `test_run_control_checks_the_version_under_the_row_lock` uses a concurrent lead pause, with the API request waiting on the lock. It expects 409 `stale_run_version`. Mutation detected: no lock.
+3. **(Note)** `blocked_reasons` now also reports `scope_unbound` and live tasks bound to another revision (`scope_changed`), the same checks `resume_run` refuses on.
+   - `test_run_blocked_reasons_match_what_resume_refuses`. Mutation detected: run-level check only.
+
+**M6-04: Changes requested.** Fixed:
+1. **(Major)** Expired approvals stay `pending` and sorted first, so 200 of them could push every live request out of the inbox.
+   - Order is now: decidable pending (soonest expiry first), then expired, then decided (most recent first), judged by the database clock.
+   - Added `limit`/`offset` paging, and the page offers "Show more requests".
+   - `test_approval_inbox_puts_decidable_requests_before_expired_ones`. The old order assertion in the inbox test is reversed to the intended rule. Mutation detected: the old ordering.
+2. **(Minor)** The cards now show allowed activities, and warn when the bound revision is no longer approved or its window has ended.
+   - A request that expires while the page is open loses its decision controls (5 s clock). The e2e covers both.
+3. **(Minor)** The organization guard inside `sentinel.approval_context` is now pinned by a test: with no, empty or wrong org context the reviewer gets no row. Mutation detected: the guard removed.
+4. **Not changed, recorded:**
+   - A non-reviewer requester could read the context through the function directly. The API path requires `decide_approval`.
+   - A stopped engagement is not reflected in the card's scope status; the server re-checks the scope in force before anything runs.
+
+**M2-13: Changes requested.** Not yet addressed. Next:
+- impacket with `@` inside the password;
+- Nmap `|_  user:pw` with two spaces and `|\t`;
+- IPv6 `@[...]`;
+- lowercase `bearer`;
+- false positives on `email:a@b`, Nmap URL lines and `X-Cache-Key`;
+- the X-header rule needs its own test.
+
+**Commands.**
+- `scripts/check.sh`: exit 0, 751 passed.
+- `scripts/check-db.sh -q`: 192 passed.
+- `scripts/check-web-ui.sh`: 6 PASS.

@@ -39,7 +39,7 @@ from packages.database.audit import Outcome, record_event
 from packages.database.cancellation import halt_run
 from packages.database.events import MAX_PAGE, START, BadCursor, Cursor, run_events
 from packages.database.models import Engagement, Run, Task
-from packages.database.run_control import pause_run, resume_run
+from packages.database.run_control import LIVE, pause_run, resume_run
 from packages.database.runs import TransitionRejected
 from packages.database.scope_authorization import ScopeDenied, authorized_scope
 from packages.domain.identity import EngagementId, EngagementUUID
@@ -125,8 +125,24 @@ def blocked_reasons(connection: Connection, run: RunSummary) -> list[str]:
     except ScopeDenied as denied:
         reasons.append(denied.reason.value)
     else:
-        if run.scope_revision is not None and run.scope_revision != scope.revision:
-            reasons.append("scope_changed")
+        # The same checks resume_run makes: the run and its live tasks must all be
+        # bound to the revision in force now.
+        if run.scope_revision is None:
+            reasons.append("scope_unbound")
+        else:
+            bound = set(
+                connection.execute(
+                    select(Task.scope_revision)
+                    .where(
+                        Task.run_id == run.id,
+                        Task.state.in_(LIVE),
+                        Task.scope_revision.is_not(None),
+                    )
+                    .distinct()
+                ).scalars()
+            )
+            if bound | {run.scope_revision} != {scope.revision}:
+                reasons.append("scope_changed")
     return reasons
 
 
@@ -245,9 +261,15 @@ def runs_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
             Permission.CONTROL_ENGAGEMENT,
             csrf_origin=origin,
         ) as (connection, access, principal):
-            run = _load_run(connection, run_id)
+            # Compare under the row lock the lifecycle functions take next (in the
+            # same order), so a change committed meanwhile cannot slip past the check.
+            locked = connection.execute(
+                select(Run.version).where(Run.id == run_id).with_for_update()
+            ).scalar_one_or_none()
+            if locked is None:
+                raise HTTPException(404, "run unavailable", headers=PRIVATE_HEADERS)
             refused: str | None = None
-            if run.version != body.expected_version:
+            if locked != body.expected_version:
                 refused = "stale_run_version"
             else:
                 try:

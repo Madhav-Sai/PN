@@ -133,6 +133,13 @@ try {
   check(ids.length === state.events.length, `events shown ${ids.length} of ${state.events.length}`);
   check(cursors.slice(1).every((c) => c !== null), "a reconnect did not resume from Last-Event-ID");
 
+  // A stop made elsewhere creates no run event; the page still shows it, from the server.
+  state.blocked = ["global_stop"];
+  await page.getByTestId("blocked").waitFor({ timeout: 8000 });
+  check((await page.getByTestId("blocked-none").count()) === 0, "stale 'nothing blocks this run' shown");
+  state.blocked = [];
+  await page.getByTestId("blocked-none").waitFor({ timeout: 8000 });
+
   // A stale view is refused; the page shows the server's state, not its guess.
   state.stale = true;
   await page.getByLabel("Reason (recorded in the audit log)").fill("pause again");

@@ -97,8 +97,9 @@ export default function RunPage() {
     );
   }, [org, refresh]);
 
-  // Poll the event stream from the last event seen; any new event reloads the state,
-  // so what is shown is always what the server holds, never a guess.
+  // Poll the event stream from the last event seen and re-read the run on every poll.
+  // Stops, scope expiry and revocation change what may run without any run event, so
+  // the state is "live" only when the server's verdict itself was just re-read.
   useEffect(() => {
     if (!org) return;
     let active = true;
@@ -112,8 +113,9 @@ export default function RunPage() {
         if (page.events.length > 0) {
           cursor.current = page.events[page.events.length - 1].id;
           setEvents((seen) => [...page.events.slice().reverse(), ...seen].slice(0, MAX_EVENTS));
-          await refresh();
         }
+        await refresh();
+        if (!active) return;
         setConnection({ state: "live", checked: new Date() });
       } catch (failure) {
         if (!active) return;

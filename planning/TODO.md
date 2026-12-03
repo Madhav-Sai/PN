@@ -382,10 +382,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M5-16
   - Acceptance: Responsive accessible navigation and permission-aware routes.
 
-- [ ] **M6-02 — Build dashboard and engagement wizard**
+- [x] **M6-02 — Build dashboard and engagement wizard**
   - Dependency: M6-01
   - Acceptance: Scope draft vs activation visually distinct.
-  - Status: Verified, awaiting review
 
 - [ ] **M6-03 — Build live run activity and stop controls**
   - Dependency: M6-02
@@ -400,6 +399,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-05 — Build evidence library and viewer**
   - Dependency: M6-04
   - Acceptance: Redacted derivative default; restricted access enforced.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-06 — Build finding review and severity UI**
   - Dependency: M6-05

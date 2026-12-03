@@ -166,7 +166,14 @@ def approvals_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter
         org_id: OrgHeader,
         status: ApprovalStatus | None = None,
         engagement_id: Annotated[EngagementId | None, Query()] = None,
+        limit: Annotated[int, Query(ge=1, le=MAX_INBOX)] = 100,
+        offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
     ) -> list[InboxItem]:
+        """Decidable requests first (soonest expiry first), then expired, then decided.
+
+        Approvals stay "pending" after expiry, so expiry is judged here by the database
+        clock; otherwise expired requests would sort first and push live ones out.
+        """
         response.headers.update(PRIVATE_HEADERS)
         with organization_access(
             request, store, engine, org_id, Permission.DECIDE_APPROVAL
@@ -176,13 +183,21 @@ def approvals_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter
                 query = query.where(Approval.status == status)
             if engagement_id is not None:
                 query = query.where(Approval.engagement_id == engagement_id)
-            pending_first = case(
-                (Approval.status == ApprovalStatus.PENDING, 0), else_=1
-            )
+            pending = Approval.status == ApprovalStatus.PENDING
+            live = func.now() < Approval.expires_at
+            bucket = case((pending & live, 0), (pending, 1), else_=2)
+            # Soonest expiry first while decidable; most recent first afterwards.
+            soonest = case((pending & live, Approval.expires_at))
             rows = connection.execute(
                 query.order_by(
-                    pending_first, Approval.expires_at, Approval.requested_at
-                ).limit(MAX_INBOX)
+                    bucket,
+                    soonest.asc(),
+                    Approval.expires_at.desc(),
+                    Approval.requested_at.desc(),
+                    Approval.id,
+                )
+                .limit(limit)
+                .offset(offset)
             ).all()
             return [_inbox_item(row) for row in rows]
 
