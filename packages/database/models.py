@@ -1718,8 +1718,25 @@ class ExportRecord(Base):
     payload_sha256: Mapped[str] = mapped_column(String(64))
     remote_sha256: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[str | None] = mapped_column(String(500))
-    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ExportClaim(Base):
+    """Held while one request sends a finding to one project (0059)."""
+
+    __tablename__ = "export_claims"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+    )
+
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid(), primary_key=True)
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    finding_id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    project_ref: Mapped[str] = mapped_column(String(128), primary_key=True)
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

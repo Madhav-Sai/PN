@@ -74,7 +74,7 @@ def _secret_issues(name: str, text: str, known: set[str]) -> list[Issue]:
 
 def _raw_texts(content: dict[str, Any]) -> dict[str, str]:
     """Every free-text field as stored, before any export escaping, per finding."""
-    texts = {}
+    texts = {"engagement": str(content["engagement"].get("name") or "")}
     scope = content["scope"]
     texts["scope"] = "\n".join(
         str(v)

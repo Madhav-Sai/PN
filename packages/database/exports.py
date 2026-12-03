@@ -14,10 +14,11 @@ from contextlib import AbstractContextManager
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, insert, or_, select, text, update
+from sqlalchemy import func, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
-from packages.database.models import ExportRecord
+from packages.database.models import ExportClaim, ExportRecord
 from packages.integrations.remote_reports import (
     RemoteError,
     RemoteReports,
@@ -46,7 +47,9 @@ def _ledger(
         row = connection.execute(columns.where(*where)).mappings().first()
         if row is None:
             connection.execute(
-                insert(ExportRecord).values(
+                pg_insert(ExportRecord)
+                .on_conflict_do_nothing(constraint="uq_export_record")
+                .values(
                     org_id=access.org_id,
                     engagement_id=engagement_id,
                     release_id=release_id,
@@ -82,24 +85,49 @@ def _last_written(
 CLAIM_SECONDS = 300
 
 
-def _claim(transaction: Transaction, record_id: UUID) -> bool:
-    """Atomically take the row for this request; False if another request holds it."""
-    with transaction() as (connection, _, _):
-        taken = connection.execute(
-            update(ExportRecord)
-            .where(
-                ExportRecord.id == record_id,
-                or_(
-                    ExportRecord.claimed_until.is_(None),
-                    ExportRecord.claimed_until < func.now(),
+def _claim(
+    transaction: Transaction, engagement_id: UUID, finding_id: UUID, project: str
+) -> bool:
+    """Atomically take (finding, project) for this request, across all releases.
+
+    False if another request holds it. One statement: insert the claim, or take an
+    expired one; a live claim is left alone.
+    """
+    until = func.now() + text(f"interval '{CLAIM_SECONDS} seconds'")
+    with transaction() as (connection, access, _):
+        statement = (
+            pg_insert(ExportClaim)
+            .values(
+                org_id=access.org_id,
+                engagement_id=engagement_id,
+                finding_id=finding_id,
+                project_ref=project,
+                claimed_until=until,
+            )
+            .on_conflict_do_update(
+                index_elements=["org_id", "finding_id", "project_ref"],
+                set_={"claimed_until": until},
+                where=or_(
+                    ExportClaim.claimed_until.is_(None),
+                    ExportClaim.claimed_until < func.now(),
                 ),
             )
-            .values(
-                claimed_until=func.now() + text(f"interval '{CLAIM_SECONDS} seconds'")
+            .returning(ExportClaim.finding_id)
+        )
+        return connection.execute(statement).first() is not None
+
+
+def _unclaim(transaction: Transaction, finding_id: UUID, project: str) -> None:
+    with transaction() as (connection, access, _):
+        connection.execute(
+            update(ExportClaim)
+            .where(
+                ExportClaim.org_id == access.org_id,
+                ExportClaim.finding_id == finding_id,
+                ExportClaim.project_ref == project,
             )
-            .returning(ExportRecord.id)
-        ).first()
-        return taken is not None
+            .values(claimed_until=None)
+        )
 
 
 def _record(transaction: Transaction, record_id: UUID, **values: Any) -> None:
@@ -107,7 +135,7 @@ def _record(transaction: Transaction, record_id: UUID, **values: Any) -> None:
         connection.execute(
             update(ExportRecord)
             .where(ExportRecord.id == record_id)
-            .values(**values, updated_at=func.now(), claimed_until=None)
+            .values(**values, updated_at=func.now())
         )
 
 
@@ -124,27 +152,24 @@ def export_findings(
     for payload in payloads:
         finding_id = UUID(payload["pn_finding_id"])
         digest = payload_hash(payload)
-        row = _ledger(
-            transaction,
-            engagement_id=engagement_id,
-            release_id=release_id,
-            finding_id=finding_id,
-            project=project,
-            digest=digest,
-        )
-        if not _claim(transaction, row["id"]):
-            state = "in_progress"  # Another request is sending this one right now.
+        if not _claim(transaction, engagement_id, finding_id, project):
+            # Another request (this release or another) is sending this finding to
+            # this project right now; nothing is sent twice.
+            state = "in_progress"
         else:
-            # Re-read after the claim: the previous holder may have just finished.
-            row = _ledger(
-                transaction,
-                engagement_id=engagement_id,
-                release_id=release_id,
-                finding_id=finding_id,
-                project=project,
-                digest=digest,
-            )
-            state = _send(transaction, remote, row, project, payload, digest)
+            try:
+                # Read after the claim: the previous holder may have just finished.
+                row = _ledger(
+                    transaction,
+                    engagement_id=engagement_id,
+                    release_id=release_id,
+                    finding_id=finding_id,
+                    project=project,
+                    digest=digest,
+                )
+                state = _send(transaction, remote, row, project, payload, digest)
+            finally:
+                _unclaim(transaction, finding_id, project)
         counts[state] = counts.get(state, 0) + 1
     return counts
 

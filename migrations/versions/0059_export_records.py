@@ -3,8 +3,9 @@
 One row per (release, finding, target project). The row is written before the remote
 call, so a crash or a lost response leaves a record; a retry first looks the finding
 up on the remote side by its PN finding ID and adopts it, so it never creates a second
-copy. A row is claimed while one request talks to the remote, so two concurrent requests
-never both look up and create. The hash of what the remote held after our last write tells an analyst's edit
+copy. While one request talks to the remote about a finding in a project, it holds a claim
+on (finding, project) in `export_claims`, whatever the release, so no two concurrent
+requests (a retry, or the original and an amending release) both look up and create. The hash of what the remote held after our last write tells an analyst's edit
 from ours: an edited remote finding becomes a conflict and is never overwritten; a
 deleted one needs a person. Rows are never deleted.
 """
@@ -44,9 +45,6 @@ def upgrade() -> None:
         sa.Column("payload_sha256", sa.String(64), nullable=False),
         sa.Column("remote_sha256", sa.String(64)),
         sa.Column("detail", sa.String(500)),
-        # Held while one request talks to the remote, so a concurrent retry cannot
-        # look up and create the same record twice. Expires if that request dies.
-        sa.Column("claimed_until", sa.DateTime(timezone=True)),
         sa.Column(
             "created_by", sa.Uuid(), sa.ForeignKey("sentinel.users.id"), nullable=False
         ),
@@ -102,8 +100,7 @@ def upgrade() -> None:
         ON sentinel.export_records TO sentinel_runtime
     """)
     op.execute("""
-        GRANT UPDATE (remote_id, state, payload_sha256, remote_sha256, detail, updated_at,
-                      claimed_until)
+        GRANT UPDATE (remote_id, state, payload_sha256, remote_sha256, detail, updated_at)
         ON sentinel.export_records TO sentinel_runtime
     """)
     op.execute(f"""
@@ -120,7 +117,34 @@ def upgrade() -> None:
         FOR UPDATE TO sentinel_runtime USING ({VISIBLE}) WITH CHECK ({VISIBLE})
     """)
 
+    op.create_table(
+        "export_claims",
+        sa.Column("org_id", sa.Uuid(), nullable=False),
+        sa.Column("engagement_id", sa.Uuid(), nullable=False),
+        sa.Column("finding_id", sa.Uuid(), nullable=False),
+        sa.Column("project_ref", sa.String(128), nullable=False),
+        sa.Column("claimed_until", sa.DateTime(timezone=True)),
+        sa.PrimaryKeyConstraint("org_id", "finding_id", "project_ref"),
+        sa.ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        schema="sentinel",
+    )
+    claims = VISIBLE.replace("export_records.", "export_claims.")
+    op.execute("ALTER TABLE sentinel.export_claims ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE sentinel.export_claims FORCE ROW LEVEL SECURITY")
+    op.execute(
+        "GRANT SELECT, INSERT, UPDATE (claimed_until) ON sentinel.export_claims "
+        "TO sentinel_runtime"
+    )
+    op.execute(f"""
+        CREATE POLICY use_export_claims ON sentinel.export_claims FOR ALL
+        TO sentinel_runtime USING ({claims}) WITH CHECK ({claims})
+    """)
+
 
 def downgrade() -> None:
+    op.drop_table("export_claims", schema="sentinel")
     op.drop_table("export_records", schema="sentinel")
     op.execute("DROP FUNCTION sentinel.protect_export_records()")

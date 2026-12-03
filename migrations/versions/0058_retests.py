@@ -294,6 +294,12 @@ def upgrade() -> None:
             f"CREATE POLICY retest_check_{table} ON sentinel.{table} "
             "FOR SELECT TO CURRENT_USER USING (true)"
         )
+    # Under FORCE row security, the definer's SELECT ... FOR UPDATE on a round also
+    # needs an UPDATE policy for the owner, or it silently locks nothing.
+    op.execute(
+        "CREATE POLICY retest_lock_retests ON sentinel.retests "
+        "FOR UPDATE TO CURRENT_USER USING (true)"
+    )
     for table in ("retests", "retest_evidence"):
         op.execute(f"ALTER TABLE sentinel.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE sentinel.{table} FORCE ROW LEVEL SECURITY")

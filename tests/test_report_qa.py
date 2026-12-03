@@ -74,3 +74,9 @@ def test_raw_fields_and_random_looking_secrets_are_blocked():
         assert "secret" in checks(result), summary
     # The digests and IDs the report prints on purpose do not block it.
     assert check_release(CONTENT, SNAPSHOT).passed
+
+
+def test_the_engagement_name_is_scanned_raw():
+    content = copy.deepcopy(CONTENT)
+    content["engagement"]["name"] = "api_key: Qw7rKzP2x"
+    assert "secret" in checks(check_release(content, SNAPSHOT))

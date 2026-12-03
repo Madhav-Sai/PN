@@ -2522,3 +2522,29 @@ The 12 unique fingerprints are recorded in `.gitleaksignore` with this reason. T
   - `scripts/check-db.sh -q`: 204 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
   - `scripts/check-secrets.sh`: PASS.
+
+## 2026-12-03 — G6 re-review at 8f0d0ad and fixes
+- **Verdicts:**
+  - Accept: M6-05, M6-10, M6-11, M6-15, M4-01, M4-06, M4-08.
+  - Accept with notes: M6-08, M6-09, M6-12, M6-13, M6-17, M6-18.
+  - Changes requested: M6-16.
+  - All Codex findings are verified fixed.
+- **M6-16 (Major), fixed.** The claim is now per (finding, project) in a new `export_claims` table (0059, amended before release), across all releases. It is taken with one `INSERT … ON CONFLICT DO UPDATE … WHERE expired` statement and released after the result is recorded.
+  - Ledger rows are inserted with `ON CONFLICT DO NOTHING`, so a losing first-time request no longer returns 500.
+  - `test_concurrent_exports_of_a_release_and_its_amendment_create_one_record`: the original and amending releases are exported at once; one create, then a later amendment export updates the same record. Mutation detected: no claim.
+- **Minor fixes:**
+  - The engagement name is now in QA's raw scan (tested).
+  - The retest evidence lock gets an owner UPDATE policy, so `FOR UPDATE` locks under a non-superuser owner with FORCE row security (0058, amended).
+  - `check-secrets.sh` refuses to run where `.git` is not a directory and fails if no commits were scanned (guard tested with a fake worktree); the scanner's own exit code is kept.
+  - The shell e2e retries its Coverage click on a fresh lookup.
+- **Recorded, not fixed:**
+  - Contrived `/API:corp/admin:pw` paths and bare vectors without `CVSS:`.
+  - `169.254.169.254` and arbitrary `*.internal` model hosts (operator-set).
+  - A superseded release downloads without a "superseded by" line.
+  - Owner-only policies are not tested under a non-superuser migration role (to do in M7 or H).
+  - The web suite failed once in 6 runs after the first scenario (log lost); 5 runs passed.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 846 passed.
+  - `scripts/check-db.sh -q`: 205 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS in 5 of 6 runs.
+  - `scripts/check-secrets.sh`: PASS, 132 commits scanned.

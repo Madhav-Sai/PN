@@ -7114,6 +7114,72 @@ def test_concurrent_exports_of_one_release_create_one_remote_record(
     assert len(remote.projects["p1"]) == 1 and remote.calls.count("create") == 1
 
 
+def test_concurrent_exports_of_a_release_and_its_amendment_create_one_record(
+    organizations, artifact_store
+):
+    """The claim is per finding and project, across releases."""
+    from packages.integrations.remote_reports import MemoryRemote
+
+    entered, go = threading.Event(), threading.Event()
+
+    class PausingRemote(MemoryRemote):
+        def find_by_marker(self, project, finding_id):
+            found = super().find_by_marker(project, finding_id)
+            if not entered.is_set():
+                entered.set()
+                go.wait(10)
+            return found
+
+    remote = PausingRemote()
+    with make_client(
+        organizations, artifact_store, sandbox_runner, 4096, export_remote=remote
+    ) as client:
+        engagement, _, headers = approved_scope(client, organizations, "cross-race")
+        plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+        first, _ = clean_snapshot(organizations, engagement, 1, "Legacy TLS")
+        second, _ = clean_snapshot(organizations, engagement, 2, "Legacy TLS v2")
+        reason = {"reason": "Reviewed against the evidence and QA"}
+        with other_session(client, organizations, "reviewer") as reviewer:
+            original = client.post(
+                f"/v1/report-snapshots/{first}/releases", json=reason, headers=reviewer
+            ).json()
+            amended = client.post(
+                f"/v1/report-snapshots/{second}/releases",
+                json={**reason, "amends_release_id": original["id"]},
+                headers=reviewer,
+            ).json()
+        results = {}
+
+        def first_export():
+            results["original"] = client.post(
+                f"/v1/report-releases/{original['id']}/exports",
+                json={"project_ref": "p1"},
+                headers=plain,
+            ).json()
+
+        worker = threading.Thread(target=first_export)
+        worker.start()
+        assert entered.wait(10)
+        results["amended"] = client.post(
+            f"/v1/report-releases/{amended['id']}/exports",
+            json={"project_ref": "p1"},
+            headers=plain,
+        ).json()
+        go.set()
+        worker.join(15)
+        assert results["amended"].get("in_progress") == 1, results
+        assert results["original"].get("created") == 1, results
+        assert remote.calls.count("create") == 1 and len(remote.projects["p1"]) == 1
+        # Once the first request is done, the amendment goes through as an update.
+        later = client.post(
+            f"/v1/report-releases/{amended['id']}/exports",
+            json={"project_ref": "p1"},
+            headers=plain,
+        ).json()
+        assert later.get("updated") == 1, later
+        assert len(remote.projects["p1"]) == 1
+
+
 # --- M6-17 retest lifecycle ---------------------------------------------------------
 
 

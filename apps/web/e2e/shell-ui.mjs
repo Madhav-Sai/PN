@@ -97,7 +97,16 @@ try {
   await page.goto(`${BASE}/engagements/${ENG}/findings?org=${LEAD_ORG}`);
   await page.getByRole("heading", { name: "Findings" }).waitFor();
   signedIn = false;
-  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Coverage" }).click();
+  // The navigation can re-render as the click lands; retry on a fresh lookup.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Coverage" })
+        .click({ timeout: 5000 });
+      break;
+    } catch (error) {
+      if (attempt === 2) throw error;
+    }
+  }
   await page.getByText("Your session has ended").waitFor();
   signedIn = true;
 
