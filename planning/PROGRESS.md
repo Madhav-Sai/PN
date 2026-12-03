@@ -2787,3 +2787,13 @@ The decrypted drill copies lived in a private temporary directory and were remov
 **Commands:**
 - `scripts/check.sh`: exit 0, 959 passed.
 - `scripts/check-db.sh -q`: 207 passed before the fixture trim; the 2 M8-01 upload-size failures are fixed and rerun (3/3 passed).
+
+## 2026-12-03 — M7-06 backup verification and durability follow-up
+
+- **Owner:** Codex. Branch `codex/m7-06-backup-hardening`, base `8fa7b5d`.
+- **Scope:** `apps/ops/backup.py`, `tests/test_backup.py`, backup operations documentation and the M7-06 tracker entry. Address both findings in the [independent report](https://github.com/Madhav-Sai/PN/blob/codex/review-2/reviews/codex-review-2.md). Other review findings stay with their tasks.
+- **Dependencies:** M7-04 and M7-05 still wait for the staging host and TLS. The owner authorized continuation. This follow-up uses only synthetic local data to harden the existing M7-06 implementation.
+- **Acceptance:** An incomplete or malformed backup fails key-free verification. The encrypted files, manifest and directory publication are synchronized before automatic pruning can run. Preserve the v1 manifest format and documented retention policy.
+- **Verification:** Focused backup and drill tests (`uv run --locked pytest -q tests/test_backup.py tests/test_drill.py`) passed with 16 tests and real `age` 1.2.1. Targeted strict typing passed (`uv run --locked mypy apps/ops/backup.py`). A separate synthetic smoke run used native PostgreSQL 17.12, `pg_dump`, `tar` and `age`. Key-free verification passed, both decrypted hashes matched, `pg_restore --list` found the synthetic table data, and the tar contained the original synthetic evidence bytes.
+- **Full check:** `scripts/check.sh` exited 0 with 962 tests, blueprint and backlog checks, Python lint/format/type checks, and web lint/type checks passing. An initial run hit workspace storage limits in two tests using `/tmp`. The passing run set `TMPDIR` to disposable storage under `/dev/shm`.
+- **Limits and handoff:** No physical power-loss test or off-host backup transfer was performed. The documented NAS or external drive still needs validation on the selected host. M7-06 stays `Verified, awaiting review` for independent review. M7-07 restore drill findings remain open.

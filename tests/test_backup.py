@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -91,6 +93,110 @@ def test_tampering_is_detected_without_the_key(tmp_path):
     (path / "artifacts.tar.age").unlink()
     with pytest.raises(backup.BackupError, match="missing|does not match"):
         backup.verify(path)
+
+
+def test_verify_requires_both_payloads_and_valid_metadata(tmp_path):
+    _, recipients = keypair(tmp_path)
+    path = backup.create(
+        tmp_path / "out", backup.read_recipients(recipients), commands()
+    )
+    manifest_path = path / "manifest.json"
+    manifest = backup.verify(path)
+    db, artifacts = manifest["files"]
+    for files in (
+        [],
+        [db],
+        [db, db],
+        [{**db, "file": "unexpected.age"}, artifacts],
+        [{**db, "encrypted_sha256": "not-a-digest"}, artifacts],
+        [{**db, "plaintext_sha256": None}, artifacts],
+        [{**db, "plaintext_bytes": True}, artifacts],
+        ["database.dump.age", artifacts],
+    ):
+        manifest_path.write_text(json.dumps({**manifest, "files": files}))
+        with pytest.raises(backup.BackupError, match="manifest|metadata"):
+            backup.verify(path)
+
+    manifest_path.write_text(json.dumps(manifest))
+    evidence = path / "artifacts.tar.age"
+    external = tmp_path / "external.age"
+    evidence.rename(external)
+    evidence.symlink_to(external)
+    with pytest.raises(backup.BackupError, match="not a regular file"):
+        backup.verify(path)
+
+
+def test_create_syncs_payloads_and_publication_before_pruning(tmp_path, monkeypatch):
+    _, recipients = keypair(tmp_path)
+    destination = tmp_path / "nested" / "backups"
+    events = []
+    fsync = os.fsync
+    rename = Path.rename
+
+    def record_sync(descriptor):
+        fsync(descriptor)
+        events.append(os.fstat(descriptor).st_ino)
+
+    def record_rename(path, target):
+        result = rename(path, target)
+        events.append("rename")
+        return result
+
+    def record_prune(*args):
+        events.append("prune")
+        return []
+
+    monkeypatch.setattr(backup.os, "fsync", record_sync)
+    monkeypatch.setattr(Path, "rename", record_rename)
+    monkeypatch.setattr(backup, "sources", commands)
+    monkeypatch.setattr(backup, "prune", record_prune)
+    assert (
+        backup.main(
+            ["create", "--to", str(destination), "--recipients", str(recipients)]
+        )
+        == 0
+    )
+    (published,) = destination.iterdir()
+    assert events == [
+        tmp_path.stat().st_ino,
+        destination.parent.stat().st_ino,
+        (published / "database.dump.age").stat().st_ino,
+        (published / "artifacts.tar.age").stat().st_ino,
+        (published / "manifest.json").stat().st_ino,
+        published.stat().st_ino,
+        "rename",
+        destination.stat().st_ino,
+        "prune",
+    ]
+
+
+def test_publication_sync_failure_prevents_pruning(tmp_path, monkeypatch, capsys):
+    _, recipients = keypair(tmp_path)
+    destination = tmp_path / "backups"
+    previous = backup.create(
+        destination, backup.read_recipients(recipients), commands()
+    )
+    sync_directory = backup._sync_directory
+
+    def fail_destination_sync(path):
+        if path == destination:
+            raise OSError("simulated publication sync failure")
+        sync_directory(path)
+
+    def unexpected_prune(*args):
+        pytest.fail("prune ran after the backup could not be synchronized")
+
+    monkeypatch.setattr(backup, "sources", commands)
+    monkeypatch.setattr(backup, "_sync_directory", fail_destination_sync)
+    monkeypatch.setattr(backup, "prune", unexpected_prune)
+    assert (
+        backup.main(
+            ["create", "--to", str(destination), "--recipients", str(recipients)]
+        )
+        == 1
+    )
+    assert "could not be written or synchronized" in capsys.readouterr().err
+    backup.verify(previous)
 
 
 @pytest.mark.parametrize(

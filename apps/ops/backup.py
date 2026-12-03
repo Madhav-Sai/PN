@@ -13,7 +13,8 @@ identity is kept offline by the operator (see docs/operations/backup-restore.md)
 Each backup is a directory `<UTC time>-<random>` holding `database.dump.age`,
 `artifacts.tar.age` and `manifest.json` (sizes and SHA-256 of the encrypted and
 plaintext streams, schema version, git commit). It is written under a temporary
-name and renamed only when complete, so a failed run never looks like a backup.
+name. The files and directory are synchronized before publication, and the
+destination is synchronized before the backup can trigger retention pruning.
 Secrets (database passwords, OIDC client secret) are not backed up: they are
 re-issued on restore, keeping keys apart from backups.
 
@@ -41,6 +42,9 @@ NAME = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
 CHUNK = 1 << 20
 DEFAULT_COMPOSE = "-f compose.yaml"
 AGE_RECIPIENT = re.compile(r"age1[0-9a-z]{58}")
+STREAMS = ("database.dump", "artifacts.tar")
+PAYLOADS = frozenset(f"{stream}.age" for stream in STREAMS)
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class BackupError(Exception):
@@ -140,12 +144,13 @@ def encrypt_stream(
             producer.stdout.close()
         produced = producer.wait()
         encrypted = encryptor.wait()
-    if produced != 0:
-        raise BackupError(f"{target.name}: source command failed ({produced})")
-    if encrypted != 0:
-        raise BackupError(f"{target.name}: encryption failed ({encrypted})")
-    if size[0] == 0:
-        raise BackupError(f"{target.name}: source produced no data")
+        if produced != 0:
+            raise BackupError(f"{target.name}: source command failed ({produced})")
+        if encrypted != 0:
+            raise BackupError(f"{target.name}: encryption failed ({encrypted})")
+        if size[0] == 0:
+            raise BackupError(f"{target.name}: source produced no data")
+        os.fsync(out.fileno())
     return {
         "file": target.name,
         "plaintext_sha256": plain.hexdigest(),
@@ -172,6 +177,25 @@ def _output(command: Sequence[str]) -> str:
     return value if re.fullmatch(r"[0-9A-Za-z_.-]{1,64}", value) else "unknown"
 
 
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _create_destination(path: Path) -> None:
+    parents = []
+    directory = path
+    while not directory.exists():
+        directory = directory.parent
+        parents.append(directory)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for parent in reversed(parents):
+        _sync_directory(parent)
+
+
 def create(
     destination: Path,
     recipients: list[str],
@@ -183,13 +207,18 @@ def create(
     commands = commands or sources()
     moment = (now or datetime.now(UTC)).astimezone(UTC)
     name = f"{moment:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
-    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
     partial = destination / f".partial-{name}"
-    partial.mkdir(mode=0o700)
+    try:
+        _create_destination(destination)
+        partial.mkdir(mode=0o700)
+    except OSError as error:
+        raise BackupError(
+            "backup directory could not be created or synchronized"
+        ) from error
     try:
         files = [
             encrypt_stream(commands[stream], recipients, partial / f"{stream}.age")
-            for stream in ("database.dump", "artifacts.tar")
+            for stream in STREAMS
         ]
         manifest = {
             "format": FORMAT,
@@ -202,13 +231,19 @@ def create(
             "files": files,
             # The database is dumped before the evidence store, so every artifact the
             # dump references was already stored; objects added in between are extra.
-            "order": ["database.dump", "artifacts.tar"],
+            "order": list(STREAMS),
         }
-        (partial / "manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+        with (partial / "manifest.json").open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        _sync_directory(partial)
         final = destination / name
         partial.rename(final)
+        _sync_directory(destination)
+    except OSError as error:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise BackupError("backup could not be written or synchronized") from error
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
         raise
@@ -218,21 +253,49 @@ def create(
 def verify(backup: Path) -> dict[str, Any]:
     """Check the encrypted files against the manifest. Needs no key."""
     try:
-        manifest: dict[str, Any] = json.loads(
-            (backup / "manifest.json").read_text(encoding="utf-8")
-        )
+        path = backup / "manifest.json"
+        if path.is_symlink() or not path.is_file():
+            raise BackupError("manifest missing or unreadable")
+        manifest = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise BackupError("manifest missing or unreadable") from None
-    if manifest.get("format") != FORMAT:
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise BackupError("not a PN Sentinel backup")
-    for entry in manifest["files"]:
-        path = backup / entry["file"]
-        if not path.is_file():
-            raise BackupError(f"{entry['file']}: missing")
-        if path.stat().st_size != entry["encrypted_bytes"]:
-            raise BackupError(f"{entry['file']}: size does not match the manifest")
-        if file_sha256(path) != entry["encrypted_sha256"]:
-            raise BackupError(f"{entry['file']}: hash does not match the manifest")
+    backup_id = manifest.get("id")
+    if not isinstance(backup_id, str) or not NAME.fullmatch(backup_id):
+        raise BackupError("manifest has an invalid backup ID")
+    schema_version = manifest.get("schema_version")
+    if not isinstance(schema_version, str) or not schema_version:
+        raise BackupError("manifest has no schema version")
+    files = manifest.get("files")
+    if not isinstance(files, list) or len(files) != len(PAYLOADS):
+        raise BackupError("manifest must list both backup payloads exactly once")
+    seen: set[str] = set()
+    for entry in files:
+        name = entry.get("file") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or name not in PAYLOADS or name in seen:
+            raise BackupError("manifest must list both backup payloads exactly once")
+        seen.add(name)
+        for prefix in ("encrypted", "plaintext"):
+            size = entry.get(f"{prefix}_bytes")
+            digest = entry.get(f"{prefix}_sha256")
+            if (
+                type(size) is not int
+                or size <= 0
+                or not isinstance(digest, str)
+                or not SHA256.fullmatch(digest)
+            ):
+                raise BackupError(f"{name}: invalid {prefix} metadata")
+        path = backup / name
+        if path.is_symlink() or not path.is_file():
+            raise BackupError(f"{name}: missing or not a regular file")
+        try:
+            if path.stat().st_size != entry["encrypted_bytes"]:
+                raise BackupError(f"{name}: size does not match the manifest")
+            if file_sha256(path) != entry["encrypted_sha256"]:
+                raise BackupError(f"{name}: hash does not match the manifest")
+        except OSError as error:
+            raise BackupError(f"{name}: unreadable") from error
     return manifest
 
 

@@ -12,7 +12,7 @@ Targets for the pilot, from the design: **RPO 24 hours, RTO 4 hours**. These are
 | `artifacts.tar.age` | The API's evidence store (`ARTIFACT_ROOT`): every quarantined, accepted and rejected original, by content hash |
 | `manifest.json` | Format, ID, time, schema version, git commit, recipient public keys, and size and SHA-256 of each encrypted file and of its plaintext |
 
-Both streams are encrypted with [age](https://age-encryption.org) to the listed recipients as they are read, so no plaintext copy is written anywhere. A run writes to `.partial-<id>` and renames it only when everything succeeded. A failed run leaves no backup behind and exits non-zero.
+Both streams are encrypted with [age](https://age-encryption.org) to the listed recipients as they are read, so no plaintext copy is written anywhere. A run writes to `.partial-<id>` and synchronizes both encrypted files, the manifest and their directory before renaming it. It then synchronizes the destination directory. If this last step fails, the new directory may be visible. The command exits non-zero and retains previous backups.
 
 **Consistency.** The database is dumped first, then the evidence store. Evidence originals are immutable and named by hash, so every object the dump refers to is already in the store; objects uploaded in between are harmless extras. Do not run retention deletion (M7-09) at the same time as a backup.
 
@@ -30,7 +30,7 @@ Both streams are encrypted with [age](https://age-encryption.org) to the listed 
 
 ## Where backups go
 
-Use a destination that is **not on the server's own disk**: a NAS share, an external drive, or synced object storage. The directory is created with mode 0700. `verify` needs no key and checks every file's size and hash against the manifest, so it can run on the backup host.
+Use a destination that is **off the server's own disk**, such as a NAS share or an external drive. The filesystem must support atomic directory renames and file and directory synchronization. For a directory copied to remote storage by a separate sync process, confirm the transfer independently. The destination directory is created with mode 0700. `verify` needs no key and requires both encrypted files, each listed once with valid size and hash metadata. It compares both encrypted files with the manifest. The restore drill checks the plaintext hashes after decryption.
 
 ## Schedule and retention
 
