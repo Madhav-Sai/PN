@@ -70,6 +70,7 @@ class UsageRow(BaseModel):
     input_tokens: int
     output_tokens: int
     cost_inr: Decimal
+    cost_basis: Literal["none", "estimate", "actual"]
 
 
 class AiStatus(BaseModel):
@@ -148,6 +149,7 @@ def ai_router(
                     ModelUsage.local,
                     ModelUsage.mode,
                     ModelUsage.outcome,
+                    ModelUsage.cost_basis,
                     func.count().label("requests"),
                     func.coalesce(func.sum(ModelUsage.input_tokens), 0).label("input"),
                     func.coalesce(func.sum(ModelUsage.output_tokens), 0).label(
@@ -164,6 +166,7 @@ def ai_router(
                     ModelUsage.local,
                     ModelUsage.mode,
                     ModelUsage.outcome,
+                    ModelUsage.cost_basis,
                 )
                 .order_by(func.count().desc(), ModelUsage.provider, ModelUsage.model)
             ).all()
@@ -199,6 +202,7 @@ def ai_router(
                     input_tokens=row.input,
                     output_tokens=row.output,
                     cost_inr=Decimal(row.cost),
+                    cost_basis=row.cost_basis,
                 )
                 for row in rows
             ],

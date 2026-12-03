@@ -22,9 +22,13 @@ const healthy = {
     available_inr: "236.1600" },
   usage: [
     { provider: "ollama", model: "llama3.1:8b", local: true, mode: "model", outcome: "ok", requests: 41,
-      input_tokens: 52000, output_tokens: 8100, cost_inr: "0.0000" },
+      input_tokens: 52000, output_tokens: 8100, cost_inr: "0.0000", cost_basis: "none" },
     { provider: "none", model: "none", local: true, mode: "rule_only", outcome: "ollama_unavailable", requests: 3,
-      input_tokens: 0, output_tokens: 0, cost_inr: "0.0000" },
+      input_tokens: 0, output_tokens: 0, cost_inr: "0.0000", cost_basis: "none" },
+    { provider: "historical", model: "fixture", local: false, mode: "rule_only", outcome: "length", requests: 1,
+      input_tokens: 24, output_tokens: 12, cost_inr: "0.1500", cost_basis: "estimate" },
+    { provider: "historical", model: "fixture", local: false, mode: "rule_only", outcome: "length", requests: 1,
+      input_tokens: 24, output_tokens: 12, cost_inr: "0.1200", cost_basis: "actual" },
   ],
 };
 const down = { ...healthy, mode: "rule_only", mode_reason: "The local model is not usable: connection failed.",
@@ -92,6 +96,7 @@ try {
   const usage = await page.getByTestId("usage").innerText();
   check(usage.includes("41") && usage.includes("52000 / 8100") && usage.includes("rule-only")
     && usage.includes("ollama unavailable"), `usage: ${usage}`);
+  check(usage.includes("₹0.1500 (estimated)") && usage.includes("₹0.1200 (actual)"), "usage lost the cost basis");
   // Checking again asks the server; the page never writes.
   const before = calls;
   await page.getByRole("button", { name: "Check again" }).click();

@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 MAX_INPUT_TOKENS = 32_000
+MAX_MESSAGES = 64
 MAX_OUTPUT_TOKENS = 4_000
 MAX_TIMEOUT_SECONDS = 120.0
 
@@ -40,7 +41,9 @@ class ModelRequest(BaseModel):
 
     task: ModelTask
     prompt_version: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_.-]{1,40}$")]
-    messages: Annotated[tuple[Message, ...], Field(min_length=1, max_length=64)]
+    messages: Annotated[
+        tuple[Message, ...], Field(min_length=1, max_length=MAX_MESSAGES)
+    ]
     response_schema: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_.-]{1,64}$")]
     max_output_tokens: Annotated[int, Field(ge=1, le=MAX_OUTPUT_TOKENS)] = 1_000
     timeout_seconds: Annotated[float, Field(gt=0, le=MAX_TIMEOUT_SECONDS)] = 60.0
@@ -55,13 +58,23 @@ class ModelRequest(BaseModel):
             raise ValueError("the first message must be the trusted system instruction")
         if any(m.role is Role.SYSTEM for m in self.messages[1:]):
             raise ValueError("only one system message is allowed")
-        if estimate_tokens(self) > MAX_INPUT_TOKENS:
+        if input_budget_bound(self) > MAX_INPUT_TOKENS:
             raise ValueError("request exceeds the input token limit")
         return self
 
 
+def input_budget_bound(request: ModelRequest) -> int:
+    """Budget one unit per UTF-8 byte plus framing for byte-based tokenizers."""
+    return 64 + sum(
+        len(message.content.encode("utf-8"))
+        + 64
+        + (message.content.count("</evidence>") if message.untrusted else 0)
+        for message in request.messages
+    )
+
+
 def estimate_tokens(request: ModelRequest) -> int:
-    """Conservative estimate (about 3 characters per token) used before any call."""
+    """Approximate token count for the synthetic provider's usage display."""
     characters = sum(len(message.content) for message in request.messages)
     return characters // 3 + 8 * len(request.messages)
 

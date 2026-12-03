@@ -247,7 +247,10 @@ def suggest(
 ) -> SuggestionResult:
     if not 0 <= max_repairs <= MAX_REPAIRS:
         raise ValueError(f"at most {MAX_REPAIRS} repair attempts are allowed")
-    request = build_request(context)
+    try:
+        request = build_request(context)
+    except ValidationError:
+        return SuggestionResult(Outcome.RULE_ONLY, None, 0, "model_input_limit")
     problems: list[str] = []
     for attempt in range(1, max_repairs + 2):
         if on_attempt is not None:

@@ -177,7 +177,10 @@ def draft_narrative(
     *,
     on_call: Callable[[ModelRequest, Routed], None] | None = None,
 ) -> NarrativeResult:
-    request = build_request(content)
+    try:
+        request = build_request(content)
+    except ValidationError:
+        return NarrativeResult(Outcome.RULE_ONLY, "model_input_limit", None, 0)
     for _ in range(MAX_REPAIRS + 1):
         routed = router.run(request)
         if on_call is not None:

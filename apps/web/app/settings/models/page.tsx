@@ -30,6 +30,7 @@ type Status = {
     input_tokens: number;
     output_tokens: number;
     cost_inr: string;
+    cost_basis: "none" | "estimate" | "actual";
   }[];
 };
 
@@ -155,7 +156,7 @@ export default function ModelsPage() {
             </thead>
             <tbody>
               {status.usage.map((row) => (
-                <tr key={`${row.provider}/${row.model}/${row.mode}/${row.outcome}/${row.local}`}>
+                <tr key={`${row.provider}/${row.model}/${row.mode}/${row.outcome}/${row.local}/${row.cost_basis}`}>
                   <td>
                     {row.provider} <code>{row.model}</code>
                   </td>
@@ -166,7 +167,7 @@ export default function ModelsPage() {
                   <td>
                     {row.input_tokens} / {row.output_tokens}
                   </td>
-                  <td>{inr(row.cost_inr)}</td>
+                  <td>{inr(row.cost_inr)}{row.cost_basis === "estimate" ? " (estimated)" : row.cost_basis === "actual" ? " (actual)" : ""}</td>
                 </tr>
               ))}
             </tbody>

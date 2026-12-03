@@ -23,7 +23,7 @@ def record_usage(
     reservation_id: UUID | None = None,
     run_id: UUID | None = None,
 ) -> UUID:
-    usage = routed.response.usage if routed.response else None
+    usage = routed.usage
     values: dict[str, object] = {
         "org_id": org_id,
         "engagement_id": engagement_id,
@@ -35,7 +35,7 @@ def record_usage(
         "run_id": run_id,
     }
     if usage is None:
-        # Rule-only: nothing ran remotely and nothing was spent.
+        # No provider usage was returned.
         values.update(
             provider=routed.provider or "none",
             model="none",

@@ -9,11 +9,15 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from packages.ai.contracts import (
+    MAX_INPUT_TOKENS,
+    MAX_MESSAGES,
     FinishReason,
     ModelRequest,
     ModelResponse,
     Provider,
     ProviderError,
+    Usage,
+    input_budget_bound,
 )
 from packages.ai.outbound import OutboundPolicy, prepare_outbound
 
@@ -29,6 +33,13 @@ class Routed:
     reason: str
     provider: str | None = None
     response: ModelResponse | None = None
+    attempted_usage: Usage | None = None
+
+    @property
+    def usage(self) -> Usage | None:
+        return (
+            self.response.usage if self.response is not None else self.attempted_usage
+        )
 
     @property
     def degraded(self) -> bool:
@@ -82,6 +93,12 @@ class ModelRouter:
 
     @staticmethod
     def _attempt(provider: Provider, request: ModelRequest) -> Routed:
+        # A repair or redaction may have changed the messages since validation.
+        if (
+            input_budget_bound(request) > MAX_INPUT_TOKENS
+            or len(request.messages) > MAX_MESSAGES
+        ):
+            return Routed(Mode.RULE_ONLY, "model_input_limit")
         try:
             response = provider.complete(request)
         except ProviderError:
@@ -91,5 +108,13 @@ class ModelRouter:
                 Mode.RULE_ONLY,
                 f"{provider.name}_{response.finish_reason.value}",
                 provider.name,
+                attempted_usage=response.usage,
+            )
+        if response.usage.output_tokens > request.max_output_tokens:
+            return Routed(
+                Mode.RULE_ONLY,
+                "model_output_limit",
+                provider.name,
+                attempted_usage=response.usage,
             )
         return Routed(Mode.MODEL, "ok", provider.name, response)

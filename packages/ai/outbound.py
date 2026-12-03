@@ -65,7 +65,10 @@ def prepare_outbound(
         result = redact_text(message.content)
         masked += sum(hit.action.value == "masked" for hit in result.hits)
         ambiguous = ambiguous or result.ambiguous
-        assert result.text is not None
+        if result.text is None:
+            return OutboundDecision(
+                False, (*reasons, "redaction_unavailable"), masked=masked
+            )
         messages.append(message.model_copy(update={"content": result.text}))
     if ambiguous:
         reasons.append("ambiguous_content_needs_review")
