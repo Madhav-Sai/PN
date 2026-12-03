@@ -37,6 +37,7 @@ class Permission(StrEnum):
     CREATE_REPORT_SNAPSHOT = "create_report_snapshot"
     READ_REPORTS = "read_reports"
     RELEASE_REPORT = "release_report"
+    EXPORT_REPORT = "export_report"
 
 
 ROLE_PERMISSIONS = {
@@ -75,6 +76,7 @@ ROLE_PERMISSIONS = {
             Permission.READ_AI_STATUS,
             Permission.CREATE_REPORT_SNAPSHOT,
             Permission.READ_REPORTS,
+            Permission.EXPORT_REPORT,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),

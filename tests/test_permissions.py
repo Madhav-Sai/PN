@@ -38,6 +38,8 @@ EXPECTED = {
         # M6-09: report snapshots (create: lead; read: lead and reviewer).
         "create_report_snapshot",
         "read_reports",
+        # M6-16: the lead sends a released report's drafts to the reporting tool.
+        "export_report",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {

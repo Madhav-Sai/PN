@@ -1,0 +1,16 @@
+{
+  "template": "pn-default-finding-fields",
+  "version": "1",
+  "verified_against": null,
+  "note": "Assumed SysReptor finding field names. Not verified against a deployed SysReptor (M6-14 blocked); replace with the project design's fields before any export.",
+  "fields": [
+    {"name": "title", "source": "title", "required": true, "max_length": 200},
+    {"name": "cvss", "source": "cvss_vector", "required": false, "max_length": 64},
+    {"name": "severity", "source": "rating", "required": true, "max_length": 16},
+    {"name": "summary", "source": "summary", "required": true, "max_length": 4000},
+    {"name": "severity_rationale", "source": "severity_rationale", "required": false, "max_length": 2000},
+    {"name": "affected_components", "source": "affected_assets", "required": true, "max_items": 200},
+    {"name": "references", "source": "evidence_references", "required": true, "max_items": 200},
+    {"name": "pn_finding_id", "source": "finding_id", "required": true, "max_length": 64}
+  ]
+}

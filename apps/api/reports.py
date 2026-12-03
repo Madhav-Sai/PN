@@ -19,6 +19,7 @@ from packages.ai.narrative import draft_narrative
 from packages.ai.router import ModelRouter, Routed
 from packages.auth.store import AuthStore
 from packages.database.audit import Outcome, record_event
+from packages.database.exports import export_findings, export_records
 from packages.database.report_narratives import (
     get_narrative_record,
     list_narratives,
@@ -27,6 +28,7 @@ from packages.database.report_narratives import (
 )
 from packages.database.report_releases import (
     ReleaseRefused,
+    get_release,
     list_releases,
     release_snapshot,
 )
@@ -39,11 +41,13 @@ from packages.database.report_snapshots import (
     snapshot_content,
 )
 from packages.database.usage import record_usage
+from packages.domain.export_mapping import FieldTemplate, dry_run, load_template
 from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
 from packages.domain.report_export import EXPORTS, render
 from packages.domain.report_qa import check_release
+from packages.integrations.remote_reports import RemoteReports
 
 REFUSED = {
     "engagement_unavailable": 404,
@@ -125,7 +129,13 @@ RELEASE_STATUS = {
     "narrative_mismatch": 409,
     "snapshot_changed": 409,
     "not_a_reviewer": 403,
+    "release_unavailable": 404,
 }
+
+
+class ExportInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")]
 
 
 class NarrativeOut(BaseModel):
@@ -150,9 +160,12 @@ def reports_router(
     origin: str,
     catalog: LoadedCatalog,
     model_router: ModelRouter | None = None,
+    export_template: FieldTemplate | None = None,
+    export_remote: RemoteReports | None = None,
 ) -> APIRouter:
     router = APIRouter()
     models = model_router or ModelRouter()
+    template = export_template or load_template()
 
     @router.post("/v1/engagements/{engagement_id}/report-snapshots", status_code=201)
     def create(
@@ -492,5 +505,115 @@ def reports_router(
                 ReleaseOut.model_validate(r, from_attributes=True)
                 for r in list_releases(connection, engagement_id)
             ]
+
+    @router.get("/v1/report-releases/{release_id}/export-preview")
+    def export_preview(
+        request: Request, response: Response, release_id: UUID, org_id: OrgHeader
+    ) -> dict[str, Any]:
+        """Dry run: the draft findings an export of this release would send. Sends nothing.
+
+        Only a released snapshot is exported, so a preview starts from a release.
+        """
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request, store, engine, org_id, Permission.READ_REPORTS
+            ) as (connection, _, _):
+                released = get_release(connection, release_id)
+                text, digest = snapshot_content(connection, released.snapshot_id)
+        except SnapshotRefused as error:
+            raise refused(error) from None
+        except ReleaseRefused as error:
+            raise HTTPException(
+                RELEASE_STATUS.get(error.reason, 409),
+                {"detail": "release unavailable", "code": error.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        if digest != released.snapshot_sha256:
+            raise HTTPException(
+                409,
+                {"detail": "snapshot changed", "code": "snapshot_changed"},
+                headers=PRIVATE_HEADERS,
+            )
+        return {"release_id": str(release_id), **dry_run(json.loads(text), template)}
+
+    def released_content(
+        connection: Any, release_id: UUID
+    ) -> tuple[Any, dict[str, Any]]:
+        released = get_release(connection, release_id)
+        text, digest = snapshot_content(connection, released.snapshot_id)
+        if digest != released.snapshot_sha256:
+            raise ReleaseRefused("snapshot_changed")
+        return released, json.loads(text)
+
+    @router.post("/v1/report-releases/{release_id}/exports")
+    def send_export(
+        request: Request,
+        response: Response,
+        release_id: UUID,
+        body: ExportInput,
+        org_id: OrgHeader,
+    ) -> dict[str, Any]:
+        """Send the release's draft findings; safe to retry. Nothing is published."""
+        response.headers.update(PRIVATE_HEADERS)
+
+        def transaction() -> Any:
+            return organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.EXPORT_REPORT,
+                csrf_origin=origin,
+            )
+
+        try:
+            with transaction() as (connection, _, _):
+                released, content = released_content(connection, release_id)
+        except (SnapshotRefused, ReleaseRefused) as error:
+            raise HTTPException(
+                404 if error.reason.endswith("unavailable") else 409,
+                {"detail": "export refused", "code": error.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        preview = dry_run(content, template)
+        if not preview["exportable"]:
+            raise HTTPException(
+                409,
+                {"detail": "mapping has problems", "code": "mapping_problems"},
+                headers=PRIVATE_HEADERS,
+            )
+        if export_remote is None:
+            raise HTTPException(
+                409,
+                {
+                    "detail": "no reporting tool is configured",
+                    "code": "export_target_unconfigured",
+                },
+                headers=PRIVATE_HEADERS,
+            )
+        counts = export_findings(
+            transaction,
+            export_remote,
+            engagement_id=released.engagement_id,
+            release_id=release_id,
+            project=body.project_ref,
+            payloads=[f["payload"] for f in preview["findings"]],
+        )
+        return {
+            "release_id": str(release_id),
+            "project_ref": body.project_ref,
+            **counts,
+        }
+
+    @router.get("/v1/report-releases/{release_id}/exports")
+    def exports_list(
+        request: Request, response: Response, release_id: UUID, org_id: OrgHeader
+    ) -> list[dict[str, Any]]:
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_REPORTS
+        ) as (connection, _, _):
+            return export_records(connection, release_id)
 
     return router

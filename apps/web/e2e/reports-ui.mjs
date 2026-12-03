@@ -63,6 +63,11 @@ try {
       return json(made, 201);
     }
     if (path.endsWith("/releases")) return json(state.releases);
+    if (path.endsWith("/export-preview")) {
+      return json({ release_id: "r1", template: "pn-default-finding-fields", template_version: "1",
+        template_verified_against: null, template_note: "", exportable: false,
+        findings: [{ finding_id: "f1", payload: { title: "Legacy TLS" }, problems: ["affected_components: required value missing"] }] });
+    }
     if (path.endsWith("/narratives") && request.method() === "POST") {
       if (!state.modelUp) return json({ detail: { detail: "ollama_unavailable", code: "model_unavailable" } }, 409);
       state.narratives = [narrative];
@@ -139,6 +144,11 @@ try {
   await one.getByText("Released.", { exact: true }).waitFor();
   check((await page.getByTestId("releases").innerText()).includes("Released: snapshot revision 1"), "release not listed");
   check(releases[0]?.amends_release_id === undefined, "first release sent as an amendment");
+  await page.getByTestId("releases").getByRole("button", { name: "Preview export" }).click();
+  const preview = page.getByTestId("export-preview");
+  await preview.waitFor();
+  check((await preview.innerText()).includes("has not been checked against a real reporting tool"), "unverified template not said");
+  check((await preview.innerText()).includes("nothing would be sent"), "problems not said");
   const two = page.locator('[data-snapshot="2"]');
   await two.getByLabel("Reason for release (recorded)").fill("Corrected the summary text");
   await two.getByRole("button", { name: "Release as an amendment of the current report" }).click();

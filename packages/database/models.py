@@ -1684,3 +1684,36 @@ class RetestEvidence(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ExportRecord(Base):
+    """Ledger of draft findings sent to an external reporting tool (0059)."""
+
+    __tablename__ = "export_records"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        UniqueConstraint(
+            "release_id", "finding_id", "project_ref", name="uq_export_record"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    release_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.report_releases.id")
+    )
+    finding_id: Mapped[UUID] = mapped_column(Uuid())
+    project_ref: Mapped[str] = mapped_column(String(128))
+    remote_id: Mapped[str | None] = mapped_column(String(128))
+    state: Mapped[str] = mapped_column(String(9))
+    payload_sha256: Mapped[str] = mapped_column(String(64))
+    remote_sha256: Mapped[str | None] = mapped_column(String(64))
+    detail: Mapped[str | None] = mapped_column(String(500))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

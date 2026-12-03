@@ -123,3 +123,12 @@ def list_releases(connection: Connection, engagement_id: UUID) -> list[ReleaseRe
         .order_by(ReportRelease.approved_at, ReportRelease.id)
     ).all()
     return [ReleaseRecord(*row) for row in rows]
+
+
+def get_release(connection: Connection, release_id: UUID) -> ReleaseRecord:
+    row = connection.execute(
+        select(*FIELDS).where(ReportRelease.id == release_id)
+    ).one_or_none()
+    if row is None:
+        raise ReleaseRefused("release_unavailable")
+    return ReleaseRecord(*row)

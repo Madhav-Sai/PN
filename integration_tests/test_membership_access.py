@@ -15,7 +15,7 @@ from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import pytest
 from alembic import command
@@ -2177,7 +2177,12 @@ def sandbox_runner(parser, data):
 
 @contextmanager
 def make_client(
-    organizations, artifact_store, runner, max_bytes=1024 * 1024, model_provider=None
+    organizations,
+    artifact_store,
+    runner,
+    max_bytes=1024 * 1024,
+    model_provider=None,
+    export_remote=None,
 ):
     advisories = load_advisories(
         Path(__file__).resolve().parents[1] / "fixtures/advisories/v1/advisories.json"
@@ -2200,6 +2205,7 @@ def make_client(
         parse_runner=runner,
         advisories=advisories,
         model_provider=model_provider,
+        export_remote=export_remote,
     )
     with TestClient(app, base_url=ORIGIN) as client:
         yield client
@@ -6774,7 +6780,9 @@ def clean_snapshot(organizations, engagement, revision, title):
         **CONTENT,
         "engagement": {**CONTENT["engagement"], "id": str(engagement)},
     }
-    content["findings"] = [{**CONTENT["findings"][1], "title": title}]
+    # One stable finding ID per engagement, so later snapshots describe the same one.
+    finding_id = str(uuid5(NAMESPACE_URL, f"pn-test-finding-{engagement}"))
+    content["findings"] = [{**CONTENT["findings"][1], "id": finding_id, "title": title}]
     text = canonical(content)
     snapshot_id = uuid4()
     with organizations.admin.begin() as connection:
@@ -6873,6 +6881,21 @@ def test_only_a_reviewer_releases_a_checked_snapshot_and_amendments_preserve_it(
     listed = upload_client.get(
         f"/v1/engagements/{engagement}/releases", headers=plain
     ).json()
+    # M6-15: a dry run of the release maps the snapshot's findings and sends nothing.
+    preview = upload_client.get(
+        f"/v1/report-releases/{original['id']}/export-preview", headers=plain
+    )
+    assert preview.status_code == 200, preview.text
+    shown = preview.json()
+    assert shown["template_verified_against"] is None
+    assert [f["payload"]["title"] for f in shown["findings"]] == ["Legacy TLS"]
+    assert shown["findings"][0]["payload"]["pn_finding_id"]
+    assert (
+        upload_client.get(
+            f"/v1/report-releases/{uuid4()}/export-preview", headers=plain
+        ).status_code
+        == 404
+    )
     assert [r["id"] for r in listed] == [original["id"], amended.json()["id"]]
     # The original release and its snapshot are untouched and cannot be changed.
     detail = upload_client.get(f"/v1/report-snapshots/{first}", headers=plain).json()
@@ -6916,6 +6939,92 @@ def test_only_a_reviewer_releases_a_checked_snapshot_and_amendments_preserve_it(
         ):
             with pytest.raises(IntegrityError), connection.begin_nested():
                 connection.execute(statement)
+
+
+# --- M6-15/16 draft export ------------------------------------------------------------
+
+
+def test_export_retries_never_duplicate_and_remote_edits_are_not_overwritten(
+    organizations, artifact_store, upload_client
+):
+    from packages.integrations.remote_reports import MemoryRemote
+
+    remote = MemoryRemote(lose_next_create=1)
+    with make_client(
+        organizations, artifact_store, sandbox_runner, 4096, export_remote=remote
+    ) as client:
+        engagement, _, headers = approved_scope(client, organizations, "export")
+        plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+        first, _ = clean_snapshot(organizations, engagement, 1, "Legacy TLS")
+        second, _ = clean_snapshot(organizations, engagement, 2, "Legacy TLS v2")
+        reason = {"reason": "Reviewed against the evidence and QA"}
+        with other_session(client, organizations, "reviewer") as reviewer:
+            release = client.post(
+                f"/v1/report-snapshots/{first}/releases", json=reason, headers=reviewer
+            ).json()
+            amendment = client.post(
+                f"/v1/report-snapshots/{second}/releases",
+                json={**reason, "amends_release_id": release["id"]},
+                headers=reviewer,
+            ).json()
+            assert (
+                client.post(
+                    f"/v1/report-releases/{release['id']}/exports",
+                    json={"project_ref": "p1"},
+                    headers=reviewer,
+                ).status_code
+                == 403
+            )
+
+        def send(release_id, project):
+            response = client.post(
+                f"/v1/report-releases/{release_id}/exports",
+                json={"project_ref": project},
+                headers=plain,
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        # The create's response is lost: the ledger says pending, nothing is assumed.
+        assert send(release["id"], "p1")["pending"] == 1
+        # The retry finds the copy by PN finding ID and adopts it: no duplicate.
+        assert send(release["id"], "p1")["unchanged"] == 1
+        assert send(release["id"], "p1")["unchanged"] == 1
+        assert len(remote.projects["p1"]) == 1
+        # An analyst edits the remote draft; the amendment does not overwrite it.
+        (remote_id,) = remote.projects["p1"]
+        remote.edit("p1", remote_id, summary="Analyst wording")
+        assert send(amendment["id"], "p1")["conflict"] == 1
+        assert remote.projects["p1"][remote_id].payload["summary"] == "Analyst wording"
+        # Untouched remote copies are updated by the amendment, still not duplicated.
+        assert send(release["id"], "p2")["created"] == 1
+        assert send(amendment["id"], "p2")["updated"] == 1
+        (copy_id,) = remote.projects["p2"]
+        assert remote.projects["p2"][copy_id].payload["title"] == "Legacy TLS v2"
+        # A remote record that disappeared is not recreated silently.
+        del remote.projects["p2"][copy_id]
+        assert send(amendment["id"], "p2")["manual"] == 1
+        assert remote.projects["p2"] == {}
+        records = client.get(
+            f"/v1/report-releases/{amendment['id']}/exports", headers=plain
+        ).json()
+        assert {(r["project_ref"], r["state"]) for r in records} == {
+            ("p1", "conflict"),
+            ("p2", "manual"),
+        }
+        assert remote.calls.count("create") == 2
+    # With no reporting tool configured, nothing is sent.
+    lead = {
+        k: v
+        for k, v in draft_session(upload_client, organizations, "lead").items()
+        if k != "Idempotency-Key"
+    }
+    unconfigured = upload_client.post(
+        f"/v1/report-releases/{release['id']}/exports",
+        json={"project_ref": "p1"},
+        headers=lead,
+    )
+    assert unconfigured.json()["detail"]["code"] == "export_target_unconfigured"
 
 
 # --- M6-17 retest lifecycle ---------------------------------------------------------

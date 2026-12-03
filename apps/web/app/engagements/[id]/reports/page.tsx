@@ -184,6 +184,45 @@ type Release = {
   approved_at: string;
 };
 
+type Preview = {
+  template: string;
+  template_verified_against: string | null;
+  exportable: boolean;
+  findings: { finding_id: string; payload: Record<string, unknown>; problems: string[] }[];
+};
+
+/** A dry run of what an export of this release would send. Sends nothing. */
+function ExportPreview({ release, org }: { release: Release; org: string }) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  return (
+    <div>
+      <button type="button" onClick={() => void api<Preview>(`/v1/report-releases/${release.id}/export-preview`, org).then(setPreview)}>
+        Preview export
+      </button>
+      {preview && (
+        <div data-testid="export-preview">
+          {preview.template_verified_against === null && (
+            <Notice kind="error">
+              The field template ({preview.template}) has not been checked against a real reporting tool yet.
+            </Notice>
+          )}
+          <p>
+            {preview.findings.length} finding(s);{" "}
+            {preview.exportable ? "all fields map." : "some fields have problems and nothing would be sent."}
+          </p>
+          <ul>
+            {preview.findings.map((f) => (
+              <li key={f.finding_id}>
+                {String(f.payload.title ?? f.finding_id)}: {f.problems.length ? f.problems.join("; ") : "ready"}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const RELEASE_REFUSALS: Record<string, string> = {
   qa_blocked: "The release checks found blockers. Fix them in a new snapshot first.",
   already_released: "This engagement already has a released report; release a newer snapshot as an amendment.",
@@ -315,6 +354,7 @@ export default function ReportsPage() {
               <li key={item.id} data-release={item.id}>
                 {item.amends_release_id ? "Amendment" : "Released"}: snapshot revision {revision ?? "?"},{" "}
                 <When value={item.approved_at} />. Reason: {item.reason}
+                <ExportPreview release={item} org={org.id} />
               </li>
             );
           })}

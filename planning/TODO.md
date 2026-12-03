@@ -444,10 +444,12 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-15 — Build draft export mapping and dry-run preview**
   - Dependency: M6-14
   - Acceptance: Disposable project validation or documented blocked status.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-16 — Implement export idempotency and reconciliation**
   - Dependency: M6-15
   - Acceptance: Retry cannot silently duplicate remote records.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-17 — Build retest lifecycle**
   - Dependency: M6-16

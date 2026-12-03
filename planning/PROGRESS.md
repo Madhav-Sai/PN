@@ -2352,3 +2352,30 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - `scripts/check.sh`: exit 0, 830 passed.
   - `scripts/check-db.sh -q`: 200 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
+
+## 2026-12-03 — M6-15 and M6-16 draft export: Verified, awaiting review (real SysReptor validation blocked on M6-14)
+- **M6-15:**
+  - `packages/domain/export_mapping.py` maps a release's snapshot to draft findings through a field template, which is JSON operator configuration.
+  - The default template is `fixtures/sysreptor/finding-fields.v1.json`, with `verified_against: null`. The field names are assumptions until checked against a deployment.
+  - Every template must carry `pn_finding_id` for reconciliation.
+  - Problems are reported per field: required value missing, too long, too many items.
+  - `GET /v1/report-releases/{id}/export-preview` is a dry run that sends nothing. Only a release can be previewed, and the snapshot hash is re-checked.
+  - The Reports page has "Preview export", which says when the template is unverified.
+- **M6-16, migration 0059 `export_records` ledger:** one row per release, finding and project; rows are never deleted. `packages/database/exports.py`:
+  - writes the ledger row before any remote call, and holds no transaction during remote calls;
+  - looks up a record by PN finding ID before creating, so a lost response is adopted, not duplicated;
+  - compares what the remote holds with what we last wrote, from any release's row: analyst edits become `conflict` and are never overwritten; untouched copies are `updated`; a vanished record becomes `manual` and is not recreated;
+  - leaves a remote error `pending`.
+- **Remote interface:** `packages/integrations/remote_reports.py` defines the interface. `MemoryRemote` is the stand-in, and can lose responses and take edits.
+- **API:** `POST /v1/report-releases/{id}/exports` (new `export_report` permission, lead; CSRF; refused when the mapping has problems).
+  - With no tool configured it returns 409 `export_target_unconfigured`, which is the case in this deployment.
+  - `GET` lists the ledger. Nothing is ever published remotely.
+- **Tests:**
+  - Unit: mapping, problems, a template without an ID is refused.
+  - Integration: a lost create, then retries adopt the copy (one remote record); an analyst edit becomes a conflict and the remote text is kept; an amendment updates an untouched copy; a vanished record becomes manual; reviewers get 403; an unconfigured target is refused.
+  - Mutations detected (3): no lookup, edits overwritten, vanished records recreated.
+- **Blocked:** a real SysReptor client and validation against a disposable project need M6-14 (owner).
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 833 passed.
+  - `scripts/check-db.sh -q`: 201 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.

@@ -33,6 +33,7 @@ from packages.database.imports import ParseRunner
 from packages.database.roles import restricted_engine
 from packages.domain.advisories import Advisory, load_advisories
 from packages.domain.methodology import load_catalog
+from packages.integrations.remote_reports import RemoteReports
 from packages.storage.objects import ObjectStore, artifact_store_from_environment
 from packages.storage.parse_jobs import spool_runner
 
@@ -50,6 +51,7 @@ def create_app(
     local_model: OllamaSettings | None = None,
     model_probe: Callable[[OllamaSettings], Health] = check_health,
     model_provider: Provider | None = None,
+    export_remote: RemoteReports | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="PN Sentinel",
@@ -112,6 +114,7 @@ def create_app(
                     oidc.settings.public_origin,
                     catalog,
                     ModelRouter(provider),
+                    export_remote=export_remote,
                 )
             )
             if artifact_store is not None:
