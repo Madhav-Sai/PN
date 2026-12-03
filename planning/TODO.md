@@ -428,10 +428,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M6-14
   - Acceptance: Disposable project validation or documented blocked status.
 
-- [ ] **M6-16 — Implement export idempotency and reconciliation**
+- [x] **M6-16 — Implement export idempotency and reconciliation**
   - Dependency: M6-15
   - Acceptance: Retry cannot silently duplicate remote records.
-  - Status: Changes requested in review; fixed, awaiting re-review
 
 - [x] **M6-17 — Build retest lifecycle**
   - Dependency: M6-16

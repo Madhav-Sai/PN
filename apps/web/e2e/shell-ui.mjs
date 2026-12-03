@@ -93,20 +93,16 @@ try {
   await page.goto(`${BASE}/engagements/${ENG}/findings`);
   await page.getByText("Choose an organization above to open this page.").waitFor();
 
-  // A session that ends mid-use: the next API call's 401 is shown as such.
+  // A session that ends mid-use: the next API call's 401 is shown as such. Let the
+  // page finish its own requests first, so the 401 comes from the click, not from a
+  // request already in flight (which would remove the navigation before the click).
   await page.goto(`${BASE}/engagements/${ENG}/findings?org=${LEAD_ORG}`);
   await page.getByRole("heading", { name: "Findings" }).waitFor();
+  await page.waitForLoadState("networkidle");
+  const coverageLink = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Coverage" });
+  await coverageLink.waitFor();
   signedIn = false;
-  // The navigation can re-render as the click lands; retry on a fresh lookup.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Coverage" })
-        .click({ timeout: 5000 });
-      break;
-    } catch (error) {
-      if (attempt === 2) throw error;
-    }
-  }
+  await coverageLink.click();
   await page.getByText("Your session has ended").waitFor();
   signedIn = true;
 

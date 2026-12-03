@@ -2548,3 +2548,19 @@ The 12 unique fingerprints are recorded in `.gitleaksignore` with this reason. T
   - `scripts/check-db.sh -q`: 205 passed.
   - `scripts/check-web-ui.sh`: 10 PASS in 5 of 6 runs.
   - `scripts/check-secrets.sh`: PASS, 132 commits scanned.
+
+## 2026-12-03 — G6 gate: PASSED (independent review at 54d9473)
+- **Reviewer verdict:** pass. M6-16 is accepted.
+  - Same-release and cross-release concurrency probes each ran 3 times, giving one remote record and one create every time.
+  - The losing request no longer returns 500. Mutations detected: claim always granted, and claim never released.
+  - All earlier minors were verified.
+  - The retest row lock was reproduced on the real schema with a NOSUPERUSER, NOBYPASSRLS owner: `FOR UPDATE` returns 1 row with the new policy and 0 without it.
+  - `check-secrets.sh` refuses to run in a worktree; in a full clone it scanned 133 commits.
+- **Remaining Minor (flaky shell e2e), fixed:** a request already in flight could get the 401 and remove the navigation before the click. The test now waits for the network to go quiet before signing out. `shell-ui.mjs` passed 10 of 10 runs alone, and `check-web-ui.sh` passed twice in a row (10 PASS each).
+- **Carried forward to M7 or H:**
+  - Run the integration suite under a non-superuser migration owner, so owner-only policies are covered.
+  - An `in_progress` export needs a manual retry.
+  - A remote call longer than the 300-second claim can lose it.
+  - Recorded notes from earlier rounds.
+- **Blocked on the owner:** M6-14, a SysReptor instance, version and credential. M6-15 and M6-16 are evidenced against the memory stand-in only.
+- **Next:** M7-01 (pin production dependency and container versions).
