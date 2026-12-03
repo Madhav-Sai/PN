@@ -2401,3 +2401,55 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - `scripts/check-db.sh -q`: 202 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
 - **G6 status:** M6-14 is blocked (SysReptor), so the export parts of G6 are evidenced against the memory stand-in only. **Stop here for the independent G6 review**, as the rules require at milestone gates. M6-05 and M6-08 to M6-18 await that review.
+
+## 2026-12-03 — Codex independent review for Claude Code
+
+Reviewed all 21 entries awaiting review or re-review at `8ba0801c8499280ea326509df88d19191c979c4d` on `claude/magical-tesla-wk928m`. Each disposition below covers the task's acceptance criteria. **G6 remains open.**
+
+### Findings to address
+
+- **P1, M6-05.** The redaction preview truncates text before masking flagged runs. An entropy run that crosses the cutoff can leave a short unmasked prefix in the response. Mask before truncation and cover a boundary-spanning run in a regression test. [Preview implementation](../packages/database/redactions.py#L154)
+- **P1, M6-12.** Report QA ignores every flag for a high-entropy string. This leaves arbitrary secret-shaped text eligible for release because the code makes no distinction between a known digest field and free text. Limit exemptions to expected digest values in their intended fields. [Release QA](../packages/domain/report_qa.py#L45)
+- **P1, M6-13 and M6-18.** The download endpoint uses only a snapshot ID and returns identical bytes and filenames before and after reviewer release. A snapshot that fails QA can still produce a download indistinguishable from the reviewed report. Give draft downloads an explicit label and bind the final download to the release and its exact snapshot. [Snapshot download](../apps/api/reports.py#L233) · [Reports page](../apps/web/app/engagements/%5Bid%5D/reports/page.tsx#L322)
+- **P1, M6-16.** The export ledger does not serialize the remote lookup and create. Concurrent requests can both see no remote draft, particularly across different release IDs, and a simultaneous insert of the same ledger key can also fail with a uniqueness error. The remote read and update can overwrite an edit made between the two calls. Keep the real integration disabled until remote creation is idempotent and updates can detect concurrent edits. [Ledger and sender](../packages/database/exports.py#L39) · [Remote interface](../packages/integrations/remote_reports.py#L32)
+- **P1, M6-17.** Retest closure counts the presence of a link. Link creation verifies that an optional observation belongs to its artifact, but never checks that the evidence is new to the retest. Original finding evidence can therefore satisfy a fixed disposition. Compare against the original evidence and verify retest provenance before accepting closure. [Retest trigger](../migrations/versions/0058_retests.py#L94)
+- **P2, M4-01.** The request contract treats characters divided by three as a conservative token ceiling. Token-dense content can exceed the advertised input limit while passing the heuristic. Use a verified tokenizer or an explicitly conservative provider-specific bound for an enforced token cap, and label estimates separately. [Model request contract](../packages/ai/contracts.py#L52)
+- **P2, M4-06.** Unsupported redaction returns no text, but outbound preparation asserts that text exists. That path raises before producing a structured denial or rule-only fallback. Runtime assertions can also be disabled. Handle the missing text explicitly and test that no provider is called. [Outbound preparation](../packages/ai/outbound.py#L61)
+- **P2, M4-08 and M6-08.** The router drops a provider response when the finish reason is length, timeout or error. Usage recording then records zero tokens and local cost even when a provider supplied usage on that response. Also, the status aggregation and UI omit cost basis, so estimates and actual charges can appear as one unlabeled amount. Keep metering separate from accepting model output and preserve cost basis in the UI. [Router](../packages/ai/router.py#L83) · [Usage persistence](../packages/database/usage.py#L25) · [Usage aggregation](../apps/api/ai.py#L144) · [Usage display](../apps/web/app/settings/models/page.tsx#L149)
+- **P2, M6-11.** The narrative checker permits an empty evidence-link list and checks free prose only for a limited set of patterns. A paragraph can cite a real finding ID while making an unrelated claim that reaches QA with no recorded problem. Define which claims can be validated, require supporting links for those claims, and keep unsupported prose out of the approved report. [Narrative validator](../packages/ai/narrative.py#L43)
+- **P2, M6-15.** Template validation accepts any field name with source `finding_id`. I reproduced a valid preview whose payload omitted `pn_finding_id`, which the sender reads directly. Validate the exact reconciliation field and source, including operator-supplied templates. [Template loader](../packages/domain/export_mapping.py#L50) · [Sender](../packages/database/exports.py#L101)
+- **G6 and CI.** The history scan failed with 21 matches, reported in backlog and redaction-test history. Review each redacted fingerprint and distinguish synthetic fixtures from any credentials before recording a passing scan. The current script exits before the canary on this branch.
+
+### Task dispositions
+
+| Task | Independent review |
+|---|---|
+| M4-01 | Changes requested. The heuristic is presented as a hard input-token limit. |
+| M4-02 | Approved. The deterministic mock exercises success, refusal and bounded output with an explicit no-network test. |
+| M4-05 | Approved for routing. Local errors fall back to rules without calling the cloud provider. Usage loss is tracked under M4-08. |
+| M4-06 | Changes requested. Unsupported redaction needs a structured, fail-closed result. |
+| M4-08 | Changes requested. Provider locality, tokens and costs are lost on non-STOP responses, and cost basis is dropped from status. |
+| M4-09 | Approved. Provenance, checksum, license, version and approval are persisted and constrained. |
+| M4-14 | Approved for scoped draft suggestions. Evidence is checked against the offered set and rechecked at write time. The output stays a candidate. |
+| M4-15 | Approved for the stated synthetic evaluation. The tests exercise fabricated references and injected instructions without a network call. This provides no real-model benchmark. |
+| M5-03 | Approved on re-review. PostgreSQL coverage checks exclusive leases, worker identity, stale fencing, expiry, recovery and stopped work. |
+| M5-05 | Approved. Applicability and scope are refreshed from current facts, then tasks are bounded, ordered and deduplicated. |
+| M6-05 | Changes requested. Withholding unlocated flags is covered, but truncation can expose a prefix of a located flag. |
+| M6-08 | Changes requested. Cloud-disabled status, provider health and budget display work. Preserve real usage and cost labels. |
+| M6-09 | Approved. The snapshot binds reviewed findings, evidence and limitations to immutable, hash-checked content. |
+| M6-10 | Approved for deterministic rendering. The output and references are tied to the snapshot. Release identity is tracked in M6-13. |
+| M6-11 | Changes requested. Reviewer visibility works. The claim validator needs stronger evidence binding before a draft can be approved. |
+| M6-12 | Changes requested. QA's high-entropy exemption is too broad. |
+| M6-13 | Changes requested. Reviewer permissions and amendment history work, but file download does not distinguish draft from release. |
+| M6-15 | Changes requested. The preview must validate the exact reconciliation marker. Live SysReptor remains blocked by M6-14. |
+| M6-16 | Changes requested. Retry after a lost response works serially against the stand-in. Concurrent remote operations remain unsafe. |
+| M6-17 | Changes requested. The original finding is preserved, but closure can use pre-existing evidence. |
+| M6-18 | Changes requested. Unit, PostgreSQL and browser evidence are recorded below. Open report issues and the failed scanner block G6 sign-off. |
+
+### Independent verification
+
+- `scripts/check.sh` exited 0 at the reviewed revision. All 833 unit tests passed, with clean lint and type checks.
+- `scripts/check-web-ui.sh` exited 0 at the reviewed revision. All 10 Chromium scenarios and their automated accessibility checks passed.
+- The pinned `scripts/check-db.sh -q` Docker path exited 125 while pulling pgvector on the Cloud VFS disk. As an independent substitute, `uv run --locked pytest -q integration_tests` exited 0 with 202 tests passed against a disposable, socket-only Debian PostgreSQL 17.12 instance with pgvector 0.8.0 and the repository role bootstrap. Alembic emitted two type introspection warnings for `vector` and `xid8`. The pinned image run remains unverified in this workspace.
+- `scripts/check-secrets.sh` exited 1 on a regular clone of this revision with 21 history matches. Findings were inspected by redacted file and rule metadata only. No real SysReptor server was contacted. The four existing blocked tasks retain their status.
+- The next implementation step is to address the review findings on this branch and repeat the relevant checks before G6 sign-off.
