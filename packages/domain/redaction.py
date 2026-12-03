@@ -84,18 +84,27 @@ IP_HOST = r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}(?:%\w{1,16})?\])"
 HOST_END = r"(?=[\s'\":/]|$)"
 # Tools whose command lines take user:password@<host name>. Without one on the line,
 # label:value@example.com is far more often an e-mail or package reference.
+# Any Python script counts (impacket ships dozens), as do impacket-* wrappers and the
+# common names without ".py"; a line without one is flagged instead (UNMASKED_TARGET).
 CREDENTIAL_TOOLS = (
-    r"(?i:impacket-\w+|\w+exec(?:\.py)?|secretsdump(?:\.py)?|getuserspns(?:\.py)?"
-    r"|getnpusers(?:\.py)?|gettgt(?:\.py)?|getst(?:\.py)?|lookupsid(?:\.py)?"
-    r"|mssqlclient(?:\.py)?|smbclient\.py|ticketer(?:\.py)?|rpcdump(?:\.py)?"
-    r"|samrdump(?:\.py)?|reg\.py|services\.py|addcomputer(?:\.py)?|dacledit(?:\.py)?"
-    r"|owneredit(?:\.py)?|rbcd(?:\.py)?|finddelegation(?:\.py)?|getadusers(?:\.py)?)"
+    r"(?i:[\w.-]{1,64}\.py|impacket-\w+|(?:ps|smb|wmi|dcom|at)exec|secretsdump"
+    r"|getuserspns|getnpusers|gettgt|getst|lookupsid|mssqlclient|ticketer|rpcdump"
+    r"|samrdump|addcomputer|dacledit|owneredit|rbcd|finddelegation|getadusers)"
 )
 # Field names Nmap scripts print as name:value with no space; not credentials.
+# Names that are also plausible account names (service, status, admin ...) are not
+# listed, so such lines are masked.
 NMAP_FIELDS = (
     r"host|hostname|server|location|date|domain|dns_\w+|netbios_\w+|fqdn|os|title"
     r"|product_version|target_name|computer_name|system_time|uri|url|path|port"
-    r"|protocol|service|version|type|status|method|realm|banner|ip|mac"
+    r"|protocol|version|ip|mac|commonname|workgroup|cve|receive|x-[\w-]+"
+)
+# user:value@host that no rule masked (no tool on the line, a wrapped command line).
+# E-mail style labels are left alone; anything else is flagged for a person.
+UNMASKED_TARGET = re.compile(
+    r"(?<![\w/.:@$-])(?!(?i:from|to|cc|bcc|reply-to|sender|e-?mail|mail|maintainer"
+    r"|author|contact|owner|mailto)\b)[A-Za-z_][\w.$-]{0,63}:(?!//)[^\s'\"\x00]{1,256}"
+    r"@(?!sha\d{1,3}:)[\w-]{1,63}(?:\.[\w-]{1,63}){0,8}(?=[\s'\":/]|$)"
 )
 
 # Order matters: whole blocks first, then specific formats, then generic assignments.
@@ -364,17 +373,21 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "authorization_header",
         re.compile(
-            r"(?im)\bx-(?:[\w-]{0,40}-)?(?:auth(?:orization)?|token|api-?key|(?<!cache-)key"
+            r"(?im)\bx-(?:[\w-]{0,40}-)?(?:auth(?:orization|entication)?|token|api-?key"
+            r"|(?<!cache-)(?<!ratelimit-)key"
             r"|secret|session(?:-?id)?|password|passwd|credentials?)"
-            r"[ \t]*:[ \t]*([^\s\"',;/][^\r\n\"']{0,4095})"
+            r"[ \t]*:[ \t]*([^\s\"',;][^\r\n\"']{0,4095})"
         ),
         1,
     ),
-    # A bare Bearer token in any case. A token has a digit or symbol; a word does not.
+    # A bare Bearer token in any case. A token has a digit, an inner symbol or mixed
+    # case (AbCd); a word, a hyphenated word or a word before a full stop does not.
     (
         "authorization_header",
         re.compile(
-            r"(?i)\bbearer[ \t]+(?=[A-Za-z]{0,4096}[0-9._~+/=-])([A-Za-z0-9._~+/=-]{8,4096})"
+            r"(?i:\bbearer)[ \t]+"
+            r"(?=[A-Za-z0-9._~+/=-]{0,4096}?(?:[0-9]|[._~+/=][A-Za-z0-9]|[a-z][A-Z]|[A-Z]{2}))"
+            r"([A-Za-z0-9._~+/=-]{7,4095}[A-Za-z0-9_~+/=-])"
         ),
         1,
     ),
@@ -868,6 +881,18 @@ def redact_text(text: str) -> Redaction:
         flagged_line = text.find("\n", match.start())
         flagged_line = len(text) if flagged_line == -1 else flagged_line
         record(Hit("unmasked_secret_keyword", lines.at(match.start()), Action.FLAGGED))
+
+    # user:value@host left unmasked (no tool context): flag it, once per line.
+    lines = lines_of(text)
+    flagged_line = -1
+    for match in UNMASKED_TARGET.finditer(text):
+        if match.start() <= flagged_line:
+            continue
+        flagged_line = text.find("\n", match.start())
+        flagged_line = len(text) if flagged_line == -1 else flagged_line
+        record(
+            Hit("unmasked_credential_shape", lines.at(match.start()), Action.FLAGGED)
+        )
 
     # A lone carriage return ends a line for the person reading the file but not for
     # the line-anchored rules above, which can then miss a value: ask for a review.

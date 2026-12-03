@@ -2022,3 +2022,40 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - **M6-05:** Changes requested.
   - **(Major)** The preview showed short flagged values while saying they were hidden.
   - Note: `restricted` classification does not narrow who may read the redacted preview.
+
+### Fixes after the re-review at 16dc202
+**M6-05 (Major): the preview no longer shows short flagged values.**
+- When a copy has flags, the preview runs the redactor again over the redacted text. The copy's own masks count as handled there.
+- Every line still flagged is replaced with `[line hidden: flagged for review]`, and long random runs are hidden as before. If that pass cannot run, nothing is shown.
+- The viewer now says: "Some lines hold values flagged for review; those lines are hidden here. A lead must check the redacted copy before it is shared."
+- `test_preview_hides_lines_with_short_flagged_values` checks that a reviewer sees an SNMP community string line and a `kennwort` line hidden, and the other lines intact. Mutation detected: no line hiding.
+- `restricted` classification still means a stronger warning on the original download, not a narrower audience for the redacted preview. Recorded for the owner.
+
+**M2-13 (sixth review):**
+- **Tool context:**
+  - Any `*.py` script now counts as tool context, as do `impacket-*` wrappers and the common names without `.py`.
+  - `noexec` no longer matches.
+- **New flag `unmasked_credential_shape`:** any `user:value@host` left unmasked is flagged instead of passing silently, for example on a wrapped command line. E-mail labels and Docker digests are excluded.
+- **Nmap:**
+  - `service:` and `Status:` accounts are masked.
+  - `commonName`, `Workgroup`, `CVE`, `receive` and `X-…` fields are left alone.
+- **Headers:**
+  - `X-Authentication` is masked.
+  - `X-RateLimit-Key` is excluded.
+  - `X-Access-Key: /…` is masked again: the `cache-` exclusion is now by name, and it is tested.
+- **Bearer:** mixed-case letter-only tokens are masked. Hyphenated or full-stop prose is not.
+- **Recorded, not fixed:**
+  - `|_ user:pw x` with a trailing bare word is still undecidable.
+  - `label:value@<IP>` is still masked, for example `mx:relay@10.0.0.7`. This over-masks and does not leak.
+- **Tests:** 285 unit tests. Mutations detected (6 of 6):
+  - `cache-` exclusion;
+  - `.py` tools;
+  - flag loop off;
+  - mixed-case Bearer;
+  - `noexec`;
+  - `service` treated as a field.
+
+**Commands.**
+- `scripts/check.sh`: exit 0, 810 passed.
+- `scripts/check-db.sh -q`: 193 passed.
+- `scripts/check-web-ui.sh`: 7 PASS.

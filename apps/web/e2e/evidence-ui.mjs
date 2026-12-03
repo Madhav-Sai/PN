@@ -214,7 +214,7 @@ try {
   // A restricted artifact says so before download.
   await page.goto(`${BASE}/artifacts/${FLAGGED}?org=${ORG}`);
   await page.getByTestId("preview").waitFor();
-  check(await page.getByText("Some values were flagged for review and are hidden.").isVisible(), "ambiguity not warned");
+  check(await page.getByText("Some lines hold values flagged for review; those lines are hidden here.", { exact: false }).isVisible(), "ambiguity not warned");
   await page.getByTestId("original").locator("summary").click();
   check(await page.getByText("This artifact is classified restricted.").isVisible(), "restricted not warned");
 

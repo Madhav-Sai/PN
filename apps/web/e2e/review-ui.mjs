@@ -118,7 +118,7 @@ try {
   check((await page.getByTestId("sha256").innerText()) === artifact.sha256, "artifact hash not shown");
   const preview = await page.getByTestId("preview").innerText();
   check(preview.includes("[REDACTED:github_token]"), "redacted preview not shown");
-  check(await page.getByText("Some values were flagged for review and are hidden.").isVisible(), "ambiguity warning missing");
+  check(await page.getByText("Some lines hold values flagged for review; those lines are hidden here.", { exact: false }).isVisible(), "ambiguity warning missing");
 
   await page.goto(`${BASE}/engagements/${ENG}/coverage?org=${ORG}`);
   check((await page.getByTestId("completion").innerText()) === "18.1%", "coverage not shown");

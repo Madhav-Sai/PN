@@ -140,7 +140,7 @@ export default function ArtifactPage() {
             {view.preview.report.flagged} flagged for review.
           </p>
           {view.preview.ambiguous && (
-            <Notice kind="error">Some values were flagged for review and are hidden.</Notice>
+            <Notice kind="error">Some lines hold values flagged for review; those lines are hidden here. A lead must check the redacted copy before it is shared.</Notice>
           )}
           <pre data-testid="preview" className="preview">
             {view.preview.content}

@@ -18,7 +18,14 @@ from packages.database.artifacts import (
 from packages.database.audit import Outcome, record_event
 from packages.database.models import Artifact, ArtifactDerivative
 from packages.domain.identity import ArtifactId, ArtifactSource, EngagementId, UserId
-from packages.domain.redaction import HIGH_ENTROPY, REDACTOR, VERSION, redact
+from packages.domain.redaction import (
+    HIGH_ENTROPY,
+    REDACTOR,
+    VERSION,
+    Action,
+    redact,
+    redact_text,
+)
 from packages.storage.objects import ObjectStore
 
 PREVIEW_CHARACTERS = 64 * 1024
@@ -101,6 +108,30 @@ class Preview:
     report: dict[str, Any]
 
 
+FLAGGED_LINE = "[line hidden: flagged for review]"
+
+
+def hide_flagged_lines(text: str) -> str:
+    """Hide every line of a redacted copy that still holds a flagged value.
+
+    The copy keeps flagged values for a lead to judge. A short one (a password after
+    a keyword, a community string) has no shape of its own, so the preview hides its
+    whole line: the redactor is run again over the copy, where its own masks count
+    as handled, and the lines it still flags are replaced. If that pass cannot run,
+    nothing is shown.
+    """
+    again = redact_text(text)
+    if again.text is None:
+        return FLAGGED_LINE
+    flagged = {hit.line for hit in again.hits if hit.action is Action.FLAGGED}
+    lines = text.split("\n")
+    for number in flagged:
+        if 1 <= number <= len(lines):
+            lines[number - 1] = FLAGGED_LINE
+    # Long random runs are hidden wherever they are; brackets keep masks out of them.
+    return HIGH_ENTROPY.sub("[FLAGGED:review]", "\n".join(lines))
+
+
 def restricted_preview(
     connection: Connection, store: ObjectStore, artifact_id: ArtifactId
 ) -> Preview | None:
@@ -114,13 +145,14 @@ def restricted_preview(
         return None
     _, data = read_artifact(connection, store, existing.derived_artifact_id)
     text = data.decode("utf-8")
-    if existing.details.get("flagged"):
-        # A mask ([REDACTED:kind]) is never part of such a run: brackets break it.
-        text = HIGH_ENTROPY.sub("[FLAGGED:review]", text)
+    truncated = len(text) > PREVIEW_CHARACTERS
+    text = text[:PREVIEW_CHARACTERS]
+    if existing.details.get("flagged") or existing.details.get("ambiguous"):
+        text = hide_flagged_lines(text)
     return Preview(
         existing.derived_artifact_id,
-        text[:PREVIEW_CHARACTERS],
-        len(text) > PREVIEW_CHARACTERS,
+        text,
+        truncated,
         bool(existing.details.get("ambiguous")),
         existing.details,
     )

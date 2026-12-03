@@ -3326,7 +3326,11 @@ def test_redaction_masks_known_secrets_flags_ambiguity_and_keeps_original(
     for secret in (AWS, GITHUB, KEY_BODY, BEARER, RANDOM):
         assert secret not in preview.text
     assert "Observed on 192.0.2.10:443" in content
-    assert "[REDACTED:private_key]" in content and "[FLAGGED:review]" in content
+    # The flagged random blob's whole line is hidden in the preview.
+    assert "[REDACTED:private_key]" in content
+    assert (
+        "[line hidden: flagged for review]" in content and "unknown blob" not in content
+    )
     assert preview.json()["ambiguous"] is True and preview.json()["truncated"] is False
 
     with as_member(organizations, "lead") as (connection, _):
@@ -6140,6 +6144,40 @@ def test_r3_reviewers_inspect_redacted_sources_but_cannot_download(
             ).status_code
             == 403
         )
+
+
+def test_preview_hides_lines_with_short_flagged_values(
+    upload_client, organizations, artifact_store
+):
+    """A short value after a secret keyword has no shape to mask; its line is hidden."""
+    engagement, _, headers = approved_scope(upload_client, organizations, "flag-lines")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    community = "Sum" + "mer24!"
+    note = "\n".join(
+        [
+            f"SNMP community string: {community}",
+            "Observed on 192.0.2.10",
+            "kennwort geheim" + "123",
+            "Banner: OpenSSH 9.6",
+        ]
+    )
+    created = upload_client.post(
+        f"/v1/engagements/{engagement}/notes", json={"text": note}, headers=plain
+    ).json()
+    route = f"/v1/artifacts/{created['id']}"
+    report = upload_client.post(route + "/redactions", headers=plain).json()["report"]
+    assert report["flagged"] >= 2 and report["ambiguous"] is True
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        preview = upload_client.get(route + "/preview", headers=reviewer)
+    assert preview.status_code == 200
+    lines = preview.json()["content"].split("\n")
+    assert lines == [
+        "[line hidden: flagged for review]",
+        "Observed on 192.0.2.10",
+        "[line hidden: flagged for review]",
+        "Banner: OpenSSH 9.6",
+    ]
+    assert community not in preview.text and "geheim" not in preview.text
 
 
 # --- M4-08 usage and pricing metadata ------------------------------------------------

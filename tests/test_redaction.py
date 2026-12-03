@@ -750,3 +750,71 @@ def test_custom_credential_headers_are_masked_by_their_own_rule():
 )
 def test_fifth_review_ordinary_lines_are_not_masked(line):
     assert "[REDACTED" not in redact_text(line + "\n").text, line
+
+
+# --- Sixth review (M2-13) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line, secret",
+    [
+        # Any Python script is tool context: impacket ships dozens of them.
+        (f"goldenPac.py admin:{PASSWORD}@dc01.corp.example", PASSWORD),
+        (f"ntlmrelayx.py admin:{PASSWORD}@dc01.corp.example", PASSWORD),
+        (f"net.py admin:{PASSWORD}@dc01.corp.example user list", PASSWORD),
+        (f"changepasswd.py admin:{PASSWORD}@dc01.corp.example", PASSWORD),
+        # Account names that are also words Nmap prints.
+        (f"|_    service:{PASSWORD}", PASSWORD),
+        (f"|     Status:{PASSWORD}", PASSWORD),
+        (f"X-Authentication: {PASSWORD}", PASSWORD),
+        (f"X-Access-Key: /{PASSWORD}", PASSWORD),
+        ("Bearer " + "AbCdEf" + "GhIjKlMnOp", "AbCdEfGhIjKlMnOp"),
+    ],
+)
+def test_sixth_review_credential_forms_are_masked(line, secret):
+    result = redact_text(line + "\n")
+    assert secret not in result.text, result.text
+    assert any(hit.action is Action.MASKED for hit in result.hits)
+
+
+def test_an_unmasked_user_value_at_host_is_flagged():
+    """A wrapped command line has no tool on the value's line: flag, never pass."""
+    text = f"python3 /opt/impacket/examples/psexec.py \\\n  admin:{PASSWORD}@dc01.corp.example\n"
+    result = redact_text(text)
+    assert [(hit.kind, hit.line) for hit in result.hits] == [
+        ("unmasked_credential_shape", 2)
+    ]
+    assert result.ambiguous
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "X-Cache-Key: /static/app.js",
+        "X-RateLimit-Key: ip",
+        "X-Session-Timeout: 3600",
+        "tmpfs on /run type tmpfs (rw,nosuid,noexec) owner:ops@example.com",
+        "Clients send bearer authentication.",
+        "The bearer bond-holder receives payment",
+        "image:app@sha256:" + "ab" * 8,
+        "email:alice@example.com",
+        "|   commonName:example.com",
+        "|   Workgroup:WORKGROUP",
+        "|     X-Powered-By:PHP/8.2",
+        "|     CVE:CVE-2021-44228",
+    ],
+)
+def test_sixth_review_ordinary_lines_are_neither_masked_nor_flagged(line):
+    result = redact_text(line + "\n")
+    assert result.text == line + "\n", result.text
+    assert not result.hits, result.hits
+
+
+@pytest.mark.parametrize("unit", [" a:b@c.d ", "x:y@", " u:" + "v" * 200 + "@h "])
+def test_the_credential_shape_flag_is_fast(unit):
+    import time
+
+    hostile = unit * (1024 * 1024 // len(unit))
+    started = time.monotonic()
+    redact_text(hostile)
+    assert time.monotonic() - started < 6, unit
