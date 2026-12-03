@@ -2957,7 +2957,9 @@ def test_services_and_relationships_are_tamper_resistant(
 # --- M2-11 scope quarantine --------------------------------------------------
 
 
-def engagement_with_scope(client, headers, key, targets, exclusions=()):
+def engagement_with_scope(
+    client, headers, key, targets, exclusions=(), reference="SYNTHETIC-FIXTURE-ONLY"
+):
     created = client.post(
         "/v1/engagements",
         json={"name": f"Synthetic {key}"},
@@ -2971,7 +2973,7 @@ def engagement_with_scope(client, headers, key, targets, exclusions=()):
         revision = client.post(
             route + "/scope-revisions",
             json={
-                "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
+                "authorization_reference": reference,
                 "emergency_contact": "Synthetic lead",
                 "starts_at": iso(now - timedelta(hours=1)),
                 "expires_at": iso(now + timedelta(days=1)),
@@ -4260,10 +4262,10 @@ def test_g2_golden_fixtures_end_to_end(upload_client, organizations, artifact_st
 # --- M3-03 methodology check status rules ------------------------------------
 
 
-def checks_engagement(client, organizations, key):
+def checks_engagement(client, organizations, key, **scope):
     headers = draft_session(client, organizations, "lead")
     engagement, revise = engagement_with_scope(
-        client, headers, key, SCOPE_TARGETS, SCOPE_EXCLUSIONS
+        client, headers, key, SCOPE_TARGETS, SCOPE_EXCLUSIONS, **scope
     )
     assert decide(client, headers, revise(1), "approval").status_code == 200
     xml = uploaded(client, headers, engagement, NMAP_FIXTURE, "application/xml")
@@ -4536,8 +4538,8 @@ def test_m3_04_coverage_endpoint_counts_only_assessed_checks(
 # --- M3-05/M3-06 findings: tenant-scoped, never directly confirmed -----------
 
 
-def finding_setup(client, organizations, key):
-    engagement, plain = checks_engagement(client, organizations, key)
+def finding_setup(client, organizations, key, **scope):
+    engagement, plain = checks_engagement(client, organizations, key, **scope)
     items = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()[
         "items"
     ]
@@ -7153,6 +7155,97 @@ def test_retests_link_new_evidence_and_never_change_the_finding(
             upload_client.get(finding_route + "/retests", headers=analyst).status_code
             == 403
         )
+
+
+# --- G6 gate: synthetic import to reviewed report, and retest ----------------------
+
+
+def test_g6_import_to_reviewed_report_and_retest(
+    upload_client, organizations, artifact_store
+):
+    """The whole review path on synthetic evidence, through the API only."""
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "g6", reference="SOW-G6-0001"
+    )
+    finding = upload_client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    scored = upload_client.post(
+        f"/v1/findings/{finding['id']}/cvss",
+        json={
+            "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "rationale": "Network reachable; downgrade needs an on-path attacker",
+            "revision": finding["revision"],
+        },
+        headers=plain,
+    ).json()
+    assert (
+        review(
+            upload_client,
+            organizations,
+            scored,
+            "confirm",
+            "Configuration export and scan agree",
+            scored["revision"],
+        ).status_code
+        == 200
+    )
+    snapshot = upload_client.post(
+        f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+    ).json()
+    report = upload_client.get(
+        f"/v1/report-snapshots/{snapshot['id']}/exports/report.md", headers=plain
+    )
+    assert finding["title"] in report.text and "5.9 (medium)" in report.text
+    qa = upload_client.get(
+        f"/v1/report-snapshots/{snapshot['id']}/qa", headers=plain
+    ).json()
+    assert qa["passed"], qa["blockers"]
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        released = upload_client.post(
+            f"/v1/report-snapshots/{snapshot['id']}/releases",
+            json={"reason": "Reviewed findings, evidence and checks"},
+            headers=reviewer,
+        )
+        assert released.status_code == 201, released.text
+    preview = upload_client.get(
+        f"/v1/report-releases/{released.json()['id']}/export-preview", headers=plain
+    ).json()
+    assert preview["exportable"], preview["findings"]
+
+    # Retest: new evidence, an independent decision, the finding unchanged.
+    retest = upload_client.post(
+        f"/v1/findings/{finding['id']}/retests", json={}, headers=plain
+    ).json()["id"]
+    assert (
+        upload_client.post(
+            f"/v1/retests/{retest}/evidence",
+            json={
+                "artifact_id": observation["artifact_id"],
+                "observation_id": observation["id"],
+                "locator": "/observations/0",
+                "relation": "shows_present",
+            },
+            headers=plain,
+        ).status_code
+        == 201
+    )
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        closed = upload_client.post(
+            f"/v1/retests/{retest}/decision",
+            json={"disposition": "still_open", "reason": "Legacy TLS still accepted"},
+            headers=reviewer,
+        )
+        assert closed.status_code == 200, closed.text
+    after = upload_client.get(f"/v1/findings/{finding['id']}", headers=plain).json()
+    assert after["status"] == "confirmed"
+    # The released snapshot is exactly what was reviewed, unchanged.
+    stored = upload_client.get(
+        f"/v1/report-snapshots/{snapshot['id']}", headers=plain
+    ).json()
+    assert stored["content_sha256"] == snapshot["content_sha256"]
 
 
 # --- M4-09 curated knowledge documents -----------------------------------------------

@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -89,6 +90,7 @@ try {
   await page.getByRole("heading", { name: "Waiting for a decision (3)" }).waitFor();
   check(await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Approvals" }).isVisible(),
     "reviewer lacks the Approvals link");
+  for (const problem of await audit(page, "approvals")) failures.push(problem);
   const a1 = page.locator('[data-approval="a1"]');
   const text = await a1.innerText();
   for (const needed of ["Gateway review", "3 (approved)", "192.0.2.0/28", "192.0.2.9", "SOW-2026-17", HASH,

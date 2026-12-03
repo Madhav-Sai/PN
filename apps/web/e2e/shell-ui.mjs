@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -112,6 +113,7 @@ try {
 
   // Keyboard: the first Tab reaches the skip link, which moves focus to the content.
   await page.goto(`${BASE}/?org=${LEAD_ORG}`);
+  for (const problem of await audit(page, "overview")) failures.push(problem);
   await page.getByRole("heading", { name: "Acme Assessments" }).waitFor();
   await page.keyboard.press("Tab");
   check(await page.evaluate(() => document.activeElement?.textContent === "Skip to content"),

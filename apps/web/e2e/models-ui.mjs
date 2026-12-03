@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -74,6 +75,7 @@ try {
   await page.getByRole("heading", { name: "Models and budget" }).waitFor();
   check(await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Models and budget" }).isVisible(),
     "nav item missing");
+  for (const problem of await audit(page, "models")) failures.push(problem);
   check((await page.getByTestId("mode").getAttribute("data-mode")) === "model", "mode not shown");
   // Cloud is off, said in words, and nothing on the page can turn it on.
   check((await page.getByTestId("cloud").innerText()).startsWith("Disabled."), "cloud not shown as disabled");

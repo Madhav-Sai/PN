@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -108,6 +109,7 @@ try {
   await page.goto(`${BASE}/runs/${RUN}?org=${ORG}`);
   await page.getByRole("heading", { name: "Run: generate" }).waitFor();
   await page.getByTestId("blocked-none").waitFor();
+  for (const problem of await audit(page, "run")) failures.push(problem);
   const activity = page.getByTestId("activity").locator("li");
   await activity.first().waitFor();
   check((await activity.count()) === 3, `initial events: ${await activity.count()}`);

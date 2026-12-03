@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -129,6 +130,7 @@ try {
   await page.getByRole("heading", { name: "Engagements" }).waitFor();
   const active = page.locator(`tr[data-engagement="${ACTIVE}"] [data-scope]`);
   const draft = page.locator(`tr[data-engagement="${DRAFT}"] [data-scope]`);
+  for (const problem of await audit(page, "dashboard")) failures.push(problem);
   check((await active.getAttribute("data-scope")) === "active", "active scope not marked");
   check((await active.innerText()).startsWith("Authorized: revision 1"), "active scope wording");
   check((await draft.getAttribute("data-scope")) === "draft", "draft scope not marked");

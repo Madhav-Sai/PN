@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -74,6 +75,7 @@ try {
   let page = await newPage();
   await page.goto(`${BASE}/engagements/${ENG}/coverage?org=${ORG}`);
   await page.getByRole("heading", { name: "Matrix" }).waitFor();
+  for (const problem of await audit(page, "coverage")) failures.push(problem);
   // The headline numbers are the server's, unchanged.
   check((await page.getByTestId("completion").innerText()) === "66.6%", "completion not the server's");
   check((await page.getByTestId("assessed").innerText()) === "2 of 3", "assessed count wrong");

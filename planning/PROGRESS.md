@@ -2379,3 +2379,25 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - `scripts/check.sh`: exit 0, 833 passed.
   - `scripts/check-db.sh -q`: 201 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
+
+## 2026-12-03 — M6-18 G6 gate evidence: Verified, awaiting independent gate review
+- **Demo:** `test_g6_import_to_reviewed_report_and_retest` runs the whole review path on synthetic evidence, through the API only:
+  1. approved scope with a real-style authorization reference;
+  2. Nmap import;
+  3. finding drafted and scored with a rationale;
+  4. independent reviewer confirmation;
+  5. snapshot, then `report.md` with the finding and "5.9 (medium)";
+  6. QA passes;
+  7. reviewer release;
+  8. export dry run is exportable;
+  9. retest with new evidence, closed "still open" by the reviewer;
+  10. the finding stays confirmed and the released snapshot is unchanged.
+- **Accessibility:** `e2e/a11y.mjs` runs an axe-core 4.10.2 WCAG 2.1 A/AA audit (pinned dev dependency) at the main state of all 10 browser scenarios: shell, dashboard, finding review, run, approvals, evidence, severity, coverage, models and reports. Serious or critical violations fail the check; there are none.
+  - The audit was verified against a page with planted violations; it found the missing button name, title, image alt and label.
+  - Keyboard, skip-link and phone-width checks remain in the scenarios.
+  - Automated rules cover only part of WCAG. A manual screen-reader pass is recommended at the P gate.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 833 passed.
+  - `scripts/check-db.sh -q`: 202 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.
+- **G6 status:** M6-14 is blocked (SysReptor), so the export parts of G6 are evidenced against the memory stand-in only. **Stop here for the independent G6 review**, as the rules require at milestone gates. M6-05 and M6-08 to M6-18 await that review.

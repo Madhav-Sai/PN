@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -144,6 +145,7 @@ try {
   let page = await newPage();
   await page.goto(`${BASE}/engagements/${ENG}/evidence?org=${ORG}`);
   await page.getByRole("heading", { name: "Evidence", exact: true }).waitFor();
+  for (const problem of await audit(page, "evidence")) failures.push(problem);
   const status = (id) => page.locator(`tr[data-artifact="${id}"] [data-redaction]`);
   check((await status(HIDDEN).getAttribute("data-redaction")) === "none", "unredacted not marked");
   check((await status(HIDDEN).innerText()).includes("content hidden"), "unredacted wording");

@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const PORT = 3990;
@@ -95,6 +96,7 @@ try {
   check(await page.getByTestId("no-release").isVisible(), "no-release state");
   check((await page.getByRole("button", { name: /Release this snapshot/ }).count()) === 0, "lead can release");
   check(await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reports" }).isVisible(), "nav");
+  for (const problem of await audit(page, "reports")) failures.push(problem);
   await page.getByRole("button", { name: "Take snapshot now" }).click();
   await page.getByText("Snapshot revision 2 taken.").waitFor();
   check((await page.locator("[data-snapshot]").first().getAttribute("data-snapshot")) === "2", "newest not first");

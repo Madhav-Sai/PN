@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -153,6 +154,7 @@ try {
   let page = await newPage();
   await page.goto(`${BASE}/findings/${SCORED}?org=${ORG}`);
   await page.getByRole("heading", { name: "Severity" }).waitFor();
+  for (const problem of await audit(page, "severity")) failures.push(problem);
   const score = await page.getByTestId("score").innerText();
   check(score.includes("5.9 (medium)") && score.includes("pn-cvss31-1"), `score line: ${score}`);
   const metrics = await page.getByTestId("metrics").innerText();

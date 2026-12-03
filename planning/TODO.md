@@ -459,6 +459,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-18 — Run UI accessibility and E2E gate G6**
   - Dependency: M6-17
   - Acceptance: Synthetic import-to-reviewed-report demo and retest pass.
+  - Status: Verified, awaiting review
 
 ## M7
 

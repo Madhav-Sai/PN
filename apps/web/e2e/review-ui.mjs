@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
+import { audit } from "./a11y.mjs";
 
 // Playwright is provided by the environment (or CI) rather than this package's lockfile.
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -106,6 +107,7 @@ try {
   check((await page.locator("tr[data-relation=contradicts]").count()) === 1, "contradiction row missing");
   const history = await page.getByTestId("history").innerText();
   check(/r1: candidate[\s\S]*r2: confirmed[\s\S]*Configuration export reviewed[\s\S]*r3: candidate/.test(history), `status history wrong: ${history}`);
+  for (const problem of await audit(page, "finding")) failures.push(problem);
   check((await page.getByText("5.9 (medium)").count()) === 1, "CVSS not shown");
 
   await page.getByLabel("Decision").selectOption("confirm");
