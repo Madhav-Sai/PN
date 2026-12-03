@@ -2564,3 +2564,13 @@ The 12 unique fingerprints are recorded in `.gitleaksignore` with this reason. T
   - Recorded notes from earlier rounds.
 - **Blocked on the owner:** M6-14, a SysReptor instance, version and credential. M6-15 and M6-16 are evidenced against the memory stand-in only.
 - **Next:** M7-01 (pin production dependency and container versions).
+
+## 2026-12-03 — M7-01 pin dependencies, SBOM, licenses, vulnerabilities: Verified, awaiting review
+- **SBOMs:** CycloneDX runtime SBOMs for Python (58 components) and web (22) in `docs/release/sbom/`.
+- **Check script:** `scripts/check-supply-chain.sh` fails if the SBOMs drift from the lockfiles, and runs pip-audit 2.7.3 and `npm audit`. It passes, with 0 known vulnerabilities in either.
+- **License inventory:** in `docs/release/licenses.json`. LGPL (psycopg, libvips), MPL (certifi, orjson) and CC-BY (caniuse-lite) need owner or legal confirmation. No GPL or AGPL component.
+- **Container images:** scanned with grype v0.87.0.
+  - python:3.12.14 has 1 High, fixed only on 3.13 and later: owner decision before pilot.
+  - The pgvector image's Critical and High fixable findings are all in `gosu`'s Go standard library: accepted risk, with the reasons in DEPENDENCIES.md. The digest is already the newest published.
+  - node: 3 Medium, none fixable.
+- **Owner decisions needed:** license confirmation, and whether to move to Python 3.13.

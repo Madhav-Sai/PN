@@ -445,6 +445,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-01 — Pin production dependency and container versions**
   - Dependency: M6-18
   - Acceptance: SBOM, licenses and known vulnerabilities reviewed.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-02 — Harden Compose services and private networks**
   - Dependency: M7-01
