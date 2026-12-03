@@ -2648,3 +2648,33 @@ Screenshots from the running stack are in `docs/release/screenshots/`.
 - the real identity provider and its CA;
 - real TLS certificates;
 - approval to deploy.
+
+## 2026-12-03 — M8-01 Nessus and Greenbone import adapters (Verified, awaiting review)
+**Why now:** M8-01 formally follows M7-13, but the M7-04 chain waits on the owner's staging host. The adapters touch no M7 code, so they were taken ahead.
+
+**What was built:**
+- `nessus_v2` adapter for `.nessus` (NessusClientData_v2) exports.
+- `greenbone_xml` adapter for GVM report XML, as downloaded or as a raw GMP response.
+- Both run on a shared hardened reader, `apps/parser/safe_xml.py`:
+  - any DOCTYPE is refused;
+  - depth, element count, attribute length and per-element text are bounded.
+- Each scanner result becomes one observation. Its plugin or NVT identity, scanner severity, CVSS, CVEs and QoD are kept as attributes; this is evidence, not a finding.
+- Host-level results go on `ip/0`.
+- Plugin output, descriptions, solutions and NVT tags are never read. Canary strings in the fixtures prove this.
+- Completeness:
+  - Nessus is complete only when every host has an end time.
+  - Greenbone is complete only when the status is `Done`.
+
+**Fixtures and docs:**
+- Synthetic, versioned fixtures in `fixtures/nessus/v1` and `fixtures/greenbone/v1` (README, SHA256SUMS, expected.json).
+- `docs/integrations/scanner-reports.md`.
+
+**Tests:**
+- `tests/test_scanner_report_parsers.py`: determinism, canaries, malformed input, hostile XML, bounds, completeness, sibling elements.
+- Integration: provenance, scope classification with the approved scope unchanged, re-import reusing assets, incomplete import, wrong format refused.
+
+**Commands:**
+- `scripts/check.sh`: exit 0.
+- `scripts/check-db.sh -q`: 208 passed.
+
+**Limitation:** neither adapter has been checked against a real Nessus or Greenbone export.

@@ -1,0 +1,21 @@
+{
+  "format": "nessus-v2",
+  "scanner_version": null,
+  "started_at": "2026-01-15T10:00:01Z",
+  "complete": true,
+  "hosts": [
+    {"address": "192.0.2.10", "hostnames": ["gateway.example.test"], "mac": "00:00:5e:00:53:01", "observed_at": "2026-01-15T10:00:01Z"},
+    {"address": "192.0.2.11", "hostnames": [], "mac": null, "observed_at": "2026-01-15T10:00:02Z"},
+    {"address": "198.51.100.20", "hostnames": [], "mac": null, "observed_at": "2026-01-15T10:00:03Z"},
+    {"address": "2001:db8::20", "hostnames": [], "mac": null, "observed_at": "2026-01-15T10:00:04Z"}
+  ],
+  "observations": [
+    {"observation_id": "192.0.2.10-ip-0-19506", "state": null, "scanner_severity": "info", "cves": []},
+    {"observation_id": "192.0.2.10-tcp-22-10267", "state": "open", "scanner_severity": "info", "cves": []},
+    {"observation_id": "192.0.2.10-tcp-443-900001", "state": "open", "scanner_severity": "medium", "cves": ["CVE-2026-0001", "CVE-2026-0002"]},
+    {"observation_id": "192.0.2.10-udp-161-900002", "state": "open", "scanner_severity": "high", "cves": []},
+    {"observation_id": "192.0.2.11-tcp-80-10107", "state": "open", "scanner_severity": "info", "cves": []},
+    {"observation_id": "198.51.100.20-tcp-80-900003", "state": "open", "scanner_severity": "critical", "cves": []},
+    {"observation_id": "2001:db8::20-tcp-443-900004", "state": "open", "scanner_severity": "low", "cves": []}
+  ]
+}

@@ -502,6 +502,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M8-01 — Add Nessus and Greenbone import adapters**
   - Dependency: M7-13
   - Acceptance: Versioned sanitized fixtures, provenance and scope tests.
+  - Status: Verified, awaiting review
 
 - [ ] **M8-02 — Add Burp/ZAP export adapters**
   - Dependency: M8-01

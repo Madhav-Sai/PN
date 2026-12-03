@@ -1,0 +1,19 @@
+{
+  "format": "greenbone-xml",
+  "scanner_version": "22.4",
+  "started_at": "2026-01-15T10:00:00Z",
+  "complete": true,
+  "hosts": [
+    {"address": "192.0.2.10", "hostnames": ["gateway.example.test", "gw.example.test"], "mac": "00:00:5e:00:53:01", "observed_at": "2026-01-15T10:00:01Z"},
+    {"address": "192.0.2.11", "hostnames": [], "mac": null, "observed_at": "2026-01-15T10:00:02Z"},
+    {"address": "198.51.100.20", "hostnames": [], "mac": null, "observed_at": "2026-01-15T10:00:03Z"},
+    {"address": "2001:db8::20", "hostnames": [], "mac": null, "observed_at": "2026-01-15T10:00:04Z"}
+  ],
+  "observations": [
+    {"observation_id": "192.0.2.10-ip-0-1.3.6.1.4.1.25623.1.0.105937", "state": null, "scanner_severity": "log", "cves": []},
+    {"observation_id": "192.0.2.10-tcp-22-1.3.6.1.4.1.25623.1.0.900005", "state": "open", "scanner_severity": "medium", "cves": []},
+    {"observation_id": "192.0.2.10-tcp-443-1.3.6.1.4.1.25623.1.0.900001", "state": "open", "scanner_severity": "medium", "cves": ["CVE-2026-0001"]},
+    {"observation_id": "198.51.100.20-tcp-80-1.3.6.1.4.1.25623.1.0.900003", "state": "open", "scanner_severity": "high", "cves": []},
+    {"observation_id": "2001:db8::20-tcp-443-1.3.6.1.4.1.25623.1.0.900004", "state": "open", "scanner_severity": "low", "cves": []}
+  ]
+}

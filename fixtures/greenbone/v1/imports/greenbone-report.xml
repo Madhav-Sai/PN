@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic Greenbone report XML for regression tests. Documentation addresses only. -->
+<report id="00000000-0000-4000-8000-000000000001" format_id="a994b278-1f62-11e1-96ac-406186ea4fc5" extension="xml" content_type="text/xml">
+<owner><name>synthetic</name></owner>
+<name>2026-01-15T10:00:00Z</name>
+<report id="00000000-0000-4000-8000-000000000001">
+<gmp><version>22.4</version></gmp>
+<scan_run_status>Done</scan_run_status>
+<task id="00000000-0000-4000-8000-000000000002"><name>Synthetic fixture task</name></task>
+<scan_start>2026-01-15T10:00:00Z</scan_start>
+<results start="1" max="100">
+<result id="00000000-0000-4000-8000-000000000101">
+<name>Synthetic TLS Weak Protocol Enabled</name>
+<host>192.0.2.10<asset asset_id="00000000-0000-4000-8000-000000000201"/><hostname>gateway.example.test</hostname></host>
+<port>443/tcp</port>
+<nvt oid="1.3.6.1.4.1.25623.1.0.900001">
+<type>nvt</type><name>Synthetic TLS Weak Protocol Enabled</name><family>SSL and TLS</family>
+<cvss_base>5.3</cvss_base>
+<tags>summary=CANARY-GREENBONE-NVT-TAGS-NOT-READ</tags>
+<refs><ref type="cve" id="CVE-2026-0001"/><ref type="url" id="https://example.test/advisory"/></refs>
+</nvt>
+<threat>Medium</threat>
+<severity>5.3</severity>
+<qod><value>98</value><type>remote_banner</type></qod>
+<description>CANARY-GREENBONE-DESCRIPTION-NOT-READ</description>
+</result>
+<result id="00000000-0000-4000-8000-000000000102">
+<name>OS Detection Consolidation and Reporting</name>
+<host>192.0.2.10<asset asset_id="00000000-0000-4000-8000-000000000201"/><hostname>gateway.example.test</hostname></host>
+<port>general/tcp</port>
+<nvt oid="1.3.6.1.4.1.25623.1.0.105937"><type>nvt</type><name>OS Detection Consolidation and Reporting</name><family>Product detection</family><cvss_base>0.0</cvss_base></nvt>
+<threat>Log</threat>
+<severity>0.0</severity>
+<qod><value>80</value></qod>
+<description>CANARY-GREENBONE-DESCRIPTION-NOT-READ</description>
+</result>
+<result id="00000000-0000-4000-8000-000000000103">
+<name>Synthetic SSH Weak Key Exchange</name>
+<host>192.0.2.10<asset asset_id="00000000-0000-4000-8000-000000000201"/></host>
+<port>22/tcp</port>
+<nvt oid="1.3.6.1.4.1.25623.1.0.900005"><type>nvt</type><name>Synthetic SSH Weak Key Exchange</name><family>General</family><cvss_base>4.3</cvss_base></nvt>
+<threat>Medium</threat>
+<severity>4.3</severity>
+<qod><value>95</value></qod>
+</result>
+<result id="00000000-0000-4000-8000-000000000104">
+<name>Synthetic Unsupported Web Server</name>
+<host>198.51.100.20<asset asset_id="00000000-0000-4000-8000-000000000202"/></host>
+<port>80/tcp</port>
+<nvt oid="1.3.6.1.4.1.25623.1.0.900003"><type>nvt</type><name>Synthetic Unsupported Web Server</name><family>Web Servers</family><cvss_base>10.0</cvss_base></nvt>
+<threat>High</threat>
+<severity>10.0</severity>
+<qod><value>97</value></qod>
+</result>
+<result id="00000000-0000-4000-8000-000000000105">
+<name>Synthetic HSTS Missing</name>
+<host>2001:db8::20<asset asset_id="00000000-0000-4000-8000-000000000203"/></host>
+<port>443/tcp</port>
+<nvt oid="1.3.6.1.4.1.25623.1.0.900004"><type>nvt</type><name>Synthetic HSTS Missing</name><family>Web application abuses</family><cvss_base>2.6</cvss_base></nvt>
+<threat>Low</threat>
+<severity>2.6</severity>
+<qod><value>70</value></qod>
+</result>
+</results>
+<host><ip>192.0.2.10</ip><asset asset_id="00000000-0000-4000-8000-000000000201"/>
+<start>2026-01-15T10:00:01Z</start><end>2026-01-15T10:05:00Z</end>
+<detail><name>hostname</name><value>gw.example.test</value></detail>
+<detail><name>MAC</name><value>00:00:5E:00:53:01</value></detail>
+<detail><name>best_os_txt</name><value>Synthetic OS 1.0</value></detail>
+</host>
+<host><ip>192.0.2.11</ip><start>2026-01-15T10:00:02Z</start><end>2026-01-15T10:01:00Z</end></host>
+<host><ip>198.51.100.20</ip><start>2026-01-15T10:00:03Z</start><end>2026-01-15T10:04:00Z</end></host>
+<host><ip>2001:db8::20</ip><start>2026-01-15T10:00:04Z</start><end>2026-01-15T10:04:10Z</end></host>
+<scan_end>2026-01-15T10:05:00Z</scan_end>
+</report>
+</report>

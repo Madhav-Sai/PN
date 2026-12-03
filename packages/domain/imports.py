@@ -68,6 +68,27 @@ ADAPTERS: Mapping[str, Adapter] = MappingProxyType(
                 "NetExec tables and inventories are ignored; see "
                 "docs/integrations/scanrunner.md.",
             ),
+            Adapter(
+                "nessus_v2",
+                "nessus_v2",
+                frozenset({"application/xml", "text/xml"}),
+                AdapterStatus.ENABLED,
+                "fixtures/nessus/v1 (synthetic NessusClientData_v2 export)",
+                "Hosts and one observation per report item with plugin, severity, "
+                "CVSS and CVEs. Plugin output, descriptions and solutions are not "
+                "read. Not yet checked against a real Nessus export; see "
+                "docs/integrations/scanner-reports.md.",
+            ),
+            Adapter(
+                "greenbone_xml",
+                "greenbone_xml",
+                frozenset({"application/xml", "text/xml"}),
+                AdapterStatus.ENABLED,
+                "fixtures/greenbone/v1 (synthetic GVM 22.4 report XML)",
+                "Hosts and one observation per result with NVT, threat, severity, "
+                "QoD and CVEs. Descriptions are not read. Not yet checked against a "
+                "real Greenbone export; see docs/integrations/scanner-reports.md.",
+            ),
         )
     }
 )

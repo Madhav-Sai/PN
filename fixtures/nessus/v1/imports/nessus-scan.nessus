@@ -1,0 +1,65 @@
+<?xml version="1.0" ?>
+<!-- Synthetic Nessus v2 export for regression tests. Documentation addresses only. -->
+<NessusClientData_v2>
+<Policy><policyName>Synthetic basic network scan</policyName></Policy>
+<Report name="Synthetic fixture scan" xmlns:cm="http://www.nessus.org/cm">
+<ReportHost name="192.0.2.10"><HostProperties>
+<tag name="HOST_END_TIMESTAMP">1768471500</tag>
+<tag name="HOST_END">Thu Jan 15 10:05:00 2026</tag>
+<tag name="mac-address">00:00:5E:00:53:01</tag>
+<tag name="host-fqdn">gateway.example.test</tag>
+<tag name="operating-system">Synthetic OS 1.0</tag>
+<tag name="host-ip">192.0.2.10</tag>
+<tag name="HOST_START_TIMESTAMP">1768471201</tag>
+<tag name="HOST_START">Thu Jan 15 10:00:01 2026</tag>
+</HostProperties>
+<ReportItem port="0" svc_name="general" protocol="tcp" severity="0" pluginID="19506" pluginName="Nessus Scan Information" pluginFamily="Settings">
+<description>CANARY-NESSUS-DESCRIPTION-NOT-READ</description>
+<plugin_output>CANARY-NESSUS-PLUGIN-OUTPUT-NOT-READ</plugin_output>
+<risk_factor>None</risk_factor>
+</ReportItem>
+<ReportItem port="22" svc_name="ssh" protocol="tcp" severity="0" pluginID="10267" pluginName="SSH Server Type and Version Information" pluginFamily="Service detection">
+<plugin_output>CANARY-NESSUS-PLUGIN-OUTPUT-NOT-READ</plugin_output>
+<risk_factor>None</risk_factor>
+</ReportItem>
+<ReportItem port="443" svc_name="www" protocol="tcp" severity="2" pluginID="900001" pluginName="Synthetic TLS Weak Protocol Enabled" pluginFamily="Service detection">
+<cvss3_base_score>5.3</cvss3_base_score>
+<cvss_base_score>5.0</cvss_base_score>
+<cve>CVE-2026-0001</cve>
+<cve>CVE-2026-0002</cve>
+<risk_factor>Medium</risk_factor>
+<solution>CANARY-NESSUS-SOLUTION-NOT-READ</solution>
+<plugin_output>CANARY-NESSUS-PLUGIN-OUTPUT-NOT-READ</plugin_output>
+</ReportItem>
+<ReportItem port="161" svc_name="snmp?" protocol="udp" severity="3" pluginID="900002" pluginName="Synthetic SNMP Default Community" pluginFamily="SNMP">
+<cvss3_base_score>7.5</cvss3_base_score>
+<risk_factor>High</risk_factor>
+</ReportItem>
+</ReportHost>
+<ReportHost name="192.0.2.11"><HostProperties>
+<tag name="HOST_END_TIMESTAMP">1768471300</tag>
+<tag name="host-ip">192.0.2.11</tag>
+<tag name="HOST_START_TIMESTAMP">1768471202</tag>
+</HostProperties>
+<ReportItem port="80" svc_name="www" protocol="tcp" severity="0" pluginID="10107" pluginName="HTTP Server Type and Version" pluginFamily="Web Servers"/>
+</ReportHost>
+<ReportHost name="198.51.100.20"><HostProperties>
+<tag name="HOST_END_TIMESTAMP">1768471400</tag>
+<tag name="HOST_START_TIMESTAMP">1768471203</tag>
+</HostProperties>
+<ReportItem port="80" svc_name="www" protocol="tcp" severity="4" pluginID="900003" pluginName="Synthetic Unsupported Web Server" pluginFamily="Web Servers">
+<cvss3_base_score>10.0</cvss3_base_score>
+<risk_factor>Critical</risk_factor>
+</ReportItem>
+</ReportHost>
+<ReportHost name="2001:db8::20"><HostProperties>
+<tag name="HOST_END_TIMESTAMP">1768471450</tag>
+<tag name="host-ip">2001:db8::20</tag>
+<tag name="HOST_START_TIMESTAMP">1768471204</tag>
+</HostProperties>
+<ReportItem port="443" svc_name="www" protocol="tcp" severity="1" pluginID="900004" pluginName="Synthetic HSTS Missing" pluginFamily="Web Servers">
+<risk_factor>Low</risk_factor>
+</ReportItem>
+</ReportHost>
+</Report>
+</NessusClientData_v2>

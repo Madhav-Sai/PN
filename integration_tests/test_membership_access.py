@@ -3091,6 +3091,131 @@ def test_evidence_imported_before_scope_approval_stays_unscoped(
     )
 
 
+SCANNER_FIXTURES = {
+    "nessus_v2": (
+        ROOT_DIR / "fixtures/nessus/v1/imports/nessus-scan.nessus"
+    ).read_bytes(),
+    "greenbone_xml": (
+        ROOT_DIR / "fixtures/greenbone/v1/imports/greenbone-report.xml"
+    ).read_bytes(),
+}
+
+
+@pytest.mark.parametrize(
+    ("adapter", "observations", "aliases", "sample", "locator"),
+    [
+        (
+            "nessus_v2",
+            7,
+            2,
+            "192.0.2.10-tcp-443-900001",
+            "/NessusClientData_v2/Report/ReportHost[1]/ReportItem[3]",
+        ),
+        (
+            "greenbone_xml",
+            5,
+            3,
+            "192.0.2.10-tcp-443-1.3.6.1.4.1.25623.1.0.900001",
+            "/report/results/result[1]",
+        ),
+    ],
+)
+def test_m8_01_scanner_reports_import_with_provenance_and_scope(
+    upload_client,
+    organizations,
+    artifact_store,
+    adapter,
+    observations,
+    aliases,
+    sample,
+    locator,
+):
+    headers = draft_session(upload_client, organizations, "lead")
+    engagement, revise = engagement_with_scope(
+        upload_client, headers, f"m8-{adapter}", SCOPE_TARGETS, SCOPE_EXCLUSIONS
+    )
+    revision = revise(1)
+    assert decide(upload_client, headers, revision, "approval").status_code == 200
+    data = SCANNER_FIXTURES[adapter]
+    artifact = uploaded(upload_client, headers, engagement, data, "application/xml")
+    response = run_import(upload_client, headers, artifact, adapter)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "artifact_id": artifact,
+        "state": "accepted",
+        "adapter": adapter,
+        "assets": 4,
+        "observations": observations,
+        "aliases": aliases,
+        "reason": None,
+        "complete": True,
+    }
+    # Scope comes from the approved revision; the import changes nothing about it.
+    assert statuses(organizations, engagement) == {
+        "192.0.2.10": ("in_scope", "not_required"),
+        "192.0.2.11": ("excluded", "pending"),
+        "198.51.100.20": ("out_of_scope", "pending"),
+        "2001:db8::20": ("in_scope", "not_required"),
+    }
+    with as_member(organizations, "lead") as (connection, _):
+        hashes = (
+            connection.execute(
+                select(ScopeRevision.rules_hash).where(
+                    ScopeRevision.engagement_id == engagement
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert hashes == [revision["rules_hash"]]
+
+    assets, rows, _ = inventory(organizations, engagement)
+    row = next(o for o in rows if o.source_observation_id == sample)
+    assert row.artifact_id == UUID(artifact)
+    assert row.asset_id == assets["192.0.2.10"].id
+    assert row.parser == adapter and row.parser_version == "1"
+    assert row.locator == locator
+    assert row.attributes["scanner_severity"] == "medium"
+    assert row.attributes["cves"][0] == "CVE-2026-0001"
+    assert all("CANARY" not in json.dumps(o.attributes) for o in rows)
+    host_level = [o for o in rows if o.port == 0]
+    assert host_level and all(o.protocol == "ip" for o in host_level)
+
+    # The same report again reuses every asset and keeps both provenances.
+    again = uploaded(upload_client, headers, engagement, data, "application/xml")
+    assert run_import(upload_client, headers, again, adapter).status_code == 200
+    assets_after, rows_after, _ = inventory(organizations, engagement)
+    assert {k: v.id for k, v in assets_after.items()} == {
+        k: v.id for k, v in assets.items()
+    }
+    assert len(rows_after) == 2 * observations
+    assert {o.artifact_id for o in rows_after} == {UUID(artifact), UUID(again)}
+
+
+def test_m8_01_unfinished_scanner_report_imports_as_incomplete(
+    upload_client, organizations, artifact_store
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "m8-stop")
+    stopped = SCANNER_FIXTURES["greenbone_xml"].replace(
+        b"<scan_run_status>Done<", b"<scan_run_status>Stopped<"
+    )
+    artifact = uploaded(upload_client, headers, engagement, stopped, "application/xml")
+    response = run_import(upload_client, headers, artifact, "greenbone_xml")
+    assert response.status_code == 200, response.text
+    assert response.json()["complete"] is False
+    # A Nessus file offered to the Greenbone adapter is refused, never guessed at.
+    wrong = uploaded(
+        upload_client,
+        headers,
+        engagement,
+        SCANNER_FIXTURES["nessus_v2"],
+        "application/xml",
+    )
+    refused = run_import(upload_client, headers, wrong, "greenbone_xml")
+    assert refused.json()["state"] == "rejected"
+    assert refused.json()["reason"] == "invalid_input: not_greenbone_xml"
+
+
 CROSS_CHECK = [
     "192.0.2.0",
     "192.0.2.1",

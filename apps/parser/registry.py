@@ -4,7 +4,13 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from apps.parser import nmap_xml, scanrunner, synthetic_network
+from apps.parser import (
+    greenbone_xml,
+    nessus_xml,
+    nmap_xml,
+    scanrunner,
+    synthetic_network,
+)
 from apps.parser.errors import ParseError
 
 __all__ = ["PARSERS", "ParseError", "Parser"]
@@ -34,6 +40,8 @@ def _parsers() -> dict[str, Parser]:
             Parser("synthetic_network_v1", "1", synthetic_network.parse),
             Parser("nmap_xml", "1", nmap_xml.parse),
             Parser("scanrunner_results_v1", "1", scanrunner.parse),
+            Parser("nessus_v2", "1", nessus_xml.parse),
+            Parser("greenbone_xml", "1", greenbone_xml.parse),
         )
     }
 

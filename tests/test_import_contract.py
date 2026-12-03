@@ -18,6 +18,8 @@ FIXTURES = {
     "synthetic_network_v1": ROOT / "fixtures/network/v1/imports/network-summary.json",
     "nmap_xml": ROOT / "fixtures/nmap/v1/imports/nmap-scan.xml",
     "scanrunner": ROOT / "fixtures/scanrunner/1.7.3/scanrunner-results.zip",
+    "nessus_v2": ROOT / "fixtures/nessus/v1/imports/nessus-scan.nessus",
+    "greenbone_xml": ROOT / "fixtures/greenbone/v1/imports/greenbone-report.xml",
 }
 
 
