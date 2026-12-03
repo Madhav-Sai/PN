@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Synthetic Greenbone report XML for regression tests. Documentation addresses only. -->
 <report id="00000000-0000-4000-8000-000000000001" format_id="a994b278-1f62-11e1-96ac-406186ea4fc5" extension="xml" content_type="text/xml">
-<owner><name>synthetic</name></owner>
 <name>2026-01-15T10:00:00Z</name>
 <report id="00000000-0000-4000-8000-000000000001">
 <gmp><version>22.4</version></gmp>
 <scan_run_status>Done</scan_run_status>
 <task id="00000000-0000-4000-8000-000000000002"><name>Synthetic fixture task</name></task>
 <scan_start>2026-01-15T10:00:00Z</scan_start>
+<result_count>5<full>5</full><filtered>5</filtered></result_count>
 <results start="1" max="100">
 <result id="00000000-0000-4000-8000-000000000101">
 <name>Synthetic TLS Weak Protocol Enabled</name>

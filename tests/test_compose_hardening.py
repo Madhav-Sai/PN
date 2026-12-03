@@ -71,6 +71,6 @@ def test_staging_overlay_keeps_the_proxy_and_idp_away_from_the_database():
 
 def test_staging_uses_its_own_compose_project():
     script = (ROOT / "scripts/staging-local.sh").read_text()
-    assert "project=pn-sentinel-staging" in script
+    assert "project=${PN_STAGING_PROJECT:-pn-sentinel-staging}" in script
     assert script.count('docker compose -p "$project"') == 2
     assert "--plaintext" not in script

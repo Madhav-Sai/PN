@@ -54,14 +54,9 @@ URLS = (
     "OIDC_TOKEN_ENDPOINT",
     "OIDC_JWKS_URI",
 )
-RESERVED_SUFFIXES = (
-    ".test",
-    ".example",
-    ".invalid",
-    ".localhost",
-    ".local",
-    ".internal",
-)
+# Reserved for testing and documentation (RFC 2606/6761). Private names (.internal,
+# .local, .lan, single-label) stay allowed: deployments are private by design.
+RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 TRACING = (
     "LANGCHAIN_TRACING_V2",
     "LANGSMITH_TRACING",
@@ -71,12 +66,10 @@ TRACING = (
 
 
 def _local_host(host: str) -> bool:
-    """Loopback, unspecified, link-local or reserved names, in any spelling."""
+    """Loopback, unspecified, link-local or reserved test names, in any spelling."""
     host = host.lower().rstrip(".")
     if not host or host == "localhost" or host.endswith(RESERVED_SUFFIXES):
         return True
-    if "." not in host and ":" not in host and not host.isdigit():
-        return True  # A single-label name only resolves on a local network.
     try:
         address = ipaddress.ip_address(host)
     except ValueError:

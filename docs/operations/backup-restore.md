@@ -1,4 +1,4 @@
-# Backup and restore (M7-06; restore drill is M7-07)
+# Backup and restore (M7-06, M7-07)
 
 Targets for the pilot, from the design: **RPO 24 hours, RTO 4 hours**. These are targets until a restore drill (M7-07) measures them.
 
@@ -44,7 +44,7 @@ Run daily (RPO 24 h). Example host crontab, from the checkout:
 - Retention of backups is part of the deletion policy. When an engagement's data must be deleted (M7-09), it remains in backups until they expire, so the retention period must fit within the contract's deletion deadline.
 - Until M7-08 adds alerts, check `pn-backup.log` for `FAIL` and confirm a new directory appears each day.
 
-## Restore (outline; the drill in M7-07 records timings and checks)
+## Restore by hand
 
 1. Start an **isolated** stack with its own Compose project and no client network access.
 2. Run `bootstrap-roles.sql` and create fresh login roles with new passwords.
@@ -59,3 +59,32 @@ Run daily (RPO 24 h). Example host crontab, from the checkout:
    - the global and engagement stop flags.
 
    Then start the API.
+
+## Restore drill (M7-07)
+
+Run a drill after every schema change and at least monthly. It uses a throwaway Compose project, `pn-sentinel-drill`, and never touches the live stack.
+
+```
+export PN_COMPOSE="..."            # the live stack, as for backups
+python3 -m apps.ops.drill fingerprint > before.json
+python3 -m apps.ops.backup create --to /mnt/pn-backups --recipients recipients.txt
+python3 -m apps.ops.drill restore --backup /mnt/pn-backups/<id> --identity /media/key/pn-backup-identity.txt --before before.json --keep
+python3 -m apps.ops.drill crash     # needs the drill stack left up by --keep
+docker compose -p pn-sentinel-drill -f compose.yaml down -v
+```
+
+- **Fingerprint.** For every table in the `sentinel` schema it records the row count and an order-independent digest of all rows. It also records the global stop flag, every engagement's stop flag, every organization's audit chain recomputed from scratch, and each artifact's object key, SHA-256 and size. Take the fingerprint while no one is working, immediately before the backup, so that the two match.
+- **Restore.** Verifies the backup, recreates the roles, then restores the dump. The evidence store is extracted into a private temporary directory, which is deleted afterwards. The drill then checks:
+  - both plaintext streams against the manifest;
+  - every artifact object against its recorded SHA-256 and size;
+  - the restored fingerprint against `before.json`.
+
+  It reports the elapsed time against the 4-hour RTO. Any difference makes it exit non-zero. **Stop the release and keep the previous backup.**
+- **Crash.** Commits numbered writes, then kills the database container with SIGKILL partway through and restarts it. It checks that:
+  - every commit acknowledged before the kill survived;
+  - the survivors form a gap-free prefix;
+  - the fingerprint, stop flags and audit chains are unchanged.
+
+  Evidence objects are fsync'd and then renamed into place, so a crash never leaves a partial object under its final name. A container kill is not a power cut, because the host's page cache survives. Pull the plug on the real hardware once it is chosen (M7-04).
+
+Record each drill's JSON output in `planning/PROGRESS.md`.

@@ -10,8 +10,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 # Its own project, so staging never touches the development stack's containers,
-# database or volumes.
-project=pn-sentinel-staging
+# database or volumes. PN_STAGING_PROJECT names another copy (one at a time per host:
+# it publishes ports 8443 and 3000 on loopback).
+project=${PN_STAGING_PROJECT:-pn-sentinel-staging}
 compose() {
     docker compose -p "$project" -f compose.yaml -f infra/staging-local/compose.yaml "$@"
 }

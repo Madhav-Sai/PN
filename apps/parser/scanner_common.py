@@ -126,9 +126,15 @@ def finish(
     hosts: list[dict[str, Any]],
     observations: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    identifiers = [item["observation_id"] for item in observations]
-    if len(set(identifiers)) != len(identifiers):
-        raise fail("duplicate_result")
+    # Scanners repeat a check on one endpoint (GVM emits several results per NVT).
+    # Repeats keep document order and get an ordinal, so no result is dropped and
+    # the same report always yields the same IDs.
+    seen: dict[str, int] = {}
+    for item in observations:
+        base = item["observation_id"]
+        seen[base] = seen.get(base, 0) + 1
+        if seen[base] > 1:
+            item["observation_id"] = f"{base}~{seen[base]}"
     hosts.sort(
         key=lambda item: (
             ipaddress.ip_address(item["address"]).version,

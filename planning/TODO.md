@@ -470,6 +470,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-07 — Run restore and power-loss simulation**
   - Dependency: M7-06
   - Acceptance: Restored hashes, records and stop flags match.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-08 — Add structured logs, metrics and alerting**
   - Dependency: M7-07

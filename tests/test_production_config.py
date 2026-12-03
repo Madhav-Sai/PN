@@ -113,10 +113,9 @@ def test_outside_production_nothing_is_required():
         "2130706433",
         "localhost.",
         "idp.localhost",
-        "sentinel.local",
         "[::1]",
         "169.254.169.254",
-        "intranet",
+        "0x7f000001",
     ],
 )
 def test_every_identity_endpoint_refuses_local_hosts_in_any_spelling(
@@ -126,8 +125,11 @@ def test_every_identity_endpoint_refuses_local_hosts_in_any_spelling(
     assert f"{name} points at a local or reserved test host" in check_production(env)
 
 
-def test_a_private_network_identity_provider_is_allowed(tmp_path):
-    env = {**good(tmp_path), "OIDC_TOKEN_ENDPOINT": "https://10.20.0.5/token"}
+@pytest.mark.parametrize(
+    "host", ["10.20.0.5", "idp.corp.internal", "idp.corp.local", "sso.lan", "idp"]
+)
+def test_private_network_identity_providers_are_allowed(tmp_path, host):
+    env = {**good(tmp_path), "OIDC_TOKEN_ENDPOINT": f"https://{host}/token"}
     assert check_production(env) == []
 
 

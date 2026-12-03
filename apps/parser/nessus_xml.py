@@ -120,7 +120,7 @@ class Collector(safe_xml.Reader):
             self.host = None
 
 
-def _endpoint(attributes: dict[str, str], where: str) -> tuple[str, int]:
+def _endpoint(attributes: dict[str, str], where: str) -> tuple[str, int, str]:
     port = attributes.get("port", "")
     if not port.isdigit() or len(port) > 5 or int(port) > 65535:
         raise fail("port_out_of_range", where)
@@ -128,10 +128,11 @@ def _endpoint(attributes: dict[str, str], where: str) -> tuple[str, int]:
     if int(port) == 0:
         if protocol not in ("tcp", "udp", "icmp", "sctp", "ip"):
             raise fail("invalid_protocol", where)
-        return "ip", 0  # Host-level result: one endpoint per host, not per protocol.
+        # Host-level result: one ip/0 endpoint per host; the ID keeps the protocol.
+        return "ip", 0, f"ip-0-{protocol}"
     if protocol not in ("tcp", "udp", "sctp"):
         raise fail("invalid_protocol", where)
-    return protocol, int(port)
+    return protocol, int(port), f"{protocol}-{port}"
 
 
 def _observation(
@@ -139,7 +140,7 @@ def _observation(
 ) -> dict[str, Any]:
     where = item["locator"]
     raw = item["attributes"]
-    protocol, port = _endpoint(raw, where)
+    protocol, port, endpoint = _endpoint(raw, where)
     plugin = raw.get("pluginID", "")
     if not plugin.isdigit() or len(plugin) > 9:
         raise fail("invalid_plugin", where)
@@ -150,6 +151,7 @@ def _observation(
         "source": "nessus",
         "plugin_id": int(plugin),
         "scanner_severity": severity,
+        "scanner_port": f"{raw.get('port')}/{raw.get('protocol')}",
         "cves": cves(item["cve"], where),
     }
     for key, source in (
@@ -173,7 +175,7 @@ def _observation(
             raise fail("invalid_service", where)
         service["name"] = name
     return {
-        "observation_id": f"{asset}-{protocol}-{port}-{plugin}",
+        "observation_id": f"{asset}-{endpoint}-{plugin}",
         "asset": asset,
         "protocol": protocol,
         "port": port,

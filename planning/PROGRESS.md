@@ -2745,3 +2745,45 @@ Screenshots from the running stack are in `docs/release/screenshots/`.
 - who holds the offline key, and the second copy.
 
 **Next:** the M7-07 restore drill into an isolated stack.
+
+## 2026-12-03 — Review of M8-01 and the M7 fixes; M8-01 fixes; M7-07 restore drill
+**Reviewer verdicts:**
+- M8-01: Changes requested.
+- Staging and SBOM: Accept.
+- Provisioning, Compose network and config: Accept with notes.
+
+**Ordering (reviewer, upheld):** M8-01, M7-06 and M7-07 were taken out of backlog order because M7-04/05 wait on the owner. AGENTS.md says to record the block and ask. **Owner approval is needed to keep this out-of-order work.** No further out-of-order tasks will be started until the owner decides.
+
+**M8-01 fixes:**
+1. **Major — filtered or paged Greenbone downloads were marked complete.** A report is now complete only if it says `Done` and its `result_count` has full = filtered = the rows in the file. Missing counts mean incomplete.
+2. **A repeated check failed the whole import.** Repeats are now kept with `~2`, `~3` ordinals in document order. Host-level IDs keep the scanner's protocol or label (`ip-0-udp`, `ip-0-general.tcp`), and the original port is kept as `scanner_port`.
+3. **A long unused host detail failed the import.** Only hostname and MAC detail values are collected now.
+4. **Test gaps closed:**
+   - elements after the inner report cannot add hosts; the root-guard mutation is now detected;
+   - the Nessus collector holds no canary text;
+   - the empty-port and false-positive behaviour is documented.
+
+The Greenbone fixture gained `result_count` and is re-pinned; it still fits the 4 KiB test upload limit.
+
+**Config correction:** the previous round refused `.internal`, `.local` and single-label names, which would block private on-premises identity providers. Only these are refused now:
+- loopback, link-local and unspecified addresses, in any spelling;
+- `localhost`;
+- the RFC 2606/6761 test names (`.test`, `.example`, `.invalid`, `.localhost`).
+
+`PN_STAGING_PROJECT` now names another staging copy. Only one can run per host, because ports 8443 and 3000 are fixed.
+
+**M7-07 restore drill (Verified, awaiting review):** `python3 -m apps.ops.drill fingerprint | restore | crash`.
+
+| Drill (live staging, global stop ACTIVE) | Result |
+|---|---|
+| Restore into isolated `pn-sentinel-drill` | 52 tables identical, 2 artifacts hash- and size-checked, 1 audit chain intact, global stop preserved, `problems: []` |
+| Time | 5.4 s against a 4 h RTO (tiny dataset; M7-11 benchmarks a realistic one) |
+| Crash (SIGKILL mid-commit) | 300 acknowledged, 319 present after restart, gap-free prefix, fingerprint unchanged |
+
+The decrypted drill copies lived in a private temporary directory and were removed; the drill stack was removed with `down -v`.
+
+**Limit:** a container kill is not a power cut. The real power-off test needs the M7-04 hardware.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 959 passed.
+- `scripts/check-db.sh -q`: 207 passed before the fixture trim; the 2 M8-01 upload-size failures are fixed and rerun (3/3 passed).

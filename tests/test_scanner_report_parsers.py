@@ -77,6 +77,7 @@ def test_nessus_items_keep_plugin_identity_scores_and_locators():
         "plugin_name": "Synthetic TLS Weak Protocol Enabled",
         "plugin_family": "Service detection",
         "scanner_severity": "medium",
+        "scanner_port": "443/tcp",
         "risk_factor": "Medium",
         "cvss3_base_score": "5.3",
         "cvss_base_score": "5.0",
@@ -85,7 +86,7 @@ def test_nessus_items_keep_plugin_identity_scores_and_locators():
     # Nessus marks an unconfirmed service name with "?"; the name is kept, the mark not.
     assert by_id["192.0.2.10-udp-161-900002"]["service"] == {"name": "snmp"}
     # A port-0 result belongs to the host, on one ip/0 endpoint.
-    general = by_id["192.0.2.10-ip-0-19506"]
+    general = by_id["192.0.2.10-ip-0-tcp-19506"]
     assert (general["protocol"], general["port"], general["state"]) == ("ip", 0, None)
     # The host name attribute is used when host-ip is absent.
     assert "198.51.100.20-tcp-80-900003" in by_id
@@ -102,11 +103,12 @@ def test_greenbone_results_keep_nvt_identity_threat_and_quality():
         "nvt_name": "Synthetic TLS Weak Protocol Enabled",
         "nvt_family": "SSL and TLS",
         "scanner_severity": "medium",
+        "scanner_port": "443/tcp",
         "severity_score": "5.3",
         "quality_of_detection": 98,
         "cves": ["CVE-2026-0001"],
     }
-    general = by_id["192.0.2.10-ip-0-1.3.6.1.4.1.25623.1.0.105937"]
+    general = by_id["192.0.2.10-ip-0-general.tcp-1.3.6.1.4.1.25623.1.0.105937"]
     assert (general["protocol"], general["port"]) == ("ip", 0)
 
 
@@ -131,11 +133,19 @@ def item(**attributes) -> str:
     return "<ReportItem " + " ".join(f'{k}="{v}"' for k, v in values.items()) + "/>"
 
 
-def greenbone(result: str, status: str = "Done") -> bytes:
+def greenbone(
+    result: str, status: str = "Done", count: tuple[int, int] | None = (1, 1)
+) -> bytes:
+    """One report; `result` may hold several results joined by </result><result>."""
+    counts = (
+        f"<result_count><full>{count[0]}</full><filtered>{count[1]}</filtered>"
+        "</result_count>"
+        if count
+        else ""
+    )
     return (
-        "<report><report><scan_run_status>"
-        f"{status}</scan_run_status><results><result>{result}</result></results>"
-        "</report></report>"
+        f"<report><report><scan_run_status>{status}</scan_run_status>{counts}"
+        f"<results><result>{result}</result></results></report></report>"
     ).encode()
 
 
@@ -157,7 +167,6 @@ def gvm_result(port="80/tcp", host="192.0.2.1", threat="High", oid="1.3.6.1.4.1"
         ("nessus_v2", nessus(item(pluginID="x")), "invalid_plugin"),
         ("nessus_v2", nessus(item(severity="9")), "invalid_severity"),
         ("nessus_v2", nessus(item(svc_name="w w")), "invalid_service"),
-        ("nessus_v2", nessus(item() + item()), "duplicate_result"),
         (
             "nessus_v2",
             nessus(
@@ -246,6 +255,89 @@ def test_completeness_follows_the_scanner_record():
     assert run("greenbone_xml", greenbone(gvm_result())).output["complete"] is True
     stopped = greenbone(gvm_result(), status="Stopped")
     assert run("greenbone_xml", stopped).output["complete"] is False
+
+
+@pytest.mark.parametrize(
+    "count", [(500, 1), (2, 2), None], ids=["filtered", "paged", "no-counts"]
+)
+def test_a_filtered_or_paged_greenbone_download_is_incomplete(count):
+    # 1 result in the file: filtered from 500, or 2 counted but only 1 row present.
+    output = run("greenbone_xml", greenbone(gvm_result(), count=count)).output
+    assert output["complete"] is False
+
+
+def test_repeated_results_are_all_kept_with_stable_ordinals():
+    two = gvm_result() + "</result><result>" + gvm_result()
+    output = run("greenbone_xml", greenbone(two, count=(2, 2))).output
+    ids = [item["observation_id"] for item in output["observations"]]
+    assert ids == [
+        "192.0.2.1-tcp-80-1.3.6.1.4.1",
+        "192.0.2.1-tcp-80-1.3.6.1.4.1~2",
+    ]
+    assert output["complete"] is True
+    repeated = nessus(item() + item())
+    ids = [
+        o["observation_id"] for o in run("nessus_v2", repeated).output["observations"]
+    ]
+    assert ids == ["192.0.2.1-tcp-80-1", "192.0.2.1-tcp-80-1~2"]
+
+
+def test_host_level_results_keep_their_protocol_in_the_id():
+    both = (
+        gvm_result(port="general/tcp")
+        + "</result><result>"
+        + gvm_result(port="general/icmp")
+    )
+    output = run("greenbone_xml", greenbone(both, count=(2, 2))).output
+    assert [o["observation_id"] for o in output["observations"]] == [
+        "192.0.2.1-ip-0-general.icmp-1.3.6.1.4.1",
+        "192.0.2.1-ip-0-general.tcp-1.3.6.1.4.1",
+    ]
+    assert {(o["protocol"], o["port"]) for o in output["observations"]} == {("ip", 0)}
+    nessus_both = nessus(
+        item(port="0", protocol="tcp") + item(port="0", protocol="udp")
+    )
+    ids = [
+        o["observation_id"]
+        for o in run("nessus_v2", nessus_both).output["observations"]
+    ]
+    assert ids == ["192.0.2.1-ip-0-tcp-1", "192.0.2.1-ip-0-udp-1"]
+
+
+def test_long_unused_host_details_do_not_fail_the_import():
+    data = (
+        "<report><report><scan_run_status>Done</scan_run_status>"
+        "<result_count><full>0</full><filtered>0</filtered></result_count>"
+        "<host><ip>192.0.2.1</ip>"
+        f"<detail><name>Cert</name><value>{'A' * 10000}</value></detail>"
+        "<detail><name>hostname</name><value>gw.example.test</value></detail>"
+        "</host></report></report>"
+    ).encode()
+    outcome = run("greenbone_xml", data)
+    assert outcome.status is Status.COMPLETED, outcome.error
+    assert outcome.output["hosts"][0]["hostnames"] == ["gw.example.test"]
+    assert outcome.output["complete"] is True
+
+
+def test_elements_after_the_inner_report_cannot_add_hosts():
+    data = (
+        "<report><report><scan_run_status>Done</scan_run_status>"
+        "<result_count><full>0</full><filtered>0</filtered></result_count>"
+        "</report><delta><host><ip>192.0.2.99</ip></host><results><result>"
+        + gvm_result(host="192.0.2.98")
+        + "</result></results></delta></report>"
+    ).encode()
+    output = run("greenbone_xml", data).output
+    assert output["hosts"] == [] and output["observations"] == []
+
+
+def test_the_nessus_collector_keeps_no_target_copied_text():
+    from apps.parser import nessus_xml, safe_xml
+
+    collector = nessus_xml.Collector()
+    safe_xml.read(fixture("nessus_v2"), collector, "not_nessus_v2")
+    kept = repr([(h.tags, h.items) for h in collector.hosts])
+    assert "CANARY" not in kept
 
 
 def test_sibling_elements_outside_the_inner_report_are_ignored():

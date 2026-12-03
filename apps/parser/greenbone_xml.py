@@ -47,6 +47,8 @@ TEXT = frozenset(
         ("gmp", "version"),
         ("scan_run_status",),
         ("scan_start",),
+        ("result_count", "full"),
+        ("result_count", "filtered"),
         ("host", "ip"),
         ("host", "start"),
         ("host", "end"),
@@ -62,6 +64,7 @@ TEXT = frozenset(
         ("results", "result", "nvt", "family"),
     }
 )
+DETAILS = frozenset({"hostname", "mac"})
 ROOTS = (("report", "report"), ("get_reports_response", "report", "report"))
 
 
@@ -93,7 +96,12 @@ class Collector(safe_xml.Reader):
         return tuple(self.path[self.base :])
 
     def wants_text(self, name: str) -> bool:
-        return self._relative() in TEXT
+        relative = self._relative()
+        if relative == ("host", "detail", "value"):
+            # Only the details used; others (certificates, banners) can be long.
+            wanted = self.host is not None and self.host.detail.get("name", "").lower()
+            return wanted in DETAILS
+        return relative in TEXT
 
     def start(self, name: str, attributes: dict[str, str]) -> None:
         if len(self.path) == 1 and name not in ("report", "get_reports_response"):
@@ -135,6 +143,8 @@ class Collector(safe_xml.Reader):
             return
         if relative in (("gmp", "version"), ("scan_run_status",), ("scan_start",)):
             self.run[relative[-1]] = value or ""
+        elif relative in (("result_count", "full"), ("result_count", "filtered")):
+            self.run[f"count_{relative[-1]}"] = value or ""
         elif relative[:1] == ("host",) and self.host is not None:
             if relative in (("host", "ip"), ("host", "start"), ("host", "end")):
                 self.host.values[relative[-1]] = value or ""
@@ -167,15 +177,17 @@ class Collector(safe_xml.Reader):
                 self.result = None
 
 
-def _endpoint(value: str, where: str) -> tuple[str, int]:
+def _endpoint(value: str, where: str) -> tuple[str, int, str]:
     match = PORT.fullmatch(value)
     if match:
         port = int(match.group(1))
         if not 0 < port <= 65535:
             raise fail("port_out_of_range", where)
-        return match.group(2), port
+        return match.group(2), port, f"{match.group(2)}-{port}"
     if HOST_LEVEL.fullmatch(value):
-        return "ip", 0
+        # Host-level result on ip/0; the ID keeps GVM's own label (general/tcp...).
+        label = value.replace("/", ".") or "none"
+        return "ip", 0, f"ip-0-{label}"
     raise fail("invalid_port", where)
 
 
@@ -184,7 +196,7 @@ def _observation(
 ) -> dict[str, Any]:
     where = result["locator"]
     asset = address(result.get("host"), where)
-    protocol, port = _endpoint(result.get("port", ""), where)
+    protocol, port, endpoint = _endpoint(result.get("port", ""), where)
     oid = result.get("oid", "")
     if not OID.fullmatch(oid) or len(oid) > 64:
         raise fail("invalid_nvt", where)
@@ -195,6 +207,7 @@ def _observation(
         "source": "greenbone",
         "nvt_oid": oid,
         "scanner_severity": threat,
+        "scanner_port": result.get("port", ""),
         "cves": cves(result["cve"], where),
     }
     for key in ("name", "family"):
@@ -210,7 +223,7 @@ def _observation(
             raise fail("invalid_qod", where)
         attributes["quality_of_detection"] = int(qod)
     return {
-        "observation_id": f"{asset}-{protocol}-{port}-{oid}",
+        "observation_id": f"{asset}-{endpoint}-{oid}",
         "asset": asset,
         "protocol": protocol,
         "port": port,
@@ -220,6 +233,17 @@ def _observation(
         "observed_at": observed.get(asset),
         "locator": where,
     }
+
+
+def _complete(run: dict[str, str], parsed: int) -> bool:
+    """Finished, and every result is in this file: a download filtered (QoD, severity,
+    rows) or paged shows fewer filtered results than full, or fewer rows than counted."""
+    if run.get("scan_run_status") != "Done":
+        return False
+    full, filtered = run.get("count_full", ""), run.get("count_filtered", "")
+    if not (full.isdigit() and filtered.isdigit()):
+        return False  # Without the counts, completeness cannot be shown.
+    return int(full) == int(filtered) == parsed
 
 
 def parse(data: bytes) -> object:
@@ -285,8 +309,7 @@ def parse(data: bytes) -> object:
         format_name=FORMAT,
         version=version,
         started_at=started_at,
-        # Only a scan Greenbone itself recorded as finished is complete.
-        complete=run.get("scan_run_status") == "Done",
+        complete=_complete(run, len(collector.results)),
         hosts=hosts,
         observations=observations,
     )
