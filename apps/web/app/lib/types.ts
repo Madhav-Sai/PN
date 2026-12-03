@@ -26,6 +26,10 @@ export type Finding = {
   cvss_vector: string | null;
   cvss_score: string | number | null;
   cvss_severity: string | null;
+  cvss_rationale?: string | null;
+  cvss_calculator?: string | null;
+  created_by?: string;
+  check_id?: string | null;
   instances: { id: string; asset_id: string; service_id: string | null; instance_status: string }[];
   evidence: Evidence[];
   conflicts: {
@@ -42,7 +46,15 @@ export type Revision = {
   status: string;
   changed_by: string | null;
   changed_at: string;
-  snapshot: { finding: { review_reason?: string | null; summary?: string } };
+  snapshot: {
+    finding: {
+      review_reason?: string | null;
+      summary?: string;
+      cvss_vector?: string | null;
+      cvss_score?: string | number | null;
+      cvss_rationale?: string | null;
+    };
+  };
 };
 
 export type CoverageBlock = {

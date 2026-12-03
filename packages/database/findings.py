@@ -21,7 +21,7 @@ from packages.database.models import (
     Observation,
 )
 from packages.domain.advisories import Advisory, Basis, assess
-from packages.domain.cvss import base_score
+from packages.domain.cvss import CALCULATOR, base_score
 from packages.domain.identity import EngagementId, OrganizationId, UserId
 
 
@@ -448,16 +448,27 @@ class ScoreRejected(Exception):
         self.reason = reason
 
 
+MIN_RATIONALE = 10
+
+
 def set_cvss(
     connection: Connection,
     *,
     org_id: OrganizationId,
     finding_id: UUID,
     vector: str | None,
+    rationale: str,
     expected_revision: int,
     actor: UserId,
 ) -> None:
-    """Store a server-computed CVSS 3.1 base score, or clear it. Bad vectors are refused."""
+    """Store a server-computed CVSS 3.1 base score with its rationale, or clear it.
+
+    Bad vectors are refused. Every change needs a written reason (at least
+    MIN_RATIONALE characters); a score keeps it, and so does the revision snapshot.
+    """
+    rationale = rationale.strip()
+    if len(rationale) < MIN_RATIONALE:
+        raise ScoreRejected("rationale_required")
     score = base_score(vector) if vector else None
     if vector and score is None:
         raise ScoreRejected("unscorable_vector")
@@ -478,6 +489,8 @@ def set_cvss(
             cvss_vector=score.vector if score else None,
             cvss_score=score.score if score else None,
             cvss_severity=score.severity if score else None,
+            cvss_rationale=rationale if score else None,
+            cvss_calculator=CALCULATOR if score else None,
             revision=expected_revision + 1,
         )
     )
@@ -489,7 +502,11 @@ def set_cvss(
         object_type="finding",
         object_id=finding_id,
         object_revision=expected_revision + 1,
-        reason=f"{score.vector} = {score.score}" if score else "score cleared",
+        # The rationale is analyst text that may name targets; it stays on the finding
+        # and its revision history, not in the audit trail.
+        reason=f"{score.vector} = {score.score} ({CALCULATOR})"
+        if score
+        else "score cleared",
     )
 
 

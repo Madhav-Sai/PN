@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 PREFIX = "CVSS:3.1/"
+# Names this scoring code; stored with every score. Change it when the arithmetic changes.
+CALCULATOR = "pn-cvss31-1"
 WEIGHTS: dict[str, dict[str, Decimal]] = {
     "AV": {
         "N": Decimal("0.85"),

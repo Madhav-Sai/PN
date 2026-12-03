@@ -1982,3 +1982,43 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 **Commands.**
 - `scripts/check.sh`: exit 0, 785 passed.
 - `scripts/check-db.sh -q`: 192 passed.
+
+## 2026-12-03 — M6-06 finding review and severity UI: Verified, awaiting review
+- **Schema (migration 0054):** findings gain `cvss_rationale` (at most 2,000 characters) and `cvss_calculator` (`pn-cvss31-1`).
+  - The check constraint allows them only with a vector and requires a rationale of 10+ characters.
+  - Earlier scores keep a vector with no rationale, and the UI says so.
+  - The revision snapshot (`to_jsonb(NEW)`) carries both columns.
+- **API:** `POST /v1/findings/{id}/cvss` requires a `rationale` (10–2,000 characters) to set or to clear a score. The data layer refuses with `rationale_required` as well. The score is still computed only on the server.
+  - The audit event records vector, score and calculator, but not the rationale, which is analyst text that may name targets.
+- **Finding page** (`/findings/{id}`, now session-based):
+  - Status line with origin and uncertainty.
+  - Conflict alert in words: contradicting items, service label conflicts by name, differing advisory bases.
+  - Evidence counts by relation; relation in words per row.
+  - Severity section: score and severity, every base metric in words, the rationale (or "None recorded"), the calculator and vector, "not business priority", and "Not scored … never guessed" when unscored.
+  - For `draft_finding`, on findings not closed: a metric-by-metric form (all eight required) with a rationale, plus "Clear score" with a reason.
+  - History shows review reasons and score changes with their rationale.
+  - For `review_findings`: a reason-gated decision form with refusals in words, and "This finding is decided" once decided. Messages survive the reload.
+- **Findings list:** a server-side status filter and severity in words.
+- **Tests:**
+  - The CVSS integration test now covers rationale stored, shown in the snapshot, required (missing or short gives 422), cleared with the score, and a constraint against a rationale without a vector.
+  - `e2e/finding-ui.mjs` added to `check-web-ui.sh`.
+  - Mutations detected (5): rationale not shown, save without rationale, label names dropped, rationale not stored, rationale not required.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 785 passed.
+  - `scripts/check-db.sh -q`: 192 passed.
+  - `scripts/check-web-ui.sh`: 7 PASS.
+- **Limitation:** business priority is not modelled; the page states that CVSS is not priority.
+
+## 2026-12-03 — Independent re-review at 16dc202
+- **M6-03:** Accept with notes. Marked Done.
+  - Note: the page re-reads the run and up to 500 tasks every 2 s; a lighter status endpoint would help later.
+- **M6-04:** Accept with notes. Marked Done.
+  - A revision superseded by a newer approved one still reads "approved" (there is no superseded status), and a stopped engagement is not shown on the card. The server re-checks before anything runs.
+  - Offset pages can shift as requests expire.
+- **M2-13:** Changes requested. Open:
+  - leaks from tool-list and field-name gaps (unlisted impacket tools, a command split across lines, Nmap `service:` and `Status:` accounts, `X-Authentication`, letter-only Bearer tokens);
+  - false positives (`label:value@IP`, `noexec`, Nmap `name:value` without a space, Bearer prose with punctuation, `X-RateLimit-Key`);
+  - the `cache-` exclusion is untested.
+- **M6-05:** Changes requested.
+  - **(Major)** The preview showed short flagged values while saying they were hidden.
+  - Note: `restricted` classification does not narrow who may read the redacted preview.

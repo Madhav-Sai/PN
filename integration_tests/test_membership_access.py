@@ -161,6 +161,7 @@ from packages.database.tenant import OrganizationUnavailable, tenant_transaction
 from packages.database.usage import record_usage
 from packages.domain.advisories import Basis, load_advisories
 from packages.domain.coverage import Coverage
+from packages.domain.cvss import CALCULATOR
 from packages.domain.identity import (
     ApprovalStatus,
     ArtifactSource,
@@ -5112,9 +5113,10 @@ def test_findings_store_only_server_computed_cvss_scores(
     assert finding["cvss_score"] is None and finding["cvss_vector"] is None  # Unscored.
     route = f"/v1/findings/{finding['id']}/cvss"
     vector = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+    WHY = "Network reachable; downgrade needs a man-in-the-middle position"
 
     scored = upload_client.post(
-        route, json={"vector": vector, "revision": 1}, headers=plain
+        route, json={"vector": vector, "revision": 1, "rationale": WHY}, headers=plain
     )
     assert scored.status_code == 200, scored.text
     body = scored.json()
@@ -5125,6 +5127,18 @@ def test_findings_store_only_server_computed_cvss_scores(
     )
     assert Decimal(str(body["cvss_score"])) == Decimal("5.9")
     assert body["revision"] == 2
+    # The rationale and the calculator that computed the score are kept with it.
+    assert body["cvss_rationale"] == WHY and body["cvss_calculator"] == CALCULATOR
+    history = upload_client.get(
+        f"/v1/findings/{finding['id']}/revisions", headers=plain
+    ).json()
+    assert history[-1]["snapshot"]["finding"]["cvss_rationale"] == WHY
+    # No score without a reason.
+    for missing in ({}, {"rationale": "   short  "}):
+        refused = upload_client.post(
+            route, json={"vector": vector, "revision": 2, **missing}, headers=plain
+        )
+        assert refused.status_code == 422, missing
 
     for bad in (
         "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N",
@@ -5132,22 +5146,28 @@ def test_findings_store_only_server_computed_cvss_scores(
         "9.8",
     ):
         refused = upload_client.post(
-            route, json={"vector": bad, "revision": 2}, headers=plain
+            route, json={"vector": bad, "revision": 2, "rationale": WHY}, headers=plain
         )
         assert refused.status_code == 422, bad
         assert refused.json()["detail"]["code"] == "unscorable_vector"
     forged = upload_client.post(
-        route, json={"vector": vector, "revision": 2, "cvss_score": 10.0}, headers=plain
+        route,
+        json={"vector": vector, "revision": 2, "rationale": WHY, "cvss_score": 10.0},
+        headers=plain,
     )
     assert forged.status_code == 422
     assert (
         upload_client.post(
-            route, json={"vector": vector, "revision": 1}, headers=plain
+            route,
+            json={"vector": vector, "revision": 1, "rationale": WHY},
+            headers=plain,
         ).status_code
         == 409
     )
     cleared = upload_client.post(
-        route, json={"vector": None, "revision": 2}, headers=plain
+        route,
+        json={"vector": None, "revision": 2, "rationale": "Context was insufficient"},
+        headers=plain,
     ).json()
     assert (
         cleared["cvss_score"],
@@ -5158,6 +5178,7 @@ def test_findings_store_only_server_computed_cvss_scores(
         None,
         None,
     )
+    assert cleared["cvss_rationale"] is None and cleared["cvss_calculator"] is None
     with organizations.admin.begin() as connection:
         with pytest.raises(IntegrityError), connection.begin_nested():
             connection.execute(
@@ -5165,10 +5186,22 @@ def test_findings_store_only_server_computed_cvss_scores(
                 .where(Finding.id == UUID(finding["id"]))
                 .values(cvss_score=Decimal("9.8"), revision=Finding.revision + 1)
             )
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                update(Finding)
+                .where(Finding.id == UUID(finding["id"]))
+                .values(
+                    cvss_rationale="No vector at all here",
+                    cvss_calculator="x",
+                    revision=Finding.revision + 1,
+                )
+            )
     with other_session(upload_client, organizations, "reviewer") as reviewer:
         assert (
             upload_client.post(
-                route, json={"vector": vector, "revision": 3}, headers=reviewer
+                route,
+                json={"vector": vector, "revision": 3, "rationale": WHY},
+                headers=reviewer,
             ).status_code
             == 403
         )
@@ -5914,7 +5947,11 @@ def test_r3_2_returned_findings_can_be_completed_by_the_lead(
     assert edited.status_code == 200, edited.text
     scored = upload_client.post(
         route + "/cvss",
-        json={"vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N", "revision": 4},
+        json={
+            "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "revision": 4,
+            "rationale": "Scored after the reviewer's request",
+        },
         headers=plain,
     )
     assert scored.status_code == 200, scored.text

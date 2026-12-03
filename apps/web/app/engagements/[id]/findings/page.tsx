@@ -1,64 +1,84 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { useEffect, useId, useState } from "react";
 
-import { ApiError, api, useOrg } from "../../../lib/api";
+import { ApiError, api } from "../../../lib/api";
+import { useSession } from "../../../lib/session";
 import type { Finding } from "../../../lib/types";
 import { Notice, Status, withOrg } from "../../../lib/ui";
 
+const STATUSES = ["candidate", "needs_evidence", "confirmed", "rejected", "duplicate"] as const;
+
 export default function FindingsPage() {
   const { id } = useParams<{ id: string }>();
-  const org = useOrg(useSearchParams());
+  const session = useSession();
+  const org = session.state === "ready" ? session.current : null;
+  const filterId = useId();
+  const [status, setStatus] = useState("");
   const [findings, setFindings] = useState<Finding[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!org) return;
-    api<Finding[]>(`/v1/engagements/${id}/findings`, org)
+    const query = status ? `?status=${status}` : "";
+    api<Finding[]>(`/v1/engagements/${id}/findings${query}`, org.id)
       .then(setFindings)
-      .catch((failure) =>
-        setError(failure instanceof ApiError ? failure.message : "Could not load findings"),
-      );
-  }, [id, org]);
+      .catch((failure) => setError(failure instanceof ApiError ? failure.message : "Could not load findings"));
+  }, [id, org, status]);
 
-  if (!org) return <Notice kind="error">Choose an organization (missing ?org=).</Notice>;
+  if (!org) return null;
   if (error) return <Notice kind="error">{error}</Notice>;
-  if (!findings) return <p>Loading…</p>;
   return (
     <div className="page">
       <h1>Findings</h1>
-      <p>
-        <Link href={withOrg(`/engagements/${id}/coverage`, org)}>Coverage</Link>
-      </p>
-      {findings.length === 0 ? (
-        <p>No findings yet.</p>
+      <div className="field">
+        <label htmlFor={filterId}>Status</label>
+        <select id={filterId} value={status} onChange={(event) => setStatus(event.target.value)}>
+          <option value="">All</option>
+          {STATUSES.map((value) => (
+            <option key={value} value={value}>
+              {value.replace("_", " ")}
+            </option>
+          ))}
+        </select>
+      </div>
+      {!findings ? (
+        <p>Loading…</p>
+      ) : findings.length === 0 ? (
+        <p>No findings{status ? ` with status ${status.replace("_", " ")}` : " yet"}.</p>
       ) : (
-        <div className="table-scroll"><table>
-          <thead>
-            <tr>
-              <th>Title</th>
-              <th>Status</th>
-              <th>CVSS</th>
-              <th>Uncertainty</th>
-            </tr>
-          </thead>
-          <tbody>
-            {findings.map((finding) => (
-              <tr key={finding.id}>
-                <td>
-                  <Link href={withOrg(`/findings/${finding.id}`, org)}>{finding.title}</Link>
-                </td>
-                <td>
-                  <Status value={finding.status} />
-                </td>
-                <td>{finding.cvss_score === null ? "unscored" : String(finding.cvss_score)}</td>
-                <td>{finding.uncertainty}</td>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Title</th>
+                <th scope="col">Status</th>
+                <th scope="col">CVSS severity</th>
+                <th scope="col">Uncertainty</th>
               </tr>
-            ))}
-          </tbody>
-        </table></div>
+            </thead>
+            <tbody>
+              {findings.map((finding) => (
+                <tr key={finding.id} data-finding={finding.id}>
+                  <td>
+                    <Link href={withOrg(`/findings/${finding.id}`, org.id)}>{finding.title}</Link>
+                  </td>
+                  <td>
+                    <Status value={finding.status} />
+                  </td>
+                  <td data-testid="severity-cell">
+                    {finding.cvss_score === null || finding.cvss_score === undefined
+                      ? "not scored"
+                      : `${String(finding.cvss_score)} ${finding.cvss_severity ?? ""}`}
+                  </td>
+                  <td>{finding.uncertainty}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

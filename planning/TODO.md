@@ -386,15 +386,13 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M6-01
   - Acceptance: Scope draft vs activation visually distinct.
 
-- [ ] **M6-03 — Build live run activity and stop controls**
+- [x] **M6-03 — Build live run activity and stop controls**
   - Dependency: M6-02
   - Acceptance: Server-authoritative state; blocked reasons shown.
-  - Status: Verified, awaiting review
 
-- [ ] **M6-04 — Build approval inbox**
+- [x] **M6-04 — Build approval inbox**
   - Dependency: M6-03
   - Acceptance: Shows exact scope/revision/input/expiry and reviewer reason.
-  - Status: Verified, awaiting review
 
 - [ ] **M6-05 — Build evidence library and viewer**
   - Dependency: M6-04
@@ -404,6 +402,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-06 — Build finding review and severity UI**
   - Dependency: M6-05
   - Acceptance: Evidence, contradiction, status and CVSS rationale visible.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-07 — Build coverage matrix and limits display**
   - Dependency: M6-06

@@ -98,6 +98,8 @@ class FindingOut(BaseModel):
     cvss_vector: str | None = None
     cvss_score: Decimal | None = None
     cvss_severity: str | None = None
+    cvss_rationale: str | None = None
+    cvss_calculator: str | None = None
     instances: list[dict[str, object]] = []
     evidence: list[dict[str, object]] = []
     conflicts: dict[str, object] | None = None
@@ -123,11 +125,16 @@ class CvssBody(BaseModel):
     vector: (
         Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] | None
     )
+    # Why these metric values (or why the score is cleared). Required: no silent scores.
+    rationale: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)
+    ]
     revision: Annotated[int, Field(ge=1)]
 
 
 SCORE_STATUS = {
     "unscorable_vector": 422,
+    "rationale_required": 422,
     "finding_unavailable": 404,
     "stale_revision": 409,
     "finding_closed": 409,
@@ -348,6 +355,7 @@ def findings_router(
                     org_id=access.org_id,
                     finding_id=finding_id,
                     vector=body.vector,
+                    rationale=body.rationale,
                     expected_revision=body.revision,
                     actor=principal.id,
                 )

@@ -873,6 +873,8 @@ class Finding(Base):
     cvss_vector: Mapped[str | None] = mapped_column(String(64))
     cvss_score: Mapped[Decimal | None] = mapped_column(Numeric(3, 1))
     cvss_severity: Mapped[str | None] = mapped_column(String(8))
+    cvss_rationale: Mapped[str | None] = mapped_column(String(2000))
+    cvss_calculator: Mapped[str | None] = mapped_column(String(32))
 
 
 class FindingInstance(Base):
