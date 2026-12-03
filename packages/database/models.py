@@ -1571,6 +1571,9 @@ class ReportRelease(Base):
             ],
         ),
         UniqueConstraint("amends_release_id", name="uq_report_release_amends_once"),
+        UniqueConstraint(
+            "org_id", "engagement_id", "id", name="uq_report_release_binding"
+        ),
         Index(
             "uq_report_release_first",
             "org_id",
@@ -1692,8 +1695,12 @@ class ExportRecord(Base):
     __tablename__ = "export_records"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["org_id", "engagement_id"],
-            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+            ["org_id", "engagement_id", "release_id"],
+            [
+                "sentinel.report_releases.org_id",
+                "sentinel.report_releases.engagement_id",
+                "sentinel.report_releases.id",
+            ],
         ),
         UniqueConstraint(
             "release_id", "finding_id", "project_ref", name="uq_export_record"
@@ -1703,9 +1710,7 @@ class ExportRecord(Base):
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
     org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
     engagement_id: Mapped[UUID] = mapped_column(Uuid())
-    release_id: Mapped[UUID] = mapped_column(
-        Uuid(), ForeignKey("sentinel.report_releases.id")
-    )
+    release_id: Mapped[UUID] = mapped_column(Uuid())
     finding_id: Mapped[UUID] = mapped_column(Uuid())
     project_ref: Mapped[str] = mapped_column(String(128))
     remote_id: Mapped[str | None] = mapped_column(String(128))
@@ -1713,6 +1718,7 @@ class ExportRecord(Base):
     payload_sha256: Mapped[str] = mapped_column(String(64))
     remote_sha256: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[str | None] = mapped_column(String(500))
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

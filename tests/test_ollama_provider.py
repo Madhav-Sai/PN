@@ -178,3 +178,22 @@ def test_health_reports_whether_the_configured_model_is_installed():
         raise httpx2.ReadTimeout("slow", request=request)
 
     assert check_health(settings, httpx2.MockTransport(slow)).detail == "timed out"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://134744072:11434", "http://0x08080808:11434", "http://8.8.2056:11434"],
+)
+def test_numeric_host_forms_are_not_private(url):
+    with pytest.raises(ValueError):
+        private_endpoint(url)
+
+
+def test_health_stops_reading_an_oversized_model_list():
+    from packages.ai.ollama import MAX_TAGS_BYTES, check_health
+
+    big = httpx2.MockTransport(
+        lambda request: httpx2.Response(200, content=b"x" * (MAX_TAGS_BYTES + 10))
+    )
+    health = check_health(OllamaSettings("http://127.0.0.1:11434", "m"), big)
+    assert (health.state, health.detail) == ("error", "model list too large")

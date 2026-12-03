@@ -903,3 +903,9 @@ def test_a_cvss_vector_is_not_a_domain_credential():
         "Vector `CVSS:3.1/AV:L/AC:L/PR:H/UI:R/S:C/C:L/I:L/A:H`",
     ):
         assert redact_text(vector + "\n").text == vector + "\n"
+
+
+def test_a_domain_credential_after_a_label_is_still_masked():
+    """The CVSS exclusion is the metric shape (/AV:), not every colon."""
+    for line in (f"target:corp/admin:{PASSWORD}", f"target:corp/admin:'{PASSWORD}'"):
+        assert PASSWORD not in redact_text(line + "\n").text, line

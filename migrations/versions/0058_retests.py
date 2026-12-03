@@ -110,6 +110,8 @@ BEGIN
     IF TG_OP <> 'INSERT' THEN
         RAISE EXCEPTION 'retest evidence is immutable' USING ERRCODE = '23514';
     END IF;
+    -- Lock the round: a close in progress finishes first, then this sees it closed.
+    PERFORM 1 FROM sentinel.retests AS r WHERE r.id = NEW.retest_id FOR UPDATE;
     IF NOT EXISTS (
         SELECT 1 FROM sentinel.retests AS r
         WHERE r.id = NEW.retest_id AND r.status = 'scheduled'

@@ -6234,6 +6234,32 @@ def test_preview_is_withheld_when_flagged_values_cannot_be_located(
     assert community not in preview.text and "192.0.2.10" not in preview.text
 
 
+def test_a_random_run_across_the_preview_cut_shows_no_part_of_it(
+    organizations, artifact_store
+):
+    from packages.database.redactions import PREVIEW_CHARACTERS
+
+    with make_client(organizations, artifact_store, sandbox_runner) as client:
+        run_across_cut(client, organizations, PREVIEW_CHARACTERS)
+
+
+def run_across_cut(upload_client, organizations, cut):
+    engagement, _, headers = approved_scope(upload_client, organizations, "cut-run")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    key = "".join("Qw7rKzP2xLm4Nv8B"[i % 16] + str(i % 9) for i in range(20))
+    filler = ("observed banner " * 5000)[: cut - 15]
+    note = upload_client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"text": f"{filler}{key}\nend"},
+        headers=plain,
+    ).json()
+    route = f"/v1/artifacts/{note['id']}"
+    upload_client.post(route + "/redactions", headers=plain)
+    preview = upload_client.get(route + "/preview", headers=plain).json()
+    assert preview["withheld"] is False and preview["truncated"] is True
+    assert key[:12] not in preview["content"]
+
+
 # --- M4-08 usage and pricing metadata ------------------------------------------------
 
 
@@ -7027,6 +7053,56 @@ def test_export_retries_never_duplicate_and_remote_edits_are_not_overwritten(
         headers=lead,
     )
     assert unconfigured.json()["detail"]["code"] == "export_target_unconfigured"
+
+
+def test_concurrent_exports_of_one_release_create_one_remote_record(
+    organizations, artifact_store
+):
+    from packages.integrations.remote_reports import MemoryRemote
+
+    entered, go = threading.Event(), threading.Event()
+
+    class PausingRemote(MemoryRemote):
+        def find_by_marker(self, project, finding_id):
+            found = super().find_by_marker(project, finding_id)
+            if not entered.is_set():
+                entered.set()
+                go.wait(10)  # The first request stalls between lookup and create.
+            return found
+
+    remote = PausingRemote()
+    with make_client(
+        organizations, artifact_store, sandbox_runner, 4096, export_remote=remote
+    ) as client:
+        engagement, _, headers = approved_scope(client, organizations, "export-race")
+        plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+        snapshot, _ = clean_snapshot(organizations, engagement, 1, "Legacy TLS")
+        with other_session(client, organizations, "reviewer") as reviewer:
+            release = client.post(
+                f"/v1/report-snapshots/{snapshot}/releases",
+                json={"reason": "Reviewed against the evidence and QA"},
+                headers=reviewer,
+            ).json()
+        route = f"/v1/report-releases/{release['id']}/exports"
+        results = {}
+
+        def first():
+            results["first"] = client.post(
+                route, json={"project_ref": "p1"}, headers=plain
+            ).json()
+
+        worker = threading.Thread(target=first)
+        worker.start()
+        assert entered.wait(10)
+        # A retry while the first request is mid-flight sends nothing.
+        results["second"] = client.post(
+            route, json={"project_ref": "p1"}, headers=plain
+        ).json()
+        go.set()
+        worker.join(15)
+    assert results["second"].get("in_progress") == 1, results
+    assert results["first"].get("created") == 1, results
+    assert len(remote.projects["p1"]) == 1 and remote.calls.count("create") == 1
 
 
 # --- M6-17 retest lifecycle ---------------------------------------------------------

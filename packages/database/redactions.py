@@ -153,9 +153,11 @@ def restricted_preview(
         )
     _, data = read_artifact(connection, store, existing.derived_artifact_id)
     text = data.decode("utf-8")
+    # Replace random-looking runs before cutting, so a run that straddles the cut
+    # cannot leave a shorter, unreplaced head. Brackets keep masks out of a run.
+    text = HIGH_ENTROPY.sub("[FLAGGED:review]", text)
     truncated = len(text) > PREVIEW_CHARACTERS
-    # Brackets keep masks ([REDACTED:kind]) out of a run.
-    text = HIGH_ENTROPY.sub("[FLAGGED:review]", text[:PREVIEW_CHARACTERS])
+    text = text[:PREVIEW_CHARACTERS]
     return Preview(
         existing.derived_artifact_id,
         text,

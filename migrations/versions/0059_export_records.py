@@ -3,7 +3,8 @@
 One row per (release, finding, target project). The row is written before the remote
 call, so a crash or a lost response leaves a record; a retry first looks the finding
 up on the remote side by its PN finding ID and adopts it, so it never creates a second
-copy. The hash of what the remote held after our last write tells an analyst's edit
+copy. A row is claimed while one request talks to the remote, so two concurrent requests
+never both look up and create. The hash of what the remote held after our last write tells an analyst's edit
 from ours: an edited remote finding becomes a conflict and is never overwritten; a
 deleted one needs a person. Rows are never deleted.
 """
@@ -35,12 +36,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column("org_id", sa.Uuid(), nullable=False),
         sa.Column("engagement_id", sa.Uuid(), nullable=False),
-        sa.Column(
-            "release_id",
-            sa.Uuid(),
-            sa.ForeignKey("sentinel.report_releases.id"),
-            nullable=False,
-        ),
+        sa.Column("release_id", sa.Uuid(), nullable=False),
         sa.Column("finding_id", sa.Uuid(), nullable=False),
         sa.Column("project_ref", sa.String(128), nullable=False),
         sa.Column("remote_id", sa.String(128)),
@@ -48,6 +44,9 @@ def upgrade() -> None:
         sa.Column("payload_sha256", sa.String(64), nullable=False),
         sa.Column("remote_sha256", sa.String(64)),
         sa.Column("detail", sa.String(500)),
+        # Held while one request talks to the remote, so a concurrent retry cannot
+        # look up and create the same record twice. Expires if that request dies.
+        sa.Column("claimed_until", sa.DateTime(timezone=True)),
         sa.Column(
             "created_by", sa.Uuid(), sa.ForeignKey("sentinel.users.id"), nullable=False
         ),
@@ -57,9 +56,14 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.func.now(),
         ),
+        # The release must be of the same tenant and engagement.
         sa.ForeignKeyConstraint(
-            ["org_id", "engagement_id"],
-            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+            ["org_id", "engagement_id", "release_id"],
+            [
+                "sentinel.report_releases.org_id",
+                "sentinel.report_releases.engagement_id",
+                "sentinel.report_releases.id",
+            ],
         ),
         sa.UniqueConstraint(
             "release_id", "finding_id", "project_ref", name="uq_export_record"
@@ -98,7 +102,8 @@ def upgrade() -> None:
         ON sentinel.export_records TO sentinel_runtime
     """)
     op.execute("""
-        GRANT UPDATE (remote_id, state, payload_sha256, remote_sha256, detail, updated_at)
+        GRANT UPDATE (remote_id, state, payload_sha256, remote_sha256, detail, updated_at,
+                      claimed_until)
         ON sentinel.export_records TO sentinel_runtime
     """)
     op.execute(f"""

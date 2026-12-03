@@ -14,7 +14,7 @@ from contextlib import AbstractContextManager
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, or_, select, text, update
 from sqlalchemy.engine import Connection
 
 from packages.database.models import ExportRecord
@@ -79,12 +79,35 @@ def _last_written(
         )
 
 
+CLAIM_SECONDS = 300
+
+
+def _claim(transaction: Transaction, record_id: UUID) -> bool:
+    """Atomically take the row for this request; False if another request holds it."""
+    with transaction() as (connection, _, _):
+        taken = connection.execute(
+            update(ExportRecord)
+            .where(
+                ExportRecord.id == record_id,
+                or_(
+                    ExportRecord.claimed_until.is_(None),
+                    ExportRecord.claimed_until < func.now(),
+                ),
+            )
+            .values(
+                claimed_until=func.now() + text(f"interval '{CLAIM_SECONDS} seconds'")
+            )
+            .returning(ExportRecord.id)
+        ).first()
+        return taken is not None
+
+
 def _record(transaction: Transaction, record_id: UUID, **values: Any) -> None:
     with transaction() as (connection, _, _):
         connection.execute(
             update(ExportRecord)
             .where(ExportRecord.id == record_id)
-            .values(**values, updated_at=func.now())
+            .values(**values, updated_at=func.now(), claimed_until=None)
         )
 
 
@@ -109,7 +132,19 @@ def export_findings(
             project=project,
             digest=digest,
         )
-        state = _send(transaction, remote, row, project, payload, digest)
+        if not _claim(transaction, row["id"]):
+            state = "in_progress"  # Another request is sending this one right now.
+        else:
+            # Re-read after the claim: the previous holder may have just finished.
+            row = _ledger(
+                transaction,
+                engagement_id=engagement_id,
+                release_id=release_id,
+                finding_id=finding_id,
+                project=project,
+                digest=digest,
+            )
+            state = _send(transaction, remote, row, project, payload, digest)
         counts[state] = counts.get(state, 0) + 1
     return counts
 

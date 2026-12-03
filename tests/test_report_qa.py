@@ -59,3 +59,18 @@ def test_missing_references_and_inconsistent_scores_are_blocked():
     assert [w.check for w in check_release(contradicted, SNAPSHOT).warnings] == [
         "contradiction"
     ]
+
+
+def test_raw_fields_and_random_looking_secrets_are_blocked():
+    """Escaping in an export must not hide a secret; random keys are not exempt."""
+    for summary in (
+        "api_key: Qw7rKzP2x",
+        "NT hash 8846f7eaee8fb117ad06bdd830b7586c found",
+        "key " + "".join("Ab3dE9fG2hJ7kL4m"[i % 16] + str(i % 7) for i in range(20)),
+    ):
+        content = copy.deepcopy(CONTENT)
+        content["findings"][0]["summary"] = summary
+        result = check_release(content, SNAPSHOT)
+        assert "secret" in checks(result), summary
+    # The digests and IDs the report prints on purpose do not block it.
+    assert check_release(CONTENT, SNAPSHOT).passed

@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
@@ -195,6 +196,11 @@ def reports_router(
                 )
         except SnapshotRefused as error:
             raise refused(error) from None
+        except OperationalError as error:
+            if getattr(error.orig, "sqlstate", None) != "40001":
+                raise
+            # A concurrent change under REPEATABLE READ: nothing was stored; retry.
+            raise refused(SnapshotRefused("concurrent_snapshot")) from None
         response.headers["Location"] = f"/v1/report-snapshots/{record.id}"
         return SnapshotOut.of(record)
 

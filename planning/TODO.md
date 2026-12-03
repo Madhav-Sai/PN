@@ -406,35 +406,30 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M6-06
   - Acceptance: Counts match deterministic backend, no fake progress.
 
-- [ ] **M6-08 — Build local model and budget settings**
+- [x] **M6-08 — Build local model and budget settings**
   - Dependency: M6-07
   - Acceptance: Cloud disabled; provider health and usage shown.
-  - Status: Verified, awaiting review
 
-- [ ] **M6-09 — Create report snapshot schema**
+- [x] **M6-09 — Create report snapshot schema**
   - Dependency: M6-08
   - Acceptance: Immutable snapshot captures approved findings and limitations.
-  - Status: Verified, awaiting review
 
-- [ ] **M6-10 — Build deterministic Markdown and CSV exports**
+- [x] **M6-10 — Build deterministic Markdown and CSV exports**
   - Dependency: M6-09
   - Acceptance: Counts, dates and evidence references match snapshot.
-  - Status: Verified, awaiting review
 
-- [ ] **M6-11 — Build AI narrative draft with claim references**
+- [x] **M6-11 — Build AI narrative draft with claim references**
   - Dependency: M6-10
   - Acceptance: Invalid claims flagged; reviewer sees draft.
-  - Status: Verified, awaiting review
 
 - [ ] **M6-12 — Implement QA and redaction export checks**
   - Dependency: M6-11
   - Acceptance: Secrets, unsupported claims and placeholder fixtures blocked.
   - Status: Verified, awaiting review
 
-- [ ] **M6-13 — Implement final approval and amendment revisions**
+- [x] **M6-13 — Implement final approval and amendment revisions**
   - Dependency: M6-12
   - Acceptance: Unauthorized release denied; original snapshot preserved.
-  - Status: Verified, awaiting review
 
 - [ ] **M6-14 — Inspect SysReptor API and report template**
   - Dependency: M6-13
@@ -451,10 +446,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Acceptance: Retry cannot silently duplicate remote records.
   - Status: Verified, awaiting review
 
-- [ ] **M6-17 — Build retest lifecycle**
+- [x] **M6-17 — Build retest lifecycle**
   - Dependency: M6-16
   - Acceptance: New evidence linked; original finding history preserved.
-  - Status: Verified, awaiting review
 
 - [ ] **M6-18 — Run UI accessibility and E2E gate G6**
   - Dependency: M6-17

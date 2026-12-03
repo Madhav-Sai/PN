@@ -2401,3 +2401,34 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - `scripts/check-db.sh -q`: 202 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
 - **G6 status:** M6-14 is blocked (SysReptor), so the export parts of G6 are evidenced against the memory stand-in only. **Stop here for the independent G6 review**, as the rules require at milestone gates. M6-05 and M6-08 to M6-18 await that review.
+
+## 2026-12-03 — G6 gate review at 8ba0801: not passed; fixes
+The reviewer reproduced all suites (833, 202, 10 PASS).
+- **Verdicts:** M6-10 Accept; M6-18 Accept. M6-08, M6-09, M6-11, M6-13 and M6-17 Accept with notes. M6-05, M6-12 and M6-15/16 Changes requested.
+
+**Major fixes:**
+1. **M6-12:** QA now scans every raw free-text field as well as the rendered exports, so Markdown escaping cannot hide a secret: scope, limitations, and each finding's title, summary, rationale, review reason, assets and evidence locators and notes. Random-looking runs are no longer exempt as a kind. Only the digests and IDs the report prints on purpose are taken out before scanning. The reviewer's repros (`api_key: …`, an NT hash, a 40-character key) are now blockers. Mutation detected: raw-field scan removed.
+2. **M6-16:** each ledger row is claimed atomically (`claimed_until`, 5-minute expiry) before any remote call. A concurrent retry gets `in_progress` and sends nothing; the claim is released when the result is recorded. `test_concurrent_exports_of_one_release_create_one_remote_record` pauses a remote between lookup and create: there is one create and one remote record. Mutation detected: no claim.
+3. **M6-05:** random-looking runs are replaced before the preview is cut, so a run straddling 64K leaves no visible head. `test_a_random_run_across_the_preview_cut_shows_no_part_of_it`.
+
+**Minor fixes:**
+- Redaction: the CVSS exclusion is now the metric shape (`/AV:`, `/AC:` …). `target:corp/admin:pw`, including the quoted form, is masked again (regression test added).
+- The local model endpoint refuses dotless numeric hosts (decimal, hex, octal IPv4 forms such as `134744072`), and the health check reads the model list streamed with a 256 KB cap (tests).
+- Retests: adding evidence locks the round, so it cannot attach after a concurrent close commits.
+- `export_records.release_id` is bound to a release of the same org and engagement (new `uq_report_release_binding`). 0057 and 0059 were amended before any release, so development databases must be rebuilt.
+- A serialization failure while taking a snapshot under REPEATABLE READ returns 409 `concurrent_snapshot`, not 500.
+
+**Recorded, not fixed:**
+- The internal model URL is shown to owners and leads.
+- "Check again" returns the 15-second cache.
+- An amended release can still be exported.
+- `export_records.finding_id` has no foreign key (it is a snapshot value).
+- The retest independence rule is not test-detectable while there is one membership per org.
+- Only serious and critical axe issues fail a check.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 839 passed.
+- `scripts/check-db.sh -q`: 204 passed.
+- `scripts/check-web-ui.sh`: 10 PASS.
+
+G6 needs re-review.

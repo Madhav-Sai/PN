@@ -129,6 +129,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["narrative_id"], ["sentinel.report_narratives.id"]),
         sa.ForeignKeyConstraint(["amends_release_id"], ["sentinel.report_releases.id"]),
         sa.UniqueConstraint("amends_release_id", name="uq_report_release_amends_once"),
+        sa.UniqueConstraint(
+            "org_id", "engagement_id", "id", name="uq_report_release_binding"
+        ),
         sa.CheckConstraint("qa_passed", name="ck_report_release_qa"),
         sa.CheckConstraint(
             "length(btrim(reason)) >= 10", name="ck_report_release_reason"

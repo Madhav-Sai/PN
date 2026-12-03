@@ -12,12 +12,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from packages.domain.cvss import severity
-from packages.domain.redaction import Action, redact_text
+from packages.domain.redaction import redact_text
 from packages.domain.report_export import EXPORTS, render
 
-# Flags that point at an exact long random run; those are not secrets by themselves
-# here (artifact digests, hashes) and the exports print SHA-256 values on purpose.
-LOCATED_FLAGS = frozenset({"high_entropy_string"})
 PLACEHOLDERS = re.compile(
     r"(?i)\b(?:TODO|TBD|FIXME|XXX+|lorem ipsum|placeholder|insert [a-z ]{1,30} here)\b"
     r"|\[(?:insert|placeholder|tbd)[^\]]{0,60}\]|\{\{[^}]{0,60}\}\}"
@@ -42,16 +39,71 @@ class QaResult:
         return not self.blockers
 
 
-def _secret_issues(name: str, text: str) -> list[Issue]:
+KNOWN_VALUE = "[known-value]"
+
+
+def _known_values(content: dict[str, Any], snapshot: dict[str, Any]) -> set[str]:
+    """Values the report prints on purpose that look random: digests and IDs."""
+    values = {snapshot["content_sha256"], content["scope"]["rules_hash"]}
+    values.add(content["methodology"]["sha256"])
+    for finding in content["findings"]:
+        values.add(finding["id"])
+        for evidence in finding["evidence"]:
+            values.update(
+                v
+                for v in (
+                    evidence["artifact_sha256"],
+                    evidence["artifact_id"],
+                    evidence["link_id"],
+                )
+                if v
+            )
+    return {v for v in values if isinstance(v, str) and len(v) >= 8}
+
+
+def _secret_issues(name: str, text: str, known: set[str]) -> list[Issue]:
+    """Every redactor hit is a blocker, random-looking runs included, except values
+    the snapshot itself prints (digests, IDs), which are taken out first."""
+    for value in sorted(known, key=len, reverse=True):
+        text = text.replace(value, KNOWN_VALUE)
     result = redact_text(text)
     if result.text is None:
         return [Issue("secret", name, f"could not be checked: {result.unsupported}")]
-    issues = []
-    for hit in result.hits:
-        if hit.action is Action.FLAGGED and hit.kind in LOCATED_FLAGS:
-            continue
-        issues.append(Issue("secret", f"{name} line {hit.line}", hit.kind))
-    return issues
+    return [Issue("secret", f"{name} line {hit.line}", hit.kind) for hit in result.hits]
+
+
+def _raw_texts(content: dict[str, Any]) -> dict[str, str]:
+    """Every free-text field as stored, before any export escaping, per finding."""
+    texts = {}
+    scope = content["scope"]
+    texts["scope"] = "\n".join(
+        str(v)
+        for v in (
+            scope.get("authorization_reference"),
+            *scope.get("targets", []),
+            *scope.get("exclusions", []),
+        )
+        if v
+    )
+    texts["limitations"] = "\n".join(
+        [*content["limitations"]["standing"]]
+        + [
+            f"{item.get('rationale') or ''}\n{item.get('limitation') or ''}"
+            for item in content["limitations"]["open_checks"]
+        ]
+    )
+    for finding in content["findings"]:
+        severity = finding["severity"]
+        parts = [
+            finding["title"],
+            finding["summary"],
+            severity.get("rationale") or "",
+            finding["review"].get("reason") or "",
+            *[item["asset"] for item in finding["affected"]],
+            *[f"{e['locator']}\n{e.get('note') or ''}" for e in finding["evidence"]],
+        ]
+        texts[f"finding {finding['id']}"] = "\n".join(parts)
+    return texts
 
 
 def _placeholder_issues(name: str, text: str) -> list[Issue]:
@@ -103,8 +155,12 @@ def check_release(
                             problem.split(":", 1)[0],
                         )
                     )
+    # Raw fields too: escaping in an export can hide a secret from the scan while the
+    # raw value is still sent elsewhere (the reporting-tool payload).
+    texts.update(_raw_texts(content))
+    known = _known_values(content, snapshot)
     for name, text in texts.items():
-        blockers += _secret_issues(name, text)
+        blockers += _secret_issues(name, text, known)
         blockers += _placeholder_issues(name, text)
     for finding in content["findings"]:
         where = f"finding {finding['id']}"

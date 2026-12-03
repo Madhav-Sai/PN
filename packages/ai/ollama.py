@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import re
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -19,6 +20,9 @@ from packages.ai.contracts import (
 
 MAX_RESPONSE_BYTES = 1_000_000
 INTERNAL_SUFFIXES = (".internal", ".local", ".lan", ".home.arpa")
+NUMERIC_HOST = re.compile(
+    r"(?i)(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}"
+)
 
 
 def private_endpoint(url: str) -> str:
@@ -38,6 +42,10 @@ def private_endpoint(url: str) -> str:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
+        # A dotless number (134744072, 0x08080808, 010) is an IPv4 address to the
+        # resolver, possibly a public one: refuse it rather than guess.
+        if NUMERIC_HOST.fullmatch(host):
+            raise ValueError("model endpoint must be a private host") from None
         if "." in host and not host.endswith(INTERNAL_SUFFIXES):
             raise ValueError("model endpoint must be a private host") from None
     else:
@@ -173,11 +181,19 @@ def check_health(
             follow_redirects=False,
             trust_env=False,
         ) as client:
-            response = client.get(
+            with client.stream(
+                "GET",
                 private_endpoint(settings.base_url) + "/api/tags",
                 headers={"Accept": "application/json"},
-            )
-            raw = response.content
+            ) as response:
+                chunks: list[bytes] = []
+                size = 0
+                for chunk in response.iter_bytes():
+                    size += len(chunk)
+                    if size > MAX_TAGS_BYTES:
+                        return Health("error", "model list too large", elapsed())
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
     except httpx2.TimeoutException:
         return Health("unreachable", "timed out", elapsed())
     except httpx2.HTTPError:
