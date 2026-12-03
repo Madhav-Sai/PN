@@ -59,6 +59,12 @@ try {
     }
     if (path.endsWith("/narratives")) return json(state.narratives);
     if (path === "/v1/report-narratives/n1") return json(narrative);
+    if (path.endsWith("/qa")) {
+      const withDraft = new URL(request.url()).searchParams.get("narrative") === "n1";
+      return json({ snapshot_id: "s1", narrative_id: withDraft ? "n1" : null, passed: !withDraft,
+        blockers: withDraft ? [{ check: "unsupported_claim", where: "narrative section 1 paragraph 2", detail: "no_claims" }] : [],
+        warnings: [] });
+    }
     const exported = path.match(/^\/v1\/report-snapshots\/([^/]+)\/exports\/(.+)$/);
     if (exported) {
       exportsAsked.push({ name: exported[2], org: request.headers()["x-organization-id"] });
@@ -90,6 +96,13 @@ try {
   check((await draft.innerText()).includes("AI draft, not reviewed"), "draft not labelled");
   check((await draft.locator('[data-invalid="true"]').count()) === 1, "invalid paragraph not marked");
   check((await draft.locator('[data-invalid="true"]').innerText()).includes("no claims"), "problem not shown");
+  await draft.getByRole("button", { name: "Check this draft for release" }).click();
+  await draft.getByTestId("qa").waitFor();
+  check((await draft.getByTestId("qa").getAttribute("data-passed")) === "false", "draft QA should block");
+  check((await draft.locator('[data-issue="unsupported_claim"]').innerText()).includes("paragraph 2"), "blocker location");
+  await first.getByRole("button", { name: "Check for release", exact: true }).click();
+  check(await first.getByText("No blockers: this can go to a reviewer for release.").isVisible().catch(() => false)
+    || (await first.getByText("No blockers").first().waitFor().then(() => true)), "snapshot QA should pass");
   state.modelUp = false;
   await first.getByRole("button", { name: "Draft narrative with the local model" }).click();
   await first.getByText("No local model is available, so no draft was made.").waitFor();

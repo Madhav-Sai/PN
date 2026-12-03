@@ -895,3 +895,11 @@ def test_the_preview_is_withheld_unless_every_flag_is_located():
             report(("high_entropy_string", "flagged"), (kind, "flagged"))
         )
     assert must_withhold(report(unsupported="redaction_conflict"))
+
+
+def test_a_cvss_vector_is_not_a_domain_credential():
+    for vector in (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "Vector `CVSS:3.1/AV:L/AC:L/PR:H/UI:R/S:C/C:L/I:L/A:H`",
+    ):
+        assert redact_text(vector + "\n").text == vector + "\n"

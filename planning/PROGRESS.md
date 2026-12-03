@@ -2268,3 +2268,26 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
   - `scripts/check.sh`: exit 0, 825 passed.
   - `scripts/check-db.sh -q`: 198 passed.
   - `scripts/check-web-ui.sh`: 10 PASS.
+
+## 2026-12-03 — M6-12 QA and redaction export checks: Verified, awaiting review
+- **`packages/domain/report_qa.py`** checks the snapshot's three rendered exports and, optionally, one narrative draft. It is deterministic and read-only.
+- **Blockers:**
+  - secret: any redactor mask, or any flag other than located entropy runs (the exports print SHA-256 values on purpose);
+  - placeholder or fixture text: TODO, TBD, FIXME, XXX, lorem ipsum, `[insert …]`, `{{…}}`, `SYNTHETIC-FIXTURE`, `example.com`/`.org`/`.net`;
+  - unsupported claims: each narrative paragraph problem;
+  - missing references: a confirmed finding with no supporting evidence or no affected asset;
+  - inconsistent score: the rating does not match the score's band.
+- **Warnings:** contradicting evidence, possible duplicates (same title and assets), and no confirmed findings.
+- Results give the check, location and kind, never the matched text.
+- **API:** `GET /v1/report-snapshots/{id}/qa[?narrative=…]` (`read_reports`). A narrative from another snapshot gets 404.
+- **Web:** "Check for release" per snapshot and "Check this draft for release" in the draft view, listing blockers and warnings.
+- **Redactor fix found here:** CVSS vectors (`AV:N/AC:H/…`) were masked as `domain/user:password`. Impacket domain rules now ignore a `domain/` directly after `:`. A regression test was added; all 297 redaction tests pass.
+- **Tests:**
+  - Unit: a clean snapshot passes; secret (value not repeated), placeholder and fixture, unsupported claim, a secret in the draft, missing references, inconsistent score, contradiction warning.
+  - Integration: the fixture's synthetic authorization reference and an invalid draft claim block release, with no matched text in the response; the wrong snapshot for a draft gets 404.
+  - The e2e test was extended.
+  - Mutations detected (4): secret check off, placeholder check off, claims ignored, score check off.
+- **Commands:**
+  - `scripts/check.sh`: exit 0, 830 passed.
+  - `scripts/check-db.sh -q`: 198 passed.
+  - `scripts/check-web-ui.sh`: 10 PASS.

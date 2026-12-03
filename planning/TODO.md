@@ -429,6 +429,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-12 — Implement QA and redaction export checks**
   - Dependency: M6-11
   - Acceptance: Secrets, unsupported claims and placeholder fixtures blocked.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-13 — Implement final approval and amendment revisions**
   - Dependency: M6-12

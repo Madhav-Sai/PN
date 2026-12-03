@@ -37,6 +37,7 @@ from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
 from packages.domain.report_export import EXPORTS, render
+from packages.domain.report_qa import check_release
 
 REFUSED = {
     "engagement_unavailable": 404,
@@ -74,6 +75,20 @@ def refused(error: SnapshotRefused) -> HTTPException:
         {"detail": "snapshot refused", "code": error.reason},
         headers=PRIVATE_HEADERS,
     )
+
+
+class IssueOut(BaseModel):
+    check: str
+    where: str
+    detail: str
+
+
+class QaOut(BaseModel):
+    snapshot_id: UUID
+    narrative_id: UUID | None
+    passed: bool
+    blockers: list[IssueOut]
+    warnings: list[IssueOut]
 
 
 class NarrativeOut(BaseModel):
@@ -306,6 +321,44 @@ def reports_router(
         return NarrativeDetail(
             **NarrativeOut.model_validate(record, from_attributes=True).model_dump(),
             content=json.loads(text),
+        )
+
+    @router.get("/v1/report-snapshots/{snapshot_id}/qa")
+    def qa(
+        request: Request,
+        response: Response,
+        snapshot_id: UUID,
+        org_id: OrgHeader,
+        narrative: UUID | None = None,
+    ) -> QaOut:
+        """Release checks on the snapshot's exports and, if named, one narrative draft."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request, store, engine, org_id, Permission.READ_REPORTS
+            ) as (connection, _, _):
+                record = get_snapshot_record(connection, snapshot_id)
+                text, digest = snapshot_content(connection, snapshot_id)
+                draft = None
+                if narrative is not None:
+                    if get_narrative_record(connection, narrative).snapshot_id != (
+                        snapshot_id
+                    ):
+                        raise SnapshotRefused("narrative_unavailable")
+                    draft = json.loads(narrative_content(connection, narrative))
+        except SnapshotRefused as error:
+            raise refused(error) from None
+        result = check_release(
+            json.loads(text),
+            {"revision": record.revision, "content_sha256": digest},
+            draft,
+        )
+        return QaOut(
+            snapshot_id=snapshot_id,
+            narrative_id=narrative,
+            passed=result.passed,
+            blockers=[IssueOut(**vars(i)) for i in result.blockers],
+            warnings=[IssueOut(**vars(i)) for i in result.warnings],
         )
 
     return router

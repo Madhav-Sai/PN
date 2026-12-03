@@ -25,6 +25,57 @@ type NarrativeSummary = { id: string; invalid_paragraphs: number; model: string;
 type Paragraph = { text: string; claims: { finding_id: string; evidence_link_ids: string[] }[]; problems: string[] };
 type Narrative = NarrativeSummary & { content: { sections: { heading: string; paragraphs: Paragraph[] }[] } };
 
+type Qa = { passed: boolean; blockers: Issue[]; warnings: Issue[] };
+type Issue = { check: string; where: string; detail: string };
+
+/** Release checks: blockers stop a release; matched text is never shown. */
+function QaCheck({ snapshot, org, narrative, label }: { snapshot: Snapshot; org: string; narrative?: string; label: string }) {
+  const [qa, setQa] = useState<Qa | null>(null);
+  const [failed, setFailed] = useState(false);
+  const query = narrative ? `?narrative=${narrative}` : "";
+  return (
+    <div className="qa">
+      <button
+        type="button"
+        onClick={() =>
+          void api<Qa>(`/v1/report-snapshots/${snapshot.id}/qa${query}`, org)
+            .then((result) => {
+              setQa(result);
+              setFailed(false);
+            })
+            .catch(() => setFailed(true))
+        }
+      >
+        {label}
+      </button>
+      {failed && <Notice kind="error">The checks could not run.</Notice>}
+      {qa && (
+        <div data-testid="qa" data-passed={qa.passed}>
+          <Notice kind={qa.passed ? "info" : "error"}>
+            {qa.passed
+              ? "No blockers: this can go to a reviewer for release."
+              : `${qa.blockers.length} blocker(s): this cannot be released until they are fixed.`}
+          </Notice>
+          {[...qa.blockers.map((i) => ["Blocker", i] as const), ...qa.warnings.map((i) => ["Warning", i] as const)].length > 0 && (
+            <ul>
+              {qa.blockers.map((issue, n) => (
+                <li key={`b${n}`} data-issue={issue.check}>
+                  <strong>Blocker:</strong> {issue.check.replaceAll("_", " ")} in {issue.where} ({issue.detail.replaceAll("_", " ")})
+                </li>
+              ))}
+              {qa.warnings.map((issue, n) => (
+                <li key={`w${n}`} data-issue={issue.check}>
+                  Warning: {issue.check.replaceAll("_", " ")} in {issue.where} ({issue.detail})
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** An AI draft, with every invalid claim marked; never a report by itself. */
 function Drafts({ snapshot, org, canDraft }: { snapshot: Snapshot; org: string; canDraft: boolean }) {
   const [list, setList] = useState<NarrativeSummary[] | null>(null);
@@ -97,6 +148,7 @@ function Drafts({ snapshot, org, canDraft }: { snapshot: Snapshot; org: string; 
           <Notice kind="error">
             AI draft, not reviewed. Paragraphs marked invalid cite findings or facts the snapshot does not support.
           </Notice>
+          <QaCheck snapshot={snapshot} org={org} narrative={open.id} label="Check this draft for release" />
           {open.content.sections.map((section, s) => (
             <section key={s}>
               <h4>{section.heading}</h4>
@@ -216,6 +268,7 @@ export default function ReportsPage() {
                   </button>
                 ))}
               </div>
+              <QaCheck snapshot={snapshot} org={org.id} label="Check for release" />
               <Drafts snapshot={snapshot} org={org.id} canDraft={can(org, "create_report_snapshot")} />
             </li>
           ))}

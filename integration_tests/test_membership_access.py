@@ -6718,6 +6718,30 @@ def test_narrative_draft_flags_invalid_claims_and_reviewers_see_it(
         assert good["problems"] == []
         assert {p.split(":")[0] for p in bad["problems"]} == {"unknown_finding"}
 
+        # M6-12: release checks block the invalid claim and the fixture placeholder,
+        # without repeating any matched text.
+        qa = client.get(
+            f"/v1/report-snapshots/{snapshot['id']}/qa?narrative={body['id']}",
+            headers=plain,
+        )
+        assert qa.status_code == 200, qa.text
+        result = qa.json()
+        assert result["passed"] is False
+        assert {"unsupported_claim", "placeholder"} <= {
+            b["check"] for b in result["blockers"]
+        }
+        assert "SYNTHETIC" not in qa.text
+        other = client.post(
+            f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+        ).json()
+        assert (
+            client.get(
+                f"/v1/report-snapshots/{other['id']}/qa?narrative={body['id']}",
+                headers=plain,
+            ).status_code
+            == 404
+        )
+
         # Without a usable answer: no draft is stored, and the use is recorded.
         model.script.extend([RuntimeError("down")])
         refused = client.post(route, headers=plain)

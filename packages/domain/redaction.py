@@ -148,7 +148,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/.-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s'\"]{1,256})"
+            r"(?<![\w/.:-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s'\"]{1,256})"
             rf"@(?:{DNS_HOST}|{IP_HOST}){HOST_END}"
         ),
         1,
@@ -157,7 +157,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/.-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s@'\"]{1,256})"
+            r"(?<![\w/.:-])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:([^\s@'\"]{1,256})"
             r"(?=[\s'\"]|$)"
         ),
         1,
@@ -344,7 +344,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "impacket_credentials",
         re.compile(
-            r"(?<![\w/])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:(['\"])"
+            r"(?<![\w/:])[A-Za-z][\w.-]{0,63}/[A-Za-z_][\w.$-]{0,63}:(['\"])"
             r"((?:(?!\1)[^\r\n]){1,256})\1"
         ),
         2,
