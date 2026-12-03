@@ -30,33 +30,51 @@ class TenantMembership:
 
 @contextmanager
 def tenant_transaction(
-    engine: Engine, actor: UserId, org_id: OrganizationId
+    engine: Engine,
+    actor: UserId,
+    org_id: OrganizationId,
+    *,
+    isolation: str | None = None,
 ) -> Iterator[tuple[Connection, TenantMembership]]:
-    with engine.begin() as connection:
-        connection.execute(
-            text("SELECT set_config('sentinel.user_id', :actor, true)"),
-            {"actor": str(actor)},
-        )
-        row = connection.execute(
-            select(Organization.id, Organization.name, Membership.role)
-            .select_from(Membership)
-            .join(Organization, Organization.id == Membership.org_id)
-            .join(User, User.id == Membership.user_id)
-            .where(
-                Membership.org_id == org_id,
-                Membership.user_id == actor,
-                Organization.status == OrganizationStatus.ACTIVE,
-                User.status == UserStatus.ACTIVE,
-            )
-        ).one_or_none()
-        if row is None:
-            raise OrganizationUnavailable
+    """One transaction with the caller's tenant context set.
 
-        connection.execute(
-            text("SELECT set_config('sentinel.org_id', :org, true)"),
-            {"org": str(row.id)},
+    `isolation="REPEATABLE READ"` gives every statement one snapshot, for reads that
+    must reconcile (coverage counts, report snapshots).
+    """
+    with engine.connect() as outer:
+        if isolation is not None:
+            outer.execution_options(isolation_level=isolation)
+        with outer.begin():
+            yield from _tenant_context(outer, actor, org_id)
+
+
+def _tenant_context(
+    connection: Connection, actor: UserId, org_id: OrganizationId
+) -> Iterator[tuple[Connection, TenantMembership]]:
+    connection.execute(
+        text("SELECT set_config('sentinel.user_id', :actor, true)"),
+        {"actor": str(actor)},
+    )
+    row = connection.execute(
+        select(Organization.id, Organization.name, Membership.role)
+        .select_from(Membership)
+        .join(Organization, Organization.id == Membership.org_id)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.org_id == org_id,
+            Membership.user_id == actor,
+            Organization.status == OrganizationStatus.ACTIVE,
+            User.status == UserStatus.ACTIVE,
         )
-        yield connection, TenantMembership(row.id, row.name, row.role)
+    ).one_or_none()
+    if row is None:
+        raise OrganizationUnavailable
+
+    connection.execute(
+        text("SELECT set_config('sentinel.org_id', :org, true)"),
+        {"org": str(row.id)},
+    )
+    yield connection, TenantMembership(row.id, row.name, row.role)
 
 
 def member_organizations(engine: Engine, actor: UserId) -> list[TenantMembership]:

@@ -120,6 +120,7 @@ from packages.database.models import (
     Organization,
     OrgBudget,
     Relationship,
+    ReportSnapshot,
     Run,
     RunTransitionRule,
     ScopeRevision,
@@ -135,6 +136,7 @@ from packages.database.models import (
 from packages.database.models import Observation as ObservationRow
 from packages.database.outbox import claim_jobs
 from packages.database.planner import generate_review_tasks
+from packages.database.report_snapshots import canonical
 from packages.database.retries import MAX_ATTEMPTS, retry_failed
 from packages.database.retrieval import (
     MOCK_MODEL_VERSION,
@@ -6457,6 +6459,153 @@ def test_the_local_model_must_be_private_and_fully_configured(monkeypatch):
     monkeypatch.setenv("OLLAMA_BASE_URL", "https://api.example.com")
     with pytest.raises(ValueError):
         local_model_from_environment()
+
+
+# --- M6-09 report snapshots ---------------------------------------------------------
+
+
+def test_report_snapshot_is_immutable_and_holds_only_reviewed_findings(
+    upload_client, organizations, artifact_store
+):
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        upload_client, organizations, "snapshot"
+    )
+    route = f"/v1/engagements/{engagement}/report-snapshots"
+    made = []
+    for title in ("Legacy TLS protocol versions enabled", "Weak SSH ciphers offered"):
+        made.append(
+            upload_client.post(
+                f"/v1/engagements/{engagement}/findings",
+                json={**draft_body(asset_id, service_id, observation), "title": title},
+                headers=plain,
+            ).json()
+        )
+    confirmed, candidate = made
+    scored = upload_client.post(
+        f"/v1/findings/{confirmed['id']}/cvss",
+        json={
+            "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "revision": confirmed["revision"],
+            "rationale": "Reachable; downgrade needs an on-path attacker",
+        },
+        headers=plain,
+    ).json()
+    decided = review(
+        upload_client,
+        organizations,
+        confirmed,
+        "confirm",
+        "Configuration export reviewed",
+        scored["revision"],
+    )
+    assert decided.status_code == 200, decided.text
+
+    created = upload_client.post(route, headers=plain)
+    assert created.status_code == 201, created.text
+    first = created.json()
+    assert first["revision"] == 1 and first["scope_revision"] == 1
+    assert len(first["content_sha256"]) == 64
+    detail = upload_client.get(f"/v1/report-snapshots/{first['id']}", headers=plain)
+    assert detail.status_code == 200
+    content = detail.json()["content"]
+    # Exactly the stored text is what was hashed.
+    assert (
+        hashlib.sha256(canonical(content).encode()).hexdigest()
+        == first["content_sha256"]
+    )
+    assert [f["id"] for f in content["findings"]] == [confirmed["id"]]
+    finding = content["findings"][0]
+    assert finding["severity"]["rating"] == "medium"
+    assert finding["severity"]["rationale"].startswith("Reachable")
+    assert finding["review"]["reason"] == "Configuration export reviewed"
+    assert finding["evidence"] and finding["evidence"][0]["artifact_sha256"]
+    assert finding["affected"][0]["asset"]
+    assert content["findings_not_reported"]["candidate"] == 1
+    assert content["severity_distribution"]["medium"] == 1
+    assert content["scope"]["revision"] == 1 and content["scope"]["targets"]
+    assert content["methodology"]["catalog"] and content["coverage"]["checks"]
+    assert content["limitations"]["standing"]
+    assert candidate["title"] not in detail.text
+
+    # Later changes do not reach an existing snapshot; a new one is a new revision.
+    upload_client.post(
+        f"/v1/findings/{candidate['id']}/edit",
+        json={"summary": "Changed later", "reason": "Analyst update", "revision": 1},
+        headers=plain,
+    )
+    again = upload_client.get(f"/v1/report-snapshots/{first['id']}", headers=plain)
+    assert again.json()["content"] == content
+    second = upload_client.post(route, headers=plain).json()
+    assert second["revision"] == 2
+    listed = upload_client.get(route, headers=plain).json()
+    assert [s["revision"] for s in listed] == [2, 1]
+
+    # No role can change or remove a snapshot, not even the table owner.
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(ProgrammingError), connection.begin_nested():
+            connection.execute(
+                update(ReportSnapshot)
+                .where(ReportSnapshot.id == UUID(first["id"]))
+                .values(content="{}")
+            )
+    with organizations.admin.begin() as connection:
+        for statement in (
+            update(ReportSnapshot)
+            .where(ReportSnapshot.id == UUID(first["id"]))
+            .values(content_sha256="0" * 64),
+            delete(ReportSnapshot).where(ReportSnapshot.id == UUID(first["id"])),
+        ):
+            with pytest.raises(IntegrityError), connection.begin_nested():
+                connection.execute(statement)
+        # A hash that does not match the text is refused at insert.
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(
+                insert(ReportSnapshot).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    revision=99,
+                    schema_version="pn.report-snapshot.v1",
+                    scope_revision=1,
+                    content="{}",
+                    content_sha256="0" * 64,
+                    created_by=organizations.people["lead"],
+                )
+            )
+
+    # Reviewers read snapshots; they cannot create one. Analysts and others: nothing.
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        assert upload_client.get(route, headers=reviewer).status_code == 200
+        assert (
+            upload_client.get(
+                f"/v1/report-snapshots/{first['id']}", headers=reviewer
+            ).status_code
+            == 200
+        )
+        assert upload_client.post(route, headers=reviewer).status_code == 403
+    with other_session(upload_client, organizations, "analyst") as analyst:
+        assert upload_client.get(route, headers=analyst).status_code == 403
+    other = {**plain, "X-Organization-ID": str(organizations.unrelated)}
+    assert (
+        upload_client.get(
+            f"/v1/report-snapshots/{first['id']}", headers=other
+        ).status_code
+        == 404
+    )
+
+
+def test_a_snapshot_needs_an_approved_scope(client, organizations):
+    headers = draft_session(client, organizations, "lead")
+    created = client.post(
+        "/v1/engagements",
+        json={"name": "No scope yet", "assessment_type": "network"},
+        headers={**headers, "Idempotency-Key": "snapshot-no-scope"},
+    ).json()
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    refused = client.post(
+        f"/v1/engagements/{created['id']}/report-snapshots", headers=plain
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "scope_never_approved"
 
 
 # --- M4-09 curated knowledge documents -----------------------------------------------

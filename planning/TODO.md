@@ -414,6 +414,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M6-09 — Create report snapshot schema**
   - Dependency: M6-08
   - Acceptance: Immutable snapshot captures approved findings and limitations.
+  - Status: Verified, awaiting review
 
 - [ ] **M6-10 — Build deterministic Markdown and CSV exports**
   - Dependency: M6-09

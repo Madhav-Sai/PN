@@ -34,6 +34,8 @@ class Permission(StrEnum):
     APPROVE_NOT_APPLICABLE = "approve_not_applicable"
     READ_RUNS = "read_runs"
     READ_AI_STATUS = "read_ai_status"
+    CREATE_REPORT_SNAPSHOT = "create_report_snapshot"
+    READ_REPORTS = "read_reports"
 
 
 ROLE_PERMISSIONS = {
@@ -70,6 +72,8 @@ ROLE_PERMISSIONS = {
             Permission.MERGE_FINDINGS,
             Permission.READ_RUNS,
             Permission.READ_AI_STATUS,
+            Permission.CREATE_REPORT_SNAPSHOT,
+            Permission.READ_REPORTS,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),
@@ -81,6 +85,7 @@ ROLE_PERMISSIONS = {
             Permission.REVIEW_FINDINGS,
             Permission.APPROVE_NOT_APPLICABLE,
             Permission.READ_ARTIFACT,
+            Permission.READ_REPORTS,
         }
     ),
     MembershipRole.CLIENT: frozenset(),

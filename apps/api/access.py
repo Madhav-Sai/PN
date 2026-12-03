@@ -27,13 +27,17 @@ def organization_access(
     permission: Permission,
     *,
     csrf_origin: str | None = None,
+    isolation: str | None = None,
 ) -> Iterator[tuple[Connection, TenantMembership, Principal]]:
     _, principal = current_session(request, store)
     if csrf_origin is not None:
         require_csrf(request, principal, csrf_origin)
     denied = HTTPException(403, "permission denied", headers=PRIVATE_HEADERS)
     try:
-        with tenant_transaction(engine, principal.id, org_id) as (connection, access):
+        with tenant_transaction(engine, principal.id, org_id, isolation=isolation) as (
+            connection,
+            access,
+        ):
             if not permits(access.role, permission):
                 raise denied
             yield connection, access, principal

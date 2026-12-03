@@ -19,6 +19,7 @@ from apps.api.findings import findings_router
 from apps.api.inventory import inventory_router
 from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
+from apps.api.reports import reports_router
 from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
 from packages.ai.ollama import Health, OllamaSettings, check_health
@@ -90,12 +91,15 @@ def create_app(
                     auth_store, tenant_engine, oidc.settings.public_origin, advisories
                 )
             )
+            catalog = load_catalog()
             app.include_router(
                 checks_router(
-                    auth_store,
-                    tenant_engine,
-                    oidc.settings.public_origin,
-                    load_catalog(),
+                    auth_store, tenant_engine, oidc.settings.public_origin, catalog
+                )
+            )
+            app.include_router(
+                reports_router(
+                    auth_store, tenant_engine, oidc.settings.public_origin, catalog
                 )
             )
             if artifact_store is not None:

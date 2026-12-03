@@ -2180,3 +2180,31 @@ Also: `mailto:` and `Contact: a@b` are not masked (tested).
 - `scripts/check.sh`: exit 0, 819 passed.
 - `scripts/check-db.sh -q`: 195 passed.
 - `scripts/check-web-ui.sh`: 9 PASS, run twice.
+
+## 2026-12-03 — M6-09 report snapshot schema: Verified, awaiting review
+- **Migration 0055 `report_snapshots`:**
+  - Columns: canonical JSON `content` and its `content_sha256`.
+  - Checks: the hash must match the text, the text must be a JSON object, and the schema must be `pn.report-snapshot.v1`.
+  - Revisions are unique per engagement.
+  - A statement trigger refuses UPDATE, DELETE and TRUNCATE for every role, the owner included.
+  - FORCE RLS. Leads read and insert their own engagements' snapshots; organization reviewers read them. INSERT is granted on columns only, and UPDATE is never granted.
+- **Builder** (`packages/database/report_snapshots.py`), run in one REPEATABLE READ transaction. The snapshot contains:
+  - the engagement;
+  - the latest approved scope revision (refused with `scope_never_approved` if none);
+  - catalog name, version and hash;
+  - the coverage report;
+  - limitations: standing statements, open checks with reason and catalog limitation, and excluded checks;
+  - confirmed findings only, with CVSS, rationale and calculator, the review, affected assets and evidence references with artifact hashes;
+  - the severity distribution and counts of findings not reported by status.
+  - The text is re-verified against its hash on every read.
+- **Coverage refactor:** coverage moved to `packages/database/coverage_report.py`, shared by the API and snapshots. Tenant transactions gained an optional isolation level, and the coverage endpoint now uses REPEATABLE READ (fixes the M6-07 note).
+- **API:**
+  - `POST /v1/engagements/{id}/report-snapshots` (new `create_report_snapshot`, lead; CSRF).
+  - `GET` list and `GET /v1/report-snapshots/{id}` (new `read_reports`, lead and reviewer).
+  - The role matrix pin is updated.
+- **Tests:**
+  - Snapshot holds only reviewed findings, its hash matches, later edits leave it unchanged, a new snapshot gets the next revision.
+  - Update and delete are refused for the runtime role and the owner; a hash mismatch is refused at insert.
+  - Reviewers read but cannot create; analysts and other tenants get nothing.
+  - A snapshot is refused without an approved scope.
+  - Mutations detected (4): unreviewed findings included, trigger removed, hash check removed, reviewer read removed.

@@ -35,6 +35,9 @@ EXPECTED = {
         "merge_findings",
         "read_runs",
         "read_ai_status",
+        # M6-09: report snapshots (create: lead; read: lead and reviewer).
+        "create_report_snapshot",
+        "read_reports",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {
@@ -44,6 +47,7 @@ EXPECTED = {
         "review_findings",
         "approve_not_applicable",
         "read_artifact",
+        "read_reports",
     },
     MembershipRole.CLIENT: set(),
 }

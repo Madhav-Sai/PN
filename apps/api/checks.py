@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
@@ -15,17 +15,15 @@ from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
 from packages.auth.store import AuthStore
 from packages.database.checks import (
-    EFFECTIVE,
     CheckRejected,
     CheckStatus,
     add_check_evidence,
     approve_not_applicable,
-    coverage_status,
     decide_check,
     sync_checks,
 )
-from packages.database.models import Asset, Engagement, MethodologyCheck
-from packages.domain.coverage import ASSESSED, Coverage, asset_coverage, coverage
+from packages.database.coverage_report import coverage_report as compute_coverage
+from packages.database.models import Engagement, MethodologyCheck
 from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
@@ -93,9 +91,6 @@ class Exclusions(BaseModel):
     other_catalog_versions: int
 
 
-MAX_LIMITS = 200
-
-
 class CoverageReport(BaseModel):
     checks: CoverageOut
     by_category: dict[str, CoverageOut]
@@ -108,16 +103,6 @@ class CoverageReport(BaseModel):
     excluded: Exclusions = Exclusions(out_of_scope_assets=0, other_catalog_versions=0)
     limits: list[LimitItem] = []
     limits_truncated: bool = False
-
-
-def _out(result: Coverage) -> CoverageOut:
-    return CoverageOut(
-        total=result.total,
-        applicable=result.applicable,
-        assessed=result.assessed,
-        completion=result.percent,
-        by_status=result.by_status,
-    )
 
 
 CONFLICTS = {
@@ -208,104 +193,18 @@ def checks_router(
         org_id: OrgHeader,
     ) -> CoverageReport:
         response.headers.update(PRIVATE_HEADERS)
+        # One snapshot for every count, so the totals reconcile under concurrent change.
         with organization_access(
-            request, store, engine, org_id, Permission.READ_CHECKS
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.READ_CHECKS,
+            isolation="REPEATABLE READ",
         ) as (connection, _, _):
             require_engagement(connection, engagement_id)
-            # Only this catalog's checks, and only for engagement-level targets or
-            # assets still in scope now, count toward coverage.
-            rows = connection.execute(
-                select(
-                    MethodologyCheck.id,
-                    MethodologyCheck.check_id,
-                    MethodologyCheck.status,
-                    MethodologyCheck.asset_id,
-                    MethodologyCheck.na_approved_by,
-                    MethodologyCheck.rationale,
-                )
-                .outerjoin(Asset, Asset.id == MethodologyCheck.asset_id)
-                .where(
-                    MethodologyCheck.engagement_id == engagement_id,
-                    MethodologyCheck.catalog_name == catalog.catalog.name,
-                    MethodologyCheck.catalog_version == catalog.catalog.version,
-                    or_(MethodologyCheck.asset_id.is_(None), EFFECTIVE == "in_scope"),
-                )
-            ).all()
-            in_scope = {
-                str(row.id)
-                for row in connection.execute(
-                    select(Asset.id).where(
-                        Asset.engagement_id == engagement_id, EFFECTIVE == "in_scope"
-                    )
-                )
-            }
-            this_catalog = (MethodologyCheck.catalog_name == catalog.catalog.name) & (
-                MethodologyCheck.catalog_version == catalog.catalog.version
-            )
-            out_of_scope = connection.scalar(
-                select(func.count())
-                .select_from(MethodologyCheck)
-                .join(Asset, Asset.id == MethodologyCheck.asset_id)
-                .where(
-                    MethodologyCheck.engagement_id == engagement_id,
-                    this_catalog,
-                    EFFECTIVE != "in_scope",
-                )
-            )
-            other_versions = connection.scalar(
-                select(func.count())
-                .select_from(MethodologyCheck)
-                .where(MethodologyCheck.engagement_id == engagement_id, ~this_catalog)
-            )
-        statuses = [coverage_status(row.status, row.na_approved_by) for row in rows]
-        categories: dict[str, list[str]] = {}
-        for row, status in zip(rows, statuses, strict=True):
-            category = catalog.catalog.check(row.check_id).category
-            categories.setdefault(category, []).append(status)
-        assets = asset_coverage(
-            in_scope,
-            {str(r.asset_id) for r in rows if r.asset_id and r.status in ASSESSED},
-        )
-        open_items: list[LimitItem] = []
-        awaiting = 0
-        for row in rows:
-            kind = row.status
-            if kind == "not_applicable" and row.na_approved_by is None:
-                kind = "not_applicable_unapproved"
-                awaiting += 1
-            if kind not in ("blocked", "partial", "not_applicable_unapproved"):
-                continue
-            definition = catalog.catalog.check(row.check_id)
-            open_items.append(
-                LimitItem(
-                    id=row.id,
-                    check_id=row.check_id,
-                    title=definition.title,
-                    category=definition.category,
-                    asset_id=row.asset_id,
-                    status=kind,
-                    rationale=row.rationale,
-                    limitation=definition.limitations,
-                )
-            )
-        open_items.sort(key=lambda item: (item.category, item.check_id, str(item.id)))
-        return CoverageReport(
-            na_awaiting_approval=awaiting,
-            excluded=Exclusions(
-                out_of_scope_assets=out_of_scope or 0,
-                other_catalog_versions=other_versions or 0,
-            ),
-            limits=open_items[:MAX_LIMITS],
-            limits_truncated=len(open_items) > MAX_LIMITS,
-            checks=_out(coverage(statuses)),
-            by_category={
-                name: _out(coverage(s)) for name, s in sorted(categories.items())
-            },
-            in_scope_assets=assets.in_scope_assets,
-            assessed_assets=assets.assessed_assets,
-            asset_completion=Coverage(0, 0, 0, {}, assets.completion).percent,
-            catalog=f"{catalog.catalog.name} {catalog.catalog.version}",
-        )
+            report = compute_coverage(connection, engagement_id, catalog)
+        return CoverageReport.model_validate(report)
 
     @router.post("/v1/checks/{check_id}/evidence", status_code=201)
     def evidence(

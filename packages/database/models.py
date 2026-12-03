@@ -1479,3 +1479,40 @@ class TaskPolicyDecision(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ReportSnapshot(Base):
+    """Append-only: the database refuses updates and deletes (0055)."""
+
+    __tablename__ = "report_snapshots"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        UniqueConstraint(
+            "org_id", "engagement_id", "revision", name="uq_report_snapshot_revision"
+        ),
+        UniqueConstraint(
+            "org_id", "engagement_id", "id", name="uq_report_snapshot_binding"
+        ),
+        Index(
+            "ix_sentinel_report_snapshots_engagement",
+            "org_id",
+            "engagement_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    revision: Mapped[int] = mapped_column(Integer())
+    schema_version: Mapped[str] = mapped_column(String(40))
+    scope_revision: Mapped[int] = mapped_column(Integer())
+    content: Mapped[str] = mapped_column(Text())
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
