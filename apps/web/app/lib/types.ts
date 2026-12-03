@@ -168,3 +168,37 @@ export type Approval = {
     expires_at: string;
   };
 };
+
+/** GET /v1/artifacts/{id}: metadata only; the private object key is never sent. */
+export type Artifact = {
+  id: string;
+  engagement_id: string;
+  sha256: string;
+  size_bytes: number;
+  media_type: string;
+  classification: "public" | "internal" | "confidential" | "restricted";
+  source: string;
+  display_name: string | null;
+  state: string;
+  state_reason: string | null;
+  received_at: string;
+  created_by: string;
+};
+
+/** Counts only: the server never returns the masked values. */
+export type RedactionStatus = { redacted_id: string; masked: number; flagged: number; ambiguous: boolean };
+
+/** GET /v1/engagements/{id}/artifacts: originals with their current redacted copy. */
+export type EvidenceItem = Artifact & { redaction: RedactionStatus | null };
+
+export type RedactionReport = {
+  ambiguous: boolean;
+  unsupported: string | null;
+  masked: number;
+  flagged: number;
+  hits: { kind: string; line: number; action: string }[];
+};
+
+export type RedactionResult = { original_id: string; derived_id: string | null; report: RedactionReport };
+
+export type Preview = { derived_id: string; content: string; truncated: boolean; ambiguous: boolean; report: RedactionReport };

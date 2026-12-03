@@ -37,7 +37,7 @@ const revisions = [
   { revision: 3, status: "candidate", changed_by: "lead", changed_at: "2026-12-01T12:00:00Z", snapshot: { finding: {} } },
 ];
 const artifact = {
-  id: ARTIFACT, sha256: "ab".repeat(32), size_bytes: 512, media_type: "text/plain",
+  id: ARTIFACT, engagement_id: ENG, state_reason: null, created_by: "u1", sha256: "ab".repeat(32), size_bytes: 512, media_type: "text/plain",
   source: "manual", display_name: "analyst-note.txt", state: "accepted",
   received_at: "2026-12-01T09:00:00Z", classification: "confidential",
 };
@@ -89,7 +89,9 @@ try {
     if (url.pathname === `/v1/engagements/${ENG}/coverage`) return json(coverage);
     if (url.pathname === `/v1/artifacts/${ARTIFACT}`) return json(artifact);
     if (url.pathname === `/v1/artifacts/${ARTIFACT}/preview`) {
-      return json({ content: "token: [REDACTED:github_token]\nObserved on 192.0.2.10", truncated: false, ambiguous: true });
+      return json({ derived_id: "d1", content: "token: [REDACTED:github_token]\nObserved on 192.0.2.10",
+        truncated: false, ambiguous: true,
+        report: { ambiguous: true, unsupported: null, masked: 1, flagged: 1, hits: [] } });
     }
     return json({ detail: "not found" }, 404);
   });
@@ -116,7 +118,7 @@ try {
   check((await page.getByTestId("sha256").innerText()) === artifact.sha256, "artifact hash not shown");
   const preview = await page.getByTestId("preview").innerText();
   check(preview.includes("[REDACTED:github_token]"), "redacted preview not shown");
-  check(await page.getByText("flagged for review").isVisible(), "ambiguity warning missing");
+  check(await page.getByText("Some values were flagged for review and are hidden.").isVisible(), "ambiguity warning missing");
 
   await page.goto(`${BASE}/engagements/${ENG}/coverage?org=${ORG}`);
   check((await page.getByTestId("completion").innerText()) === "18.1%", "coverage not shown");

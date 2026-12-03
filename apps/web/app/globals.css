@@ -229,6 +229,8 @@ td {
 }
 
 fieldset {
+  /* Browsers size a fieldset to its content by default, which overflows phones. */
+  min-width: 0;
   border: 1px solid var(--line);
   margin: 0 0 1rem;
   padding: 0.75rem 1rem;
@@ -247,6 +249,7 @@ fieldset {
 .field select {
   font: inherit;
   padding: 0.4rem;
+  max-width: 100%;
 }
 
 .hint {
@@ -323,4 +326,24 @@ div.scope {
 
 .approval code {
   overflow-wrap: anywhere;
+}
+
+.preview {
+  max-height: 32rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.original {
+  margin: 1.5rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+}
+
+.original summary {
+  cursor: pointer;
+  font-weight: 600;
 }

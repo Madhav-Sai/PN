@@ -1,0 +1,278 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+
+import { ApiError, api, uploadArtifact } from "../../../lib/api";
+import { can, useSession } from "../../../lib/session";
+import type { Artifact, EvidenceItem } from "../../../lib/types";
+import { Notice, When, size, withOrg } from "../../../lib/ui";
+
+const PAGE = 100;
+/** The server's allowed types (packages/domain/uploads.py); it re-checks the bytes. */
+const MEDIA_TYPES = [
+  ["text/plain", "Text"],
+  ["text/csv", "CSV"],
+  ["application/xml", "XML (for example Nmap output)"],
+  ["application/json", "JSON"],
+  ["application/zip", "ZIP archive"],
+  ["image/png", "PNG image"],
+  ["image/jpeg", "JPEG image"],
+] as const;
+const CLASSIFICATIONS = ["confidential", "restricted", "internal", "public"] as const;
+const REFUSALS: Record<string, string> = {
+  unsupported_media_type: "This file type is not accepted.",
+  content_does_not_match_type: "The file's content does not match the type you chose.",
+  payload_too_large: "The file is larger than the upload limit.",
+  empty_payload: "The file is empty.",
+  invalid_utf8_text: "The text is not valid UTF-8.",
+  xml_entity_declaration: "XML with entity declarations is refused.",
+  invalid_json: "The JSON does not parse.",
+  content_encoding_not_allowed: "Compressed uploads are refused.",
+};
+
+function refusal(failure: unknown, fallback: string): string {
+  if (!(failure instanceof ApiError)) return fallback;
+  if (failure.code && REFUSALS[failure.code]) return REFUSALS[failure.code];
+  if (failure.status === 409) return `Refused: ${failure.message}`;
+  return failure.message;
+}
+
+/** In words first: whether a redacted copy exists and whether anything needs a look. */
+function RedactionCell({ item }: { item: EvidenceItem }) {
+  const redaction = item.redaction;
+  if (!redaction) {
+    return <span data-redaction="none">No redacted copy: content hidden</span>;
+  }
+  if (redaction.ambiguous || redaction.flagged > 0) {
+    return (
+      <span data-redaction="flagged">
+        Redacted copy; {redaction.flagged} value{redaction.flagged === 1 ? "" : "s"} flagged for review
+      </span>
+    );
+  }
+  return <span data-redaction="ready">Redacted copy ({redaction.masked} masked)</span>;
+}
+
+function UploadForm({ engagement, org, onAdded }: { engagement: string; org: string; onAdded: (item: Artifact) => void }) {
+  const ids = useId();
+  const [file, setFile] = useState<File | null>(null);
+  const [mediaType, setMediaType] = useState("");
+  const [classification, setClassification] = useState("confidential");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: "error" | "info"; text: string } | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!file || !mediaType) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const added = await uploadArtifact<Artifact>(engagement, org, file, {
+        mediaType,
+        name: file.name,
+        classification,
+      });
+      onAdded(added);
+      setMessage({ kind: "info", text: `Uploaded ${added.display_name ?? "file"}. Create a redacted copy to view it.` });
+      setFile(null);
+      setMediaType("");
+      (event.target as HTMLFormElement).reset();
+    } catch (failure) {
+      setMessage({ kind: "error", text: refusal(failure, "Upload failed") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} aria-labelledby={`${ids}-h`}>
+      <fieldset>
+        <legend id={`${ids}-h`}>Upload evidence</legend>
+        <div className="field">
+          <label htmlFor={`${ids}-file`}>File</label>
+          <input
+            id={`${ids}-file`}
+            type="file"
+            onChange={(event) => {
+              const chosen = event.target.files?.[0] ?? null;
+              setFile(chosen);
+              const known = MEDIA_TYPES.find(([type]) => type === chosen?.type);
+              setMediaType(known ? known[0] : "");
+            }}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`${ids}-type`}>File type</label>
+          <select id={`${ids}-type`} value={mediaType} onChange={(event) => setMediaType(event.target.value)}>
+            <option value="">Choose…</option>
+            {MEDIA_TYPES.map(([type, label]) => (
+              <option key={type} value={type}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <span className="hint">The server checks the content against this type.</span>
+        </div>
+        <div className="field">
+          <label htmlFor={`${ids}-class`}>Classification</label>
+          <select id={`${ids}-class`} value={classification} onChange={(event) => setClassification(event.target.value)}>
+            {CLASSIFICATIONS.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button type="submit" disabled={busy || !file || !mediaType}>
+          {busy ? "Uploading…" : "Upload"}
+        </button>
+        {message && <Notice kind={message.kind}>{message.text}</Notice>}
+      </fieldset>
+    </form>
+  );
+}
+
+function NoteForm({ engagement, org, onAdded }: { engagement: string; org: string; onAdded: (item: Artifact) => void }) {
+  const ids = useId();
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: "error" | "info"; text: string } | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const added = await api<Artifact>(`/v1/engagements/${engagement}/notes`, org, {
+        method: "POST",
+        body: { title: title.trim() || null, text },
+      });
+      onAdded(added);
+      setMessage({ kind: "info", text: "Note saved as evidence." });
+      setTitle("");
+      setText("");
+    } catch (failure) {
+      setMessage({ kind: "error", text: refusal(failure, "Could not save the note") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} aria-labelledby={`${ids}-h`}>
+      <fieldset>
+        <legend id={`${ids}-h`}>Analyst note</legend>
+        <div className="field">
+          <label htmlFor={`${ids}-title`}>Title (optional)</label>
+          <input id={`${ids}-title`} value={title} maxLength={255} onChange={(event) => setTitle(event.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${ids}-text`}>Note</label>
+          <textarea id={`${ids}-text`} rows={5} value={text} onChange={(event) => setText(event.target.value)} />
+          <span className="hint">Stored exactly as written. Do not paste secrets; they are redacted only in copies.</span>
+        </div>
+        <button type="submit" disabled={busy || !text.trim()}>
+          {busy ? "Saving…" : "Save note"}
+        </button>
+        {message && <Notice kind={message.kind}>{message.text}</Notice>}
+      </fieldset>
+    </form>
+  );
+}
+
+export default function EvidencePage() {
+  const { id } = useParams<{ id: string }>();
+  const session = useSession();
+  const org = session.state === "ready" ? session.current : null;
+  const [items, setItems] = useState<EvidenceItem[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (offset: number) => {
+      if (!org) return;
+      try {
+        const page = await api<EvidenceItem[]>(
+          `/v1/engagements/${id}/artifacts?limit=${PAGE}&offset=${offset}`,
+          org.id,
+        );
+        setItems((current) => (offset === 0 ? page : [...(current ?? []), ...page]));
+        setMore(page.length === PAGE);
+      } catch (failure) {
+        setError(failure instanceof ApiError ? failure.message : "Could not load evidence");
+      }
+    },
+    [id, org],
+  );
+
+  useEffect(() => {
+    load(0);
+  }, [load]);
+
+  if (!org) return null;
+  if (error) return <Notice kind="error">{error}</Notice>;
+  if (!items) return <p>Loading…</p>;
+  const added = (artifact: Artifact) =>
+    setItems((current) => [{ ...artifact, redaction: null }, ...(current ?? []).filter((i) => i.id !== artifact.id)]);
+  return (
+    <div className="page">
+      <h1>Evidence</h1>
+      <p className="hint">
+        Content is shown only as a redacted copy. Originals stay restricted and are never displayed here.
+      </p>
+      {items.length === 0 ? (
+        <p>No evidence yet.</p>
+      ) : (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Type and size</th>
+                <th scope="col">Classification</th>
+                <th scope="col">Received</th>
+                <th scope="col">Redacted copy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <tr key={item.id} data-artifact={item.id}>
+                  <td>
+                    <Link href={withOrg(`/artifacts/${item.id}`, org.id)}>{item.display_name ?? "(unnamed)"}</Link>
+                    {item.state !== "accepted" && <span className="hint"> ({item.state.replace("_", " ")})</span>}
+                  </td>
+                  <td>
+                    {item.media_type}, {size(item.size_bytes)}
+                  </td>
+                  <td data-classification={item.classification}>{item.classification}</td>
+                  <td>
+                    <When value={item.received_at} />
+                  </td>
+                  <td>
+                    <RedactionCell item={item} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {more && (
+        <button type="button" onClick={() => load(items.length)}>
+          Show more
+        </button>
+      )}
+      {can(org, "upload_artifact") && (
+        <>
+          <h2>Add evidence</h2>
+          <UploadForm engagement={id} org={org.id} onAdded={added} />
+          <NoteForm engagement={id} org={org.id} onAdded={added} />
+        </>
+      )}
+    </div>
+  );
+}

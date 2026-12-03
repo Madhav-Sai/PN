@@ -46,6 +46,10 @@ export async function api<T>(
     cache: "no-store",
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
+  return parse<T>(response);
+}
+
+async function parse<T>(response: Response): Promise<T> {
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     reportStatus(response.status);
@@ -57,6 +61,37 @@ export async function api<T>(
     throw new ApiError(response.status, code, message, data);
   }
   return data as T;
+}
+
+/** Header values must be printable ASCII; anything else in a file name becomes "_". */
+export function headerSafe(value: string): string {
+  return value.replace(/[^\x20-\x7e]/g, "_").slice(0, 255);
+}
+
+/** Uploads the file's bytes as the request body; the server checks them against the type. */
+export async function uploadArtifact<T>(
+  engagement: string,
+  org: string,
+  file: Blob,
+  options: { mediaType: string; name: string; classification: string },
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "X-Organization-ID": org,
+    Accept: "application/json",
+    "Content-Type": options.mediaType,
+    "X-Artifact-Name": headerSafe(options.name),
+    "X-Artifact-Classification": options.classification,
+  };
+  const token = csrfToken();
+  if (token) headers["X-CSRF-Token"] = token;
+  const response = await fetch(`/v1/engagements/${engagement}/artifacts`, {
+    method: "POST",
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+    body: file,
+  });
+  return parse<T>(response);
 }
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

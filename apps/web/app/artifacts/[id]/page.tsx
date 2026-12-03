@@ -1,73 +1,113 @@
 "use client";
 
-import { useParams, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useId, useState } from "react";
 
-import { ApiError, api, useOrg } from "../../lib/api";
-import { Notice } from "../../lib/ui";
+import { ApiError, api } from "../../lib/api";
+import { can, useSession } from "../../lib/session";
+import type { Artifact, Preview, RedactionResult } from "../../lib/types";
+import { Notice, When, size, withOrg } from "../../lib/ui";
 
-type Artifact = {
-  id: string;
-  sha256: string;
-  size_bytes: number;
-  media_type: string;
-  source: string;
-  display_name: string | null;
-  state: string;
-  received_at: string;
-  classification: string;
+const UNSUPPORTED: Record<string, string> = {
+  binary_media_type: "it is not text",
+  undecodable_text: "its text is not valid UTF-8",
+  nul_bytes: "it contains NUL bytes",
+  too_large: "it is larger than the redaction limit",
+  redaction_conflict: "the redactor could not mask it safely",
 };
-type Preview = { content: string; truncated: boolean; ambiguous: boolean };
 
-/** Source inspection shows metadata and the redacted preview only; never raw bytes inline. */
+type PreviewState =
+  | { kind: "loading" }
+  | { kind: "ready"; preview: Preview }
+  | { kind: "missing" }
+  | { kind: "unsupported"; reason: string }
+  | { kind: "derived" }
+  | { kind: "failed"; message: string };
+
+/**
+ * Redacted by default: content appears only as the server's redacted preview. The
+ * original is never rendered; with download permission it can be fetched as a file
+ * through a single-use link, after an explicit acknowledgement.
+ */
 export default function ArtifactPage() {
   const { id } = useParams<{ id: string }>();
-  const org = useOrg(useSearchParams());
+  const session = useSession();
+  const org = session.state === "ready" ? session.current : null;
+  const ids = useId();
   const [artifact, setArtifact] = useState<Artifact | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [view, setView] = useState<PreviewState>({ kind: "loading" });
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [downloadNote, setDownloadNote] = useState<string | null>(null);
+
+  const loadPreview = useCallback(
+    async (orgId: string, source: string) => {
+      if (source === "derived") return setView({ kind: "derived" });
+      try {
+        setView({ kind: "ready", preview: await api<Preview>(`/v1/artifacts/${id}/preview`, orgId) });
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.code === "redaction_required") setView({ kind: "missing" });
+        else setView({ kind: "failed", message: failure instanceof ApiError ? failure.message : "Preview unavailable" });
+      }
+    },
+    [id],
+  );
 
   useEffect(() => {
     if (!org) return;
     (async () => {
       try {
-        setArtifact(await api<Artifact>(`/v1/artifacts/${id}`, org));
+        const loaded = await api<Artifact>(`/v1/artifacts/${id}`, org.id);
+        setArtifact(loaded);
+        await loadPreview(org.id, loaded.source);
       } catch (failure) {
         setError(failure instanceof ApiError ? failure.message : "Could not load the artifact");
-        return;
-      }
-      try {
-        setPreview(await api<Preview>(`/v1/artifacts/${id}/preview`, org));
-      } catch (failure) {
-        setNote(
-          failure instanceof ApiError && failure.code === "redaction_required"
-            ? "No redacted copy yet. Create a redaction before previewing."
-            : "Preview unavailable.",
-        );
       }
     })();
-  }, [id, org]);
+  }, [id, org, loadPreview]);
 
-  async function download() {
-    if (!org) return;
+  async function redact() {
+    if (!org || !artifact) return;
+    setBusy(true);
     try {
-      const grant = await api<{ url: string }>(`/v1/artifacts/${id}/download-grants`, org, {
-        method: "POST",
-      });
-      window.location.assign(grant.url);
+      const result = await api<RedactionResult>(`/v1/artifacts/${id}/redactions`, org.id, { method: "POST" });
+      if (result.derived_id === null) {
+        const reason = result.report.unsupported ?? "unknown";
+        setView({ kind: "unsupported", reason: UNSUPPORTED[reason] ?? reason.replaceAll("_", " ") });
+      } else {
+        await loadPreview(org.id, artifact.source);
+      }
     } catch (failure) {
-      setNote(failure instanceof ApiError ? `Download refused: ${failure.message}` : "Download refused");
+      setView({ kind: "failed", message: failure instanceof ApiError ? failure.message : "Redaction failed" });
+    } finally {
+      setBusy(false);
     }
   }
 
-  if (!org) return <Notice kind="error">Choose an organization (missing ?org=).</Notice>;
+  async function download() {
+    if (!org || !acknowledged) return;
+    setDownloadNote(null);
+    try {
+      const grant = await api<{ url: string }>(`/v1/artifacts/${id}/download-grants`, org.id, { method: "POST" });
+      setAcknowledged(false);
+      window.location.assign(grant.url);
+    } catch (failure) {
+      setDownloadNote(failure instanceof ApiError ? `Download refused: ${failure.message}` : "Download refused");
+    }
+  }
+
+  if (!org) return null;
   if (error) return <Notice kind="error">{error}</Notice>;
   if (!artifact) return <p>Loading…</p>;
   return (
     <div className="page">
+      <p>
+        <Link href={withOrg(`/engagements/${artifact.engagement_id}/evidence`, org.id)}>Evidence library</Link>
+      </p>
       <h1>Source artifact</h1>
-      <dl>
+      <dl className="rules">
         <dt>Name</dt>
         <dd>{artifact.display_name ?? "(unnamed)"}</dd>
         <dt>SHA-256</dt>
@@ -76,28 +116,81 @@ export default function ArtifactPage() {
         </dd>
         <dt>Type and size</dt>
         <dd>
-          {artifact.media_type}, {artifact.size_bytes} bytes, {artifact.classification}
+          {artifact.media_type}, {size(artifact.size_bytes)}
         </dd>
+        <dt>Classification</dt>
+        <dd data-testid="classification">{artifact.classification}</dd>
         <dt>State</dt>
-        <dd>{artifact.state}</dd>
+        <dd>
+          {artifact.state.replace("_", " ")}
+          {artifact.state_reason ? `: ${artifact.state_reason}` : ""}
+        </dd>
         <dt>Received</dt>
-        <dd>{artifact.received_at}</dd>
+        <dd>
+          <When value={artifact.received_at} />
+        </dd>
       </dl>
+
       <h2>Redacted preview</h2>
-      {preview ? (
+      {view.kind === "loading" && <p>Loading preview…</p>}
+      {view.kind === "ready" && (
         <>
-          {preview.ambiguous && (
+          <p data-testid="redaction-summary">
+            {view.preview.report.masked} value{view.preview.report.masked === 1 ? "" : "s"} masked,{" "}
+            {view.preview.report.flagged} flagged for review.
+          </p>
+          {view.preview.ambiguous && (
             <Notice kind="error">Some values were flagged for review and are hidden.</Notice>
           )}
-          <pre data-testid="preview">{preview.content}</pre>
-          {preview.truncated && <p>Preview truncated.</p>}
+          <pre data-testid="preview" className="preview">
+            {view.preview.content}
+          </pre>
+          {view.preview.truncated && <p>Preview truncated.</p>}
         </>
-      ) : (
-        <p>{note ?? "Loading preview…"}</p>
       )}
-      <button type="button" onClick={download}>
-        Download original (single-use link)
-      </button>
+      {view.kind === "missing" && (
+        <>
+          <p data-testid="no-preview">No redacted copy yet, so the content is hidden.</p>
+          {can(org, "redact_artifact") ? (
+            <button type="button" onClick={redact} disabled={busy}>
+              {busy ? "Redacting…" : "Create redacted copy"}
+            </button>
+          ) : (
+            <p className="hint">A lead must create the redacted copy before anyone can read it.</p>
+          )}
+        </>
+      )}
+      {view.kind === "unsupported" && (
+        <Notice kind="info">This file cannot be redacted automatically because {view.reason}. Its content stays hidden.</Notice>
+      )}
+      {view.kind === "derived" && (
+        <p>This is a generated copy. Open its original from the evidence library to read the redacted preview.</p>
+      )}
+      {view.kind === "failed" && <Notice kind="error">{view.message}</Notice>}
+
+      {can(org, "download_artifact") && artifact.source !== "derived" && (
+        <details className="original" data-testid="original">
+          <summary>Original file (restricted)</summary>
+          <Notice kind="error">
+            The original is unredacted and may hold credentials and client data. It downloads as a file and is
+            never shown here. The link works once, for you only, for five minutes, and the download is recorded.
+            {artifact.classification === "restricted" && " This artifact is classified restricted."}
+          </Notice>
+          <label className="check" htmlFor={`${ids}-ack`}>
+            <input
+              id={`${ids}-ack`}
+              type="checkbox"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+            />{" "}
+            I need the unredacted original and will handle it under this engagement&apos;s classification.
+          </label>
+          <button type="button" onClick={download} disabled={!acknowledged}>
+            Download original
+          </button>
+          {downloadNote && <Notice kind="error">{downloadNote}</Notice>}
+        </details>
+      )}
     </div>
   );
 }

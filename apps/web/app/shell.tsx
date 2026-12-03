@@ -15,6 +15,7 @@ const ROUTES: { pattern: RegExp; permission: string }[] = [
   { pattern: /^\/engagements\/[^/]+\/findings$/, permission: "read_findings" },
   { pattern: /^\/engagements\/[^/]+\/coverage$/, permission: "read_checks" },
   { pattern: /^\/engagements\/[^/]+\/runs$/, permission: "read_runs" },
+  { pattern: /^\/engagements\/[^/]+\/evidence$/, permission: "read_artifact" },
   { pattern: /^\/runs\/[^/]+$/, permission: "read_runs" },
   { pattern: /^\/approvals$/, permission: "decide_approval" },
   { pattern: /^\/findings\/[^/]+$/, permission: "read_findings" },
@@ -37,6 +38,7 @@ function navigation(pathname: string, org: Organization): NavItem[] {
       { label: "Engagement", href: `/engagements/${engagement}`, permission: "read_engagement_draft" },
       { label: "Findings", href: `/engagements/${engagement}/findings`, permission: "read_findings" },
       { label: "Coverage", href: `/engagements/${engagement}/coverage`, permission: "read_checks" },
+      { label: "Evidence", href: `/engagements/${engagement}/evidence`, permission: "read_artifact" },
       { label: "Runs", href: `/engagements/${engagement}/runs`, permission: "read_runs" },
     );
   }
