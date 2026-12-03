@@ -455,6 +455,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-03 — Implement production configuration validation**
   - Dependency: M7-02
   - Acceptance: Dev auth and default secrets rejected.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-04 — Deploy private staging on selected host**
   - Dependency: M7-03

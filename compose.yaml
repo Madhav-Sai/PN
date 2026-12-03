@@ -45,6 +45,8 @@ services:
     group_add:
       - "10003"
     environment:
+      # This file is the local development stack; production overrides it.
+      PN_ENV: development
       PARSER_SPOOL: /spool
     volumes:
       - parser-spool:/spool

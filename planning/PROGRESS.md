@@ -2591,3 +2591,22 @@ The 12 unique fingerprints are recorded in `.gitleaksignore` with this reason. T
   2. The web container's `ingress` network has general egress; it only proxies to the API. A TLS reverse proxy in front, and egress rules on the host, belong to M7-04/05.
   3. The local development secret file had to be readable by uid 999. Production secrets handling is M7-05.
 - `scripts/check.sh`: exit 0, 851 passed.
+
+## 2026-12-03 — M7-03 production configuration validation: Verified, awaiting review
+`apps/api/config.py` checks the configuration and reports every problem at once, naming variables but never their values. Run it on a host with `python -m apps.api.config`.
+
+With `PN_ENV=production` the API refuses to start when:
+- a required setting is missing: OIDC (issuer, endpoints, client ID), `PUBLIC_BASE_URL`, `ARTIFACT_ROOT` or `PARSER_SPOOL`;
+- a secret comes from a plain variable instead of a mounted `*_FILE` (database URLs, OIDC client secret);
+- a secret is a known development or default value (`synthetic-client`, `synthetic-test-only`, `pn_dev`, `pn_test`, `changeme`, …) or shorter than 24 characters, or a database user name is a development one, or a password is missing;
+- the public URL or issuer is not https, or points at localhost or a reserved test domain;
+- external tracing is enabled.
+
+**Modes:**
+- The API image defaults to `PN_ENV=production`, so it fails closed.
+- The development `compose.yaml` sets `PN_ENV=development`.
+- Unset outside the image counts as development, and any other value is refused.
+
+**Tests:** `tests/test_production_config.py`: a full production configuration passes; 12 refusal cases, each naming the variable and not the value; development and unset modes need nothing; an unknown mode is refused. Mutation detected: the weak-secret check removed.
+
+`scripts/check.sh`: exit 0, 865 passed.

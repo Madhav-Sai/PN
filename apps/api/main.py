@@ -13,6 +13,7 @@ from apps.api.artifacts import artifacts_router
 from apps.api.audit import audit_router
 from apps.api.auth import PRIVATE_HEADERS, auth_router
 from apps.api.checks import checks_router
+from apps.api.config import require_valid
 from apps.api.correlation import CorrelationMiddleware
 from apps.api.engagements import engagements_router
 from apps.api.findings import findings_router
@@ -149,6 +150,7 @@ def create_app(
 
 
 def configured_app() -> FastAPI:
+    require_valid()
     settings = OIDCSettings.from_environment()
     if settings is None:
         return create_app()
