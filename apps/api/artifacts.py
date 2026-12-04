@@ -385,6 +385,8 @@ def artifacts_router(
             )
 
         try:
+            # H-07: imports add rows and spool files; pause them with uploads.
+            objects.require_capacity()
             with access() as (connection, _, _):
                 artifact, adapter, data = prepare_import(
                     connection, objects, artifact_id, body.adapter

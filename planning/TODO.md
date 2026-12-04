@@ -638,6 +638,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-07 — Test parser resource limits and disk failure**
   - Dependency: H-06
   - Acceptance: Quarantine and pause without partial evidence promotion
+  - Status: Verified, awaiting review
 
 - [ ] **H-08 — Implement export reconciliation**
   - Dependency: H-07

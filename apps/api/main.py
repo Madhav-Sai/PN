@@ -42,7 +42,11 @@ from packages.domain.advisories import Advisory, load_advisories
 from packages.domain.methodology import load_catalog
 from packages.integrations.remote_reports import RemoteReports
 from packages.observability.logs import configure_logging
-from packages.storage.objects import ObjectStore, artifact_store_from_environment
+from packages.storage.objects import (
+    ObjectStore,
+    StorageFull,
+    artifact_store_from_environment,
+)
 from packages.storage.parse_jobs import spool_runner
 
 log = logging.getLogger("pn.api")
@@ -102,6 +106,18 @@ def create_app(
             {"detail": "database unavailable", "code": "database_unavailable"},
             status_code=503,
             headers={**PRIVATE_HEADERS, "Retry-After": "5"},
+        )
+
+    @app.exception_handler(StorageFull)
+    async def storage_full(_: Request, error: StorageFull) -> JSONResponse:
+        """H-07: the disk is at the pause threshold or full. Nothing was stored;
+        committed evidence is untouched. Uploads and imports resume once space is
+        freed (the monitor's disk alerts fire before this)."""
+        log.warning("storage.full", extra={"reason": error.reason})
+        return JSONResponse(
+            {"detail": "evidence storage is full", "code": "storage_full"},
+            status_code=507,
+            headers=PRIVATE_HEADERS,
         )
 
     @app.get("/health/live")

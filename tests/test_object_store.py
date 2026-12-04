@@ -111,3 +111,48 @@ def test_delete_removes_object(store):
     stored = store.put(ORG, io.BytesIO(b"x"), max_bytes=10)
     store.delete(stored.key)
     assert list(store.keys()) == []
+
+
+# --- H-07 disk pressure -----------------------------------------------------------
+
+
+def files_in(root):
+    return sorted(p.name for p in root.rglob("*") if p.is_file())
+
+
+def test_writes_pause_at_the_threshold_before_any_byte_is_written(store, monkeypatch):
+    from collections import namedtuple
+
+    from packages.storage import objects
+    from packages.storage.objects import StorageFull
+
+    Usage = namedtuple("Usage", "total used free")
+    monkeypatch.setattr(objects.shutil, "disk_usage", lambda _: Usage(100, 90, 10))
+    with pytest.raises(StorageFull) as paused:
+        store.put(ORG, io.BytesIO(b"evidence"), max_bytes=1024)
+    assert paused.value.reason == "storage_paused"
+    assert files_in(store.root) == []
+    monkeypatch.setattr(objects.shutil, "disk_usage", lambda _: Usage(100, 89, 11))
+    assert store.put(ORG, io.BytesIO(b"evidence"), max_bytes=1024).size == 8
+
+
+def test_a_disk_that_fills_mid_write_leaves_no_partial_object(store, monkeypatch):
+    import errno
+
+    from packages.storage.objects import StorageFull
+
+    def full(_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(StorageFull) as failed:
+        store.put(ORG, io.BytesIO(b"evidence" * 100), max_bytes=10_000)
+    assert failed.value.reason == "storage_full"
+    assert files_in(store.root) == []  # No object and no .incoming temporary.
+    assert not isinstance(failed.value, StorageError)  # Not an integrity failure.
+
+
+@pytest.mark.parametrize("percent", [10, 49.9, 99.5, 120])
+def test_the_pause_threshold_must_be_sane(tmp_path, percent):
+    with pytest.raises(ValueError):
+        LocalObjectStore(tmp_path / "a", pause_percent=percent)

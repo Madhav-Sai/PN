@@ -13212,3 +13212,42 @@ def test_h05_a_queued_task_whose_approval_expired_is_not_leased(
     assert (state, reason) == ("blocked", "approval_expired_after_queue")
     with alpha.begin() as connection:
         leases.finish(connection, fresh, "failed_final", "done")
+
+
+# --- H-07 disk pressure -----------------------------------------------------------
+
+
+def test_h07_full_storage_refuses_new_evidence_and_imports_without_partial_state(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    engagement, _, headers = approved_scope(upload_client, organizations, "h07-disk")
+    queued = uploaded(
+        upload_client, headers, engagement, NMAP_FIXTURE, "application/xml"
+    )
+    monkeypatch.setattr(artifact_store, "used_percent", lambda: 95.0)
+
+    def artifact_count():
+        with organizations.admin.connect() as connection:
+            return connection.scalar(
+                select(func.count()).where(Artifact.engagement_id == engagement)
+            )
+
+    before = artifact_count()
+    refused = upload(upload_client, headers, engagement, b"<x/>", "application/xml")
+    assert refused.status_code == 507, refused.text
+    assert refused.json() == {
+        "detail": "evidence storage is full",
+        "code": "storage_full",
+    }
+    assert artifact_count() == before  # No record for evidence that was not stored.
+    # An import is paused too, and its evidence stays quarantined for later.
+    paused = run_import(upload_client, headers, queued, "nmap_xml")
+    assert paused.status_code == 507
+    assert (
+        upload_client.get(f"/v1/artifacts/{queued}", headers=headers).json()["state"]
+        == "quarantined"
+    )
+    # Space freed: both work again, with nothing left over from the refusals.
+    monkeypatch.setattr(artifact_store, "used_percent", lambda: 50.0)
+    assert run_import(upload_client, headers, queued, "nmap_xml").status_code == 200
+    assert uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")

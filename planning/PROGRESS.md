@@ -3140,3 +3140,18 @@ M7-08, M7-09, M7-11, M7-12, H-01 and H-02 are now **Done**.
 **No code change:** no paid provider exists. Cloud is disabled in code, and the local model costs nothing, so no request path spends budget yet.
 
 **Recorded on M8-14 as a precondition:** every paid model call must reserve before the request and settle after it, failing closed to rule-only.
+
+## 2026-12-04 — H-07 Parser limits and disk failure (Verified, awaiting review)
+**Already tested:** parser time, memory and output limits, archive bounds and hostile XML. A crashed or timed-out parse leaves the artifact quarantined.
+
+**New: disk pressure.**
+- At `PN_DISK_PAUSE_PERCENT` (default 90, allowed 50–99), uploads, notes, redacted copies and imports are refused with `507 storage_full`, before any byte is written.
+- A disk that fills during a write (ENOSPC or EDQUOT) gives the same refusal. The partial file is removed and nothing is recorded.
+- `StorageFull` is kept apart from integrity errors, so a full disk is never reported as tampered evidence.
+- A paused import leaves its artifact quarantined, and it imports normally once space is freed.
+
+**Also fixed:** a flaky log test whose short test value could occur inside a random correlation ID.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 1021 passed.
+- `scripts/check-db.sh -q`: 219 passed.

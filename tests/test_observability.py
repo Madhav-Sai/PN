@@ -88,7 +88,7 @@ def test_every_request_logs_its_route_template_and_correlation_id(captured):
     app.add_middleware(RequestLogMiddleware)
     app.add_middleware(CorrelationMiddleware)
     client = TestClient(app)
-    response = client.get("/v1/things/client-name-secret?token=abc")
+    response = client.get("/v1/things/client-name-secret?token=QZX-not-hex")
     assert response.status_code == 200
     client.get("/nowhere")
     lines = [line for line in captured() if line["event"] == "http.request"]
@@ -97,9 +97,10 @@ def test_every_request_logs_its_route_template_and_correlation_id(captured):
     assert first["status"] == 200 and first["method"] == "GET"
     assert first["correlation_id"] == response.headers["x-correlation-id"]
     UUID(first["correlation_id"])
-    assert "client-name-secret" not in json.dumps(lines) and "abc" not in json.dumps(
-        lines
-    )
+    logged = json.dumps(lines)
+    # Neither the raw path nor the query string is ever logged. (A distinctive
+    # value: a short one like "abc" can occur inside a random correlation ID.)
+    assert "client-name-secret" not in logged and "QZX-not-hex" not in logged
     assert missing["route"] == "unmatched" and missing["status"] == 404
 
 

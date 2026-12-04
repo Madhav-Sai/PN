@@ -5,10 +5,12 @@ an attacker could guess or steer. Knowing a key grants nothing: callers must fir
 find the key through a tenant-authorized metadata row.
 """
 
+import errno
 import hashlib
 import os
 import re
 import secrets
+import shutil
 import stat
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -20,6 +22,19 @@ CHUNK = 1024 * 1024
 KEY = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{64}"
 )
+
+
+DEFAULT_PAUSE_PERCENT = 90.0
+
+
+class StorageFull(Exception):
+    """No room for new evidence (H-07): the disk reached the pause threshold, or ran
+    out during a write. Nothing was stored. Kept apart from StorageError, which
+    means an integrity problem with evidence already stored."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class StorageError(Exception):
@@ -50,6 +65,8 @@ class ObjectStore(Protocol):
 
     def delete(self, key: str) -> None: ...
 
+    def require_capacity(self) -> None: ...
+
     def keys(self) -> Iterable[str]: ...
 
 
@@ -66,7 +83,14 @@ def checked_key(key: str) -> str:
 class LocalObjectStore:
     """Files under a private root, written atomically and readable only by this process user."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, pause_percent: float | None = None) -> None:
+        if pause_percent is None:
+            pause_percent = float(
+                os.environ.get("PN_DISK_PAUSE_PERCENT", DEFAULT_PAUSE_PERCENT)
+            )
+        if not 50 <= pause_percent <= 99:
+            raise ValueError("PN_DISK_PAUSE_PERCENT must be between 50 and 99")
+        self.pause_percent = pause_percent
         self.root = root.resolve()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         mode = stat.S_IMODE(self.root.stat().st_mode)
@@ -79,9 +103,20 @@ class LocalObjectStore:
             raise StorageError("object key escapes the artifact root")
         return path
 
+    def used_percent(self) -> float:
+        usage = shutil.disk_usage(self.root)
+        return 100.0 * usage.used / usage.total if usage.total else 100.0
+
+    def require_capacity(self) -> None:
+        """Refuse new evidence at the pause threshold, before writing anything, so
+        the disk keeps room for the database, logs and committed evidence."""
+        if self.used_percent() >= self.pause_percent:
+            raise StorageFull("storage_paused")
+
     def put(self, org_id: UUID, source: BinaryIO, *, max_bytes: int) -> StoredObject:
         if max_bytes < 1:
             raise ValueError("max_bytes must be positive")
+        self.require_capacity()
         key = new_key(org_id)
         path = self._path(key)
         path.parent.mkdir(mode=0o700, exist_ok=True)
@@ -103,6 +138,11 @@ class LocalObjectStore:
                 os.fsync(output.fileno())
             os.link(temporary, path)  # Fails rather than overwrite an existing object.
             self._sync_directory(path.parent)
+        except OSError as error:
+            if error.errno in (errno.ENOSPC, errno.EDQUOT):
+                # The partial object is removed below; nothing reaches the database.
+                raise StorageFull("storage_full") from None
+            raise
         finally:
             temporary.unlink(missing_ok=True)
         return StoredObject(key, digest.hexdigest(), size)
