@@ -702,14 +702,14 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: P-07
   - Acceptance: Deterministic CVSS calculation with versioned vectors; business priority separate; missing context visibly unknown.
 
-- [ ] **P-09 — Import compatibility matrix**
+- [x] **P-09 — Import compatibility matrix**
   - Dependency: P-08
   - Acceptance: Test supported tool versions and malformed, truncated, oversized and duplicate exports; quarantine unsupported formats.
-  - Status: Verified, awaiting review
 
 - [ ] **P-10 — Client confidentiality controls**
   - Dependency: P-09
   - Acceptance: Verify tenant isolation, redaction, retention, deletion, export permissions and no external model transmission by default.
+  - Status: Verified, awaiting review
 
 - [ ] **P-11 — Report traceability and limitations**
   - Dependency: P-10

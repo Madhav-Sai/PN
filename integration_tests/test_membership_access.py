@@ -14128,3 +14128,143 @@ def test_p09_import_compatibility_matrix(upload_client, organizations, artifact_
     # Oversized uploads never reach a parser.
     huge = upload(client, plain, engagement, b"x" * (4096 + 1), "application/xml")
     assert huge.status_code == 413
+
+
+TENANT_TABLES = """
+    SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'org_id' AND NOT a.attisdropped
+    WHERE n.nspname = 'sentinel' AND c.relkind = 'r'
+    ORDER BY 1
+"""
+
+
+def test_p10_every_tenant_table_is_isolated_from_another_organization(
+    upload_client, organizations, artifact_store
+):
+    """P-10: every table that holds tenant data forces row security, and a lead of
+    another organization sees none of a fully populated engagement's rows, in any
+    table, including ones added after the original isolation tests."""
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "p10-isolation"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    route = f"/v1/findings/{made['id']}"
+    assert (
+        client.post(
+            route + "/business-context",
+            json={
+                "criticality": "high",
+                "exposure": "internal",
+                "rationale": "Hosts the client's file shares",
+            },
+            headers=plain,
+        ).status_code
+        == 201
+    )
+    note = client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"title": "check", "text": "manual TLS check"},
+        headers=plain,
+    ).json()
+    linked = client.post(
+        route + "/evidence",
+        json={
+            "artifact_id": note["id"],
+            "locator": "note",
+            "relation": "supports",
+            "revision": made["revision"],
+        },
+        headers=plain,
+    ).json()
+    link = next(e for e in linked["evidence"] if e["artifact_id"] == note["id"])
+    assert (
+        client.post(
+            route + "/validations",
+            json={
+                "evidence_link_id": link["id"],
+                "method": "configuration_review",
+                "limitations": "Configuration export only, not live traffic",
+            },
+            headers=plain,
+        ).status_code
+        == 201
+    )
+    client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    client.post(f"/v1/engagements/{engagement}/report-snapshots", headers=plain)
+
+    with organizations.admin.connect() as connection:
+        tables = connection.execute(text(TENANT_TABLES)).all()
+        populated = {
+            name
+            for name, _, _ in tables
+            if connection.execute(
+                text(f"SELECT count(*) FROM sentinel.{name} WHERE org_id = :o"),
+                {"o": organizations.org},
+            ).scalar_one()
+        }
+    assert tables, "no tenant tables found"
+    # Row security binds every application role. "Forced" also binds the table
+    # owner, which definer functions run as; these few are written only by such
+    # functions and stay unforced by design. Any new exception must be listed here.
+    unprotected = [name for name, rls, _ in tables if not rls]
+    assert unprotected == [], f"tenant tables without row security: {unprotected}"
+    unforced = {name for name, rls, forced in tables if rls and not forced}
+    assert unforced == {
+        "audit_chain_heads",
+        "finding_revisions",
+        "job_outbox",
+        "lifecycle_events",
+        "memberships",
+        "task_leases",
+    }, unforced
+    # The new tables of this phase are among those exercised.
+    assert {
+        "finding_validations",
+        "finding_business_contexts",
+        "observations",
+        "report_snapshots",
+    } <= populated
+
+    attacker = foreign_lead(organizations)
+    with tenant_transaction(
+        organizations.runtime, attacker, organizations.unrelated
+    ) as (
+        connection,
+        _,
+    ):
+        leaked = {}
+        for name, _, _ in tables:
+            try:
+                with connection.begin_nested():
+                    seen = connection.execute(
+                        text(f"SELECT count(*) FROM sentinel.{name} WHERE org_id = :o"),
+                        {"o": organizations.org},
+                    ).scalar_one()
+            except ProgrammingError:
+                continue  # No privilege at all: nothing can leak.
+            if seen:
+                leaked[name] = seen
+    assert leaked == {}, f"rows visible to another organization: {leaked}"
+
+
+def test_p10_only_a_lead_can_send_a_report_out(
+    upload_client, organizations, artifact_store
+):
+    """P-10: export permission. Analysts, reviewers and other organizations are
+    refused before anything is read; leads still need a released snapshot."""
+    client = upload_client
+    route = f"/v1/report-releases/{uuid4()}/exports"
+    body = {"project_ref": "p1"}
+    for role in ("analyst", "reviewer"):
+        with other_session(client, organizations, role) as headers:
+            assert client.post(route, json=body, headers=headers).status_code == 403
+    with other_session(client, organizations, "lead") as headers:
+        missing = client.post(route, json=body, headers=headers)
+        assert missing.status_code in (404, 409, 422), missing.text

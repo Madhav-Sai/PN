@@ -3472,3 +3472,28 @@ Recorded in `docs/operations/backup-restore.md`.
 - **P-07 (migration 0071).** Validation evidence must also differ in content (SHA-256) from every artifact of the engagement received at or before the draft. A byte-identical re-upload of the model's source is refused by the API (`independent_evidence_required`) and by the insert policy; the reviewer's probe is part of `test_p07`.
 - **P-08.** Release QA's raw secret scan now includes the business rationale and the validation limitations, both free text printed in report.md (`test_business_rationale_and_validation_limits_are_scanned_for_secrets`).
 - **Suites.** `scripts/check.sh` 1094 passed; `scripts/check-db.sh -q` 229 passed.
+
+## 2026-12-04 — Review of P-09 and 64ffca8 (reviewer at 64ffca8): Done
+
+- **Verdicts:** both Accept with notes. A mutation of the "any unsupported" rule was detected.
+- **Suites:** check 1094, check-db 229, web-ui 11.
+- **Notes for P-09:**
+  - Unsupported attempts are unlimited, so a file no adapter accepts can be retried forever.
+  - The UI never shows why an import was refused.
+  - Both are being addressed.
+- **Note for 64ffca8:** a one-byte change defeats the copy check. Hashes cannot prove independence at the content level. This is recorded as a known limitation: the reviewer's judgement of the validation's method and limitations remains the control.
+
+## 2026-12-04 — P-10 Client confidentiality controls (Verified, awaiting review)
+
+- **Tenant isolation, catalog-wide.** The new test `test_p10_every_tenant_table_is_isolated_from_another_organization`:
+  - Finds every table with `org_id` from the database catalog, so later tables are covered automatically.
+  - Requires row security on all of them. The six owner-written tables that are enabled but not forced are listed explicitly.
+  - Shows that a lead of another organization sees 0 rows in every table of a populated engagement: findings, validations, business context, checks and a snapshot.
+  - A mutation that adds a permissive read policy on `finding_validations` is caught.
+- **Export permission.** `test_p10_only_a_lead_can_send_a_report_out`: analysts and reviewers get 403.
+- **No external model by default.** `tests/test_confidentiality.py` checks that:
+  - the router has no cloud slot by default;
+  - no production code builds one, checked by reading the source;
+  - the API has no cloud keys or switches.
+- **Documentation.** `docs/release/CONFIDENTIALITY.md` maps each control to its enforcement and tests: isolation, redaction, downloads, retention and deletion, export permission, and no external model. It also states the known limits: backups, superusers and future model callers.
+- **Suites:** `scripts/check.sh` 1097 passed, `scripts/check-db.sh -q` 231 passed.
