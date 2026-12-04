@@ -45,14 +45,57 @@ class Advisory(BaseModel):
     cwe: Annotated[str, StringConstraints(pattern=r"^CWE-\d{1,5}$")] | None = None
 
 
+# Distribution and vendor builds that may carry backported fixes: the upstream
+# number no longer says whether the fix is in (P-06).
+BACKPORT = re.compile(
+    r"(deb\d|ubuntu|el\d|\.el|fc\d|amzn|suse|sles|fips|backport|\+|~|p\d|-\d)",
+    re.IGNORECASE,
+)
+NUMBERED = re.compile(r"\d")
+
+
 def parse_version(value: str | None) -> tuple[int, ...] | None:
+    """The single upstream version a banner states, or None when that is unclear.
+
+    Conservative (P-06): a backport marker, more than one numbered token ("1.0 build
+    5") or any token that is not a plain version makes the version unknown, so the
+    advisory is never decided from a number that may not mean what it says.
+    """
     if value is None:
         return None
-    token = value.strip().split()[-1] if value.strip() else ""
-    if not VERSION.fullmatch(token):
+    if BACKPORT.search(value):
         return None
-    parts = tuple(int(part) for part in token.split("."))
+    numbered = [token for token in value.split() if NUMBERED.search(token)]
+    if len(numbered) != 1 or not VERSION.fullmatch(numbered[0]):
+        return None
+    parts = tuple(int(part) for part in numbered[0].split("."))
     return parts + (0,) * (4 - len(parts))
+
+
+TRUE_WORDS = frozenset({"true", "yes", "on", "enabled", "1"})
+FALSE_WORDS = frozenset({"false", "no", "off", "disabled", "0"})
+
+
+def _same(observed: Any, required: bool | str | int) -> bool | None:
+    """Whether an observed configuration value equals the required one; None when
+    the observed value cannot be compared (unknown, never a contradiction)."""
+    if isinstance(required, bool):
+        if isinstance(observed, bool):
+            return observed is required
+        word = str(observed).strip().casefold()
+        if word in TRUE_WORDS:
+            return required is True
+        if word in FALSE_WORDS:
+            return required is False
+        return None
+    if isinstance(observed, bool):
+        return None
+    if isinstance(required, int):
+        try:
+            return int(str(observed).strip()) == required
+        except ValueError:
+            return None
+    return str(observed).strip().casefold() == str(required).strip().casefold()
 
 
 def _in_range(version: tuple[int, ...], item: Range) -> bool:
@@ -81,14 +124,15 @@ def assess(
     if not required:
         # Nothing beyond the version can be checked: still only a version match.
         return Basis.VERSION_ONLY
-    if any(
-        key in configuration and configuration[key] != value
+    verdicts = [
+        _same(configuration[key], value) if key in configuration else None
         for key, value in required.items()
-    ):
-        return Basis.NOT_AFFECTED
-    if all(configuration.get(key) == value for key, value in required.items()):
+    ]
+    if any(verdict is False for verdict in verdicts):
+        return Basis.NOT_AFFECTED  # A required feature is observed disabled.
+    if all(verdict is True for verdict in verdicts):
         return Basis.CONFIGURATION
-    return Basis.VERSION_ONLY
+    return Basis.VERSION_ONLY  # Some required configuration is not shown.
 
 
 def load_advisories(path: Path) -> dict[str, Advisory]:

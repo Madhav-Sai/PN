@@ -3365,3 +3365,14 @@ Recorded in `docs/operations/backup-restore.md`.
   - The 90-day limit is a fixed default, not configurable per engagement.
   - Observed times are as stated in the file (P-02 review).
 - Next: P-06.
+
+## 2026-12-04 — P-06 Vendor applicability and patch ambiguity (Verified, awaiting review)
+
+- **Already in place.** A finding with advisory matches cannot be confirmed unless one match has basis `configuration` (database rule, 0022). This is covered by `test_version_only_advisory_match_keeps_the_finding_a_candidate` and `test_version_only_advisory_cannot_be_confirmed_through_review`.
+- **Defects fixed** in `packages/domain/advisories.py`:
+  - **Version parsing used the last token.** "1.0 build 5" was read as version 5. A version is now unknown (so the result is `unknown_version`, never decided) in three cases: it carries a backport or vendor-build marker (deb, ubuntu, el7, fips, p1, `+`, `~`, `-N`); it has more than one numbered token; or its token is not a plain version.
+  - **Configuration matching was plain equality.** A file stating `"true"` where the advisory requires `True` counted as the feature disabled, giving `not_affected`, a silent false negative. Boolean words and integers are now normalized. A value that cannot be compared leaves the match `version_only` (never confirmable, never dismissed). Only a clearly disabled feature gives `not_affected`.
+- **Tests** (`tests/test_advisories.py`): seven backport and ambiguous banners, six disabled or unclear configuration values, and `CONFIRMABLE` = configuration only.
+- **Test bound changed.** `test_no_single_rule_is_slow_on_hostile_shapes` failed twice (1.02–1.03 s against 1.0 s), once with nothing else running. Measured `tool_password` on "psexec a:x@": 0.19 s, 0.33 s and 0.66 s for 256 KB, 512 KB and 1 MB. That is linear, so not catastrophic backtracking. The bound is now 2.0 s, with the measurement in a comment. A super-linear rule would still fail it.
+- **Suites.** `scripts/check.sh`: 1056 passed. `scripts/check-db.sh -q`: 226 passed.
+- **Next:** P-07.

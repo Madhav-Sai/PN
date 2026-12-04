@@ -679,7 +679,10 @@ def test_no_single_rule_is_slow_on_hostile_shapes(unit):
         started = time.monotonic()
         for _ in pattern.finditer(hostile):
             pass
-        assert time.monotonic() - started < 1.0, (kind, unit)
+        # Linear rules take up to about 0.7 s on 1 MB here (tool_password on
+        # "psexec a:x@": 0.19 s, 0.33 s, 0.66 s for 256 KB, 512 KB, 1 MB); 1.0 s
+        # failed on load alone. A super-linear rule takes far longer than 2 s.
+        assert time.monotonic() - started < 2.0, (kind, unit)
 
 
 def test_a_bearer_header_is_one_mask():

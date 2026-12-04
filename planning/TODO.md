@@ -696,6 +696,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **P-06 — Vendor applicability and patch ambiguity**
   - Dependency: P-05
   - Acceptance: Test backported patches, ambiguous versions and disabled features; version-only observations cannot become confirmed findings.
+  - Status: Verified, awaiting review
 
 - [ ] **P-07 — Manual validation workflow**
   - Dependency: P-06
