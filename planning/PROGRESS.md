@@ -2884,3 +2884,16 @@ All three tasks are now **Done**. The out-of-order start of M8-01, M7-06 and M7-
 - **Data in backups** until they expire (documented).
 
 **Noted for H review:** seven tables have row security enabled but not forced (`memberships`, `audit_chain_heads`, `finding_revisions`, `workers`, `job_outbox`, `task_leases`, `lifecycle_events`). This looks deliberate for definer access, but should be confirmed.
+
+## 2026-12-04 — M7-10 Security regression and review record (Verified, awaiting review)
+`docs/release/SECURITY-REVIEW.md` has three parts:
+- **Automated regression:** every suite; gitleaks over 145 commits, clean, with the planted canary caught; supply chain clean; bandit's 45 findings triaged, none real; grype; staging network probes; restore and crash drills; and a scan of the logs after sign-in.
+- **Threat-to-evidence map:** each threat in design/docs/03, with the tests that cover it.
+- **Issue register S-1..S-10.**
+
+**Blocking:**
+- S-1 (High): the Python 3.12 CVE; needs the owner's decision on 3.13.
+- S-3 (High): no human independent security review yet.
+- S-2 (High): the gosu CVEs in the database image, accepted as never executed; needs owner sign-off.
+
+**Honesty note:** reviews so far are by an AI reviewer agent. That is not a substitute for a human security review before any client data.
