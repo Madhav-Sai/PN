@@ -2787,3 +2787,31 @@ The decrypted drill copies lived in a private temporary directory and were remov
 **Commands:**
 - `scripts/check.sh`: exit 0, 959 passed.
 - `scripts/check-db.sh -q`: 207 passed before the fixture trim; the 2 M8-01 upload-size failures are fixed and rerun (3/3 passed).
+
+## 2026-12-04 — Review of M7-06, M7-07 and the M8-01 fixes; backup signing
+**Reviewer verdicts:**
+- M8-01: Accept.
+- M7-07: Accept.
+- Config correction: Accept.
+- M7-06: Accept with notes.
+
+All three tasks are now **Done**. The out-of-order start of M8-01, M7-06 and M7-07 still needs owner approval (see above).
+
+**M7-06 notes fixed:**
+1. **Forged backups passed `verify`.** age needs only public keys, so anyone able to write to backup storage could re-encrypt other data and rewrite the manifest. The reviewer reproduced this.
+   - Each manifest is now signed (`manifest.sig`) with an Ed25519 key that lives on the server only.
+   - `verify --signer` checks the signature, and the restore drill requires it.
+   - The reviewer's forgery, and a re-signing with an attacker's key, are both caught (new tests). Swapped key halves are refused.
+   - `verify` without a signer says "signature NOT checked".
+2. The dump login is configurable (`PN_BACKUP_DB_USER`), and the tool warns when the destination is open to other users.
+3. Backup and deletion ordering is documented: M7-09 must not delete during a backup.
+
+**M7-07 note fixed:** restore streams `age -d` into `pg_restore` and `tar` with hashing on the way, so no decrypted dump or archive is written to disk.
+
+**Real crash:** the session's container restarted uncleanly, and every database exited with code 255. On restart, PostgreSQL replayed its write-ahead log; the staging audit chain was intact and the stop flag kept its state.
+
+**Commands:**
+- Signed backup, then streamed restore drill on staging: `problems: []`, 52 tables, 2 artifacts, 4.8 s. No temporary files left, drill stack removed.
+- `scripts/check.sh`: exit 0, 962 passed.
+
+**Next:** stopped for owner decisions. The M7 chain needs the staging host, sign-in provider and TLS (M7-04/05). Out-of-order work needs approval. The backup destination and key custody are also open.

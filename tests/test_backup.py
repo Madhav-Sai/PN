@@ -30,6 +30,21 @@ def keypair(tmp_path):
     return identity, recipients
 
 
+def signing_pair(tmp_path):
+    key, public = tmp_path / "sign.pem", tmp_path / "sign.pub"
+    subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(key)],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["openssl", "pkey", "-in", str(key), "-pubout", "-out", str(public)],
+        check=True,
+        capture_output=True,
+    )
+    return key, public
+
+
 def emit(data: bytes) -> list[str]:
     return [sys.executable, "-c", f"import sys; sys.stdout.buffer.write({data!r})"]
 
@@ -53,13 +68,15 @@ def decrypt(identity, path) -> bytes:
 def test_a_backup_is_encrypted_complete_and_decryptable_only_with_the_key(tmp_path):
     identity, recipients = keypair(tmp_path)
     keys = backup.read_recipients(recipients)
-    path = backup.create(tmp_path / "out", keys, commands())
-    manifest = backup.verify(path)
+    key, public = signing_pair(tmp_path)
+    path = backup.create(tmp_path / "out", keys, key, commands())
+    manifest = backup.verify(path, public)
     assert manifest["schema_version"] == "0059_export_records"
     assert sorted(p.name for p in path.iterdir()) == [
         "artifacts.tar.age",
         "database.dump.age",
         "manifest.json",
+        "manifest.sig",
     ]
     for name, data in (("database.dump", DB), ("artifacts.tar", TAR)):
         encrypted = (path / f"{name}.age").read_bytes()
@@ -79,8 +96,9 @@ def test_a_backup_is_encrypted_complete_and_decryptable_only_with_the_key(tmp_pa
 
 def test_tampering_is_detected_without_the_key(tmp_path):
     _, recipients = keypair(tmp_path)
+    key, _ = signing_pair(tmp_path)
     path = backup.create(
-        tmp_path / "out", backup.read_recipients(recipients), commands()
+        tmp_path / "out", backup.read_recipients(recipients), key, commands()
     )
     target = path / "database.dump.age"
     data = bytearray(target.read_bytes())
@@ -104,7 +122,12 @@ def test_a_failed_source_leaves_no_backup_behind(tmp_path, bad):
     _, recipients = keypair(tmp_path)
     out = tmp_path / "out"
     with pytest.raises(backup.BackupError):
-        backup.create(out, backup.read_recipients(recipients), {**commands(), **bad})
+        backup.create(
+            out,
+            backup.read_recipients(recipients),
+            signing_pair(tmp_path)[0],
+            {**commands(), **bad},
+        )
     assert list(out.iterdir()) == []
 
 
@@ -151,16 +174,66 @@ def test_retention_keeps_the_newest_and_only_touches_its_own_backups(tmp_path):
 
 def test_the_command_line_writes_and_verifies(tmp_path, monkeypatch, capsys):
     _, recipients = keypair(tmp_path)
+    key, public = signing_pair(tmp_path)
     monkeypatch.setattr(backup, "sources", commands)
-    assert (
-        backup.main(
-            ["create", "--to", str(tmp_path / "out"), "--recipients", str(recipients)]
-        )
-        == 0
-    )
+    create = ["create", "--to", str(tmp_path / "out"), "--recipients", str(recipients)]
+    assert backup.main([*create, "--signing-key", str(key)]) == 0
     written = capsys.readouterr().out
     assert "backup written and verified" in written
     (path,) = (tmp_path / "out").iterdir()
+    assert backup.main(["verify", "--backup", str(path), "--signer", str(public)]) == 0
+    assert "signature NOT checked" not in capsys.readouterr().out
     assert backup.main(["verify", "--backup", str(path)]) == 0
+    assert "signature NOT checked" in capsys.readouterr().out
     manifest = json.loads((path / "manifest.json").read_text())
     assert manifest["format"] == "pn-sentinel-backup/1"
+
+
+def test_a_backup_forged_with_only_public_keys_fails_the_signed_check(tmp_path):
+    """Reviewer's repro: re-encrypt other data to the listed public key and rewrite
+    the manifest hashes. Integrity passes; the signature does not."""
+    identity, recipients = keypair(tmp_path)
+    key, public = signing_pair(tmp_path)
+    keys = backup.read_recipients(recipients)
+    path = backup.create(tmp_path / "out", keys, key, commands())
+    forged_tar = b"forged evidence store"
+    target = path / "artifacts.tar.age"
+    target.unlink()
+    subprocess.run(
+        ["age", "-r", keys[0], "-o", str(target)],
+        input=forged_tar,
+        check=True,
+        capture_output=True,
+    )
+    manifest = json.loads((path / "manifest.json").read_text())
+    for entry in manifest["files"]:
+        if entry["file"] == "artifacts.tar.age":
+            entry["encrypted_sha256"] = backup.file_sha256(target)
+            entry["encrypted_bytes"] = target.stat().st_size
+            entry["plaintext_sha256"] = hashlib.sha256(forged_tar).hexdigest()
+    (path / "manifest.json").write_text(json.dumps(manifest))
+    backup.verify(path)  # Integrity alone cannot tell.
+    with pytest.raises(backup.BackupError, match="signature"):
+        backup.verify(path, public)
+    # A forger holding another key pair cannot re-sign it either.
+    (tmp_path / "attacker").mkdir()
+    other_key, _ = signing_pair(tmp_path / "attacker")
+    backup.sign(path / "manifest.json", other_key)
+    with pytest.raises(backup.BackupError, match="signature"):
+        backup.verify(path, public)
+    del identity
+
+
+@pytest.mark.parametrize("which", ["private-as-signer", "public-as-key"])
+def test_key_halves_cannot_be_swapped(tmp_path, which):
+    _, recipients = keypair(tmp_path)
+    key, public = signing_pair(tmp_path)
+    keys = backup.read_recipients(recipients)
+    if which == "public-as-key":
+        with pytest.raises(backup.BackupError, match="private key"):
+            backup.create(tmp_path / "out", keys, public, commands())
+        assert not any((tmp_path / "out").iterdir())
+    else:
+        path = backup.create(tmp_path / "out", keys, key, commands())
+        with pytest.raises(backup.BackupError, match="public half"):
+            backup.verify(path, key)

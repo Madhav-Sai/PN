@@ -462,15 +462,13 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M7-04
   - Acceptance: Credentials outside repository and model context.
 
-- [ ] **M7-06 — Implement encrypted backup of DB and artifacts**
+- [x] **M7-06 — Implement encrypted backup of DB and artifacts**
   - Dependency: M7-05
   - Acceptance: Manifest and retention documented.
-  - Status: Verified, awaiting review
 
-- [ ] **M7-07 — Run restore and power-loss simulation**
+- [x] **M7-07 — Run restore and power-loss simulation**
   - Dependency: M7-06
   - Acceptance: Restored hashes, records and stop flags match.
-  - Status: Verified, awaiting review
 
 - [ ] **M7-08 — Add structured logs, metrics and alerting**
   - Dependency: M7-07
@@ -498,10 +496,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
 
 ## M8
 
-- [ ] **M8-01 — Add Nessus and Greenbone import adapters**
+- [x] **M8-01 — Add Nessus and Greenbone import adapters**
   - Dependency: M7-13
   - Acceptance: Versioned sanitized fixtures, provenance and scope tests.
-  - Status: Verified, awaiting review
 
 - [ ] **M8-02 — Add Burp/ZAP export adapters**
   - Dependency: M8-01

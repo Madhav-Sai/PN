@@ -173,20 +173,52 @@ def check_objects(store: Path, artifacts: list[list[Any]]) -> list[str]:
     return problems
 
 
-def decrypt(identity: Path, source: Path, target: Path, expected: str) -> None:
-    with target.open("xb") as out:
-        run(["age", "--decrypt", "-i", str(identity), str(source)], stdout=out)
-    if _sha256(target)[0] != expected:
+def decrypt_into(
+    identity: Path, source: Path, consumer: list[str], expected: str
+) -> None:
+    """age -d | consumer, hashing the plaintext on the way: no decrypted copy is
+    written to disk outside what the consumer restores."""
+    age = subprocess.Popen(
+        ["age", "--decrypt", "-i", str(identity), str(source)], stdout=subprocess.PIPE
+    )
+    sink = subprocess.Popen(consumer, cwd=ROOT, stdin=subprocess.PIPE)
+    assert age.stdout is not None and sink.stdin is not None
+    digest = hashlib.sha256()
+    try:
+        while chunk := age.stdout.read(1 << 20):
+            digest.update(chunk)
+            sink.stdin.write(chunk)
+    except BrokenPipeError:
+        pass
+    finally:
+        age.stdout.close()
+        try:
+            sink.stdin.close()
+        except BrokenPipeError:
+            pass
+    if age.wait() != 0:
+        raise DrillError(f"{source.name}: decryption failed")
+    if sink.wait() != 0:
+        raise DrillError(f"{source.name}: restore step failed")
+    if digest.hexdigest() != expected:
         raise DrillError(f"{source.name}: plaintext does not match the manifest")
 
 
 def restore(
-    backup: Path, identity: Path, before: dict[str, Any], keep: bool
+    backup: Path,
+    identity: Path,
+    signer: Path,
+    before: dict[str, Any],
+    keep: bool,
 ) -> dict[str, Any]:
-    from apps.ops.backup import verify
+    from apps.ops.backup import BackupError, verify
 
     started = time.monotonic()
-    manifest = verify(backup)
+    try:
+        # The signature proves the backup came from the server, not just storage.
+        manifest = verify(backup, signer)
+    except BackupError as error:
+        raise DrillError(str(error)) from None
     plain = {f["file"]: f["plaintext_sha256"] for f in manifest["files"]}
     base = drill_compose()
     work = Path(tempfile.mkdtemp(prefix="pn-drill-"))
@@ -213,35 +245,33 @@ def restore(
                 stdin=roles,
                 capture_output=True,
             )
-        dump = work / "database.dump"
-        decrypt(
-            identity, backup / "database.dump.age", dump, plain["database.dump.age"]
+        decrypt_into(
+            identity,
+            backup / "database.dump.age",
+            [
+                *base,
+                "exec",
+                "-T",
+                "db",
+                "pg_restore",
+                "-U",
+                "pn_dev",
+                "-d",
+                "pn_sentinel",
+                "--exit-on-error",
+            ],
+            plain["database.dump.age"],
         )
-        with dump.open("rb") as handle:
-            run(
-                [
-                    *base,
-                    "exec",
-                    "-T",
-                    "db",
-                    "pg_restore",
-                    "-U",
-                    "pn_dev",
-                    "-d",
-                    "pn_sentinel",
-                    "--exit-on-error",
-                ],
-                stdin=handle,
-            )
-        dump.unlink()
-        archive = work / "artifacts.tar"
-        decrypt(
-            identity, backup / "artifacts.tar.age", archive, plain["artifacts.tar.age"]
-        )
+        # The restored evidence store itself is plaintext, as on a live server; it
+        # lives in a 0700 directory removed after the drill.
         store = work / "store"
         store.mkdir()
-        run(["tar", "-x", "--no-same-owner", "-f", str(archive), "-C", str(store)])
-        archive.unlink()
+        decrypt_into(
+            identity,
+            backup / "artifacts.tar.age",
+            ["tar", "-x", "--no-same-owner", "-f", "-", "-C", str(store)],
+            plain["artifacts.tar.age"],
+        )
         after = fingerprint(base)
         problems = compare(before, after) + check_objects(store, after["artifacts"])
         elapsed = time.monotonic() - started
@@ -334,6 +364,7 @@ def main(argv: list[str]) -> int:
     rest = commands.add_parser("restore")
     rest.add_argument("--backup", type=Path, required=True)
     rest.add_argument("--identity", type=Path, required=True)
+    rest.add_argument("--signer", type=Path, required=True)
     rest.add_argument("--before", type=Path, required=True)
     rest.add_argument("--keep", action="store_true")
     commands.add_parser("crash")
@@ -344,7 +375,7 @@ def main(argv: list[str]) -> int:
             return 0
         if args.command == "restore":
             before = json.loads(args.before.read_text(encoding="utf-8"))
-            report = restore(args.backup, args.identity, before, args.keep)
+            report = restore(args.backup, args.identity, args.signer, before, args.keep)
         else:
             report = crash()
     except DrillError as error:

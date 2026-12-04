@@ -1,8 +1,9 @@
 """Encrypted backup of the database and evidence store (M7-06). Standard library only.
 
-    python3 -m apps.ops.backup create --to DIR --recipients FILE [--keep-days 30 --keep-min 7]
+    python3 -m apps.ops.backup create --to DIR --recipients FILE --signing-key KEY.pem
+                                      [--keep-days 30 --keep-min 7]
     python3 -m apps.ops.backup prune  --to DIR [--keep-days 30 --keep-min 7]
-    python3 -m apps.ops.backup verify --backup DIR/<id>
+    python3 -m apps.ops.backup verify --backup DIR/<id> [--signer KEY.pub]
 
 `create` streams a custom-format `pg_dump` from the running database container and
 a tar of the API's evidence store, encrypting each with `age` to the recipients'
@@ -47,6 +48,9 @@ class BackupError(Exception):
     pass
 
 
+DB_USER = os.environ.get("PN_BACKUP_DB_USER", "pn_dev")
+
+
 def compose_command() -> list[str]:
     return [
         "docker",
@@ -66,7 +70,7 @@ def sources() -> dict[str, list[str]]:
             "db",
             "pg_dump",
             "--format=custom",
-            "--username=pn_dev",
+            f"--username={DB_USER}",
             "--dbname=pn_sentinel",
         ],
         "artifacts.tar": [
@@ -84,7 +88,7 @@ def sources() -> dict[str, list[str]]:
             "-T",
             "db",
             "psql",
-            "--username=pn_dev",
+            f"--username={DB_USER}",
             "--dbname=pn_sentinel",
             "--tuples-only",
             "--no-align",
@@ -172,9 +176,66 @@ def _output(command: Sequence[str]) -> str:
     return value if re.fullmatch(r"[0-9A-Za-z_.-]{1,64}", value) else "unknown"
 
 
+def _openssl(args: list[str]) -> bool:
+    try:
+        result = subprocess.run(["openssl", *args], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def sign(manifest: Path, key: Path) -> None:
+    """Ed25519 signature over the manifest bytes, with a key on the backup server."""
+    try:
+        if b"PRIVATE KEY" not in key.read_bytes():
+            raise BackupError("signing key must be an Ed25519 private key (PEM)")
+    except OSError:
+        raise BackupError("signing key cannot be read") from None
+    signature = manifest.with_name("manifest.sig")
+    if not _openssl(
+        [
+            "pkeyutl",
+            "-sign",
+            "-inkey",
+            str(key),
+            "-rawin",
+            "-in",
+            str(manifest),
+            "-out",
+            str(signature),
+        ]
+    ):
+        raise BackupError("signing the manifest failed")
+
+
+def check_signature(backup: Path, signer: Path) -> None:
+    try:
+        public = signer.read_bytes()
+    except OSError:
+        raise BackupError("signer public key cannot be read") from None
+    if b"PRIVATE KEY" in public or b"PUBLIC KEY" not in public:
+        raise BackupError("--signer must be the signing key's public half (PEM)")
+    if not (backup / "manifest.sig").is_file() or not _openssl(
+        [
+            "pkeyutl",
+            "-verify",
+            "-pubin",
+            "-inkey",
+            str(signer),
+            "-rawin",
+            "-in",
+            str(backup / "manifest.json"),
+            "-sigfile",
+            str(backup / "manifest.sig"),
+        ]
+    ):
+        raise BackupError("manifest signature is missing or does not verify")
+
+
 def create(
     destination: Path,
     recipients: list[str],
+    signing_key: Path,
     commands: dict[str, list[str]] | None = None,
     now: datetime | None = None,
 ) -> Path:
@@ -184,6 +245,12 @@ def create(
     moment = (now or datetime.now(UTC)).astimezone(UTC)
     name = f"{moment:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
     destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if destination.stat().st_mode & 0o077:
+        print(
+            f"warning: {destination} is readable or writable by others; "
+            "each backup inside is 0700, but anyone who can write here can delete them",
+            file=sys.stderr,
+        )
     partial = destination / f".partial-{name}"
     partial.mkdir(mode=0o700)
     try:
@@ -207,6 +274,7 @@ def create(
         (partial / "manifest.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
+        sign(partial / "manifest.json", signing_key)
         final = destination / name
         partial.rename(final)
     except BaseException:
@@ -215,8 +283,15 @@ def create(
     return final
 
 
-def verify(backup: Path) -> dict[str, Any]:
-    """Check the encrypted files against the manifest. Needs no key."""
+def verify(backup: Path, signer: Path | None = None) -> dict[str, Any]:
+    """Check the encrypted files against the manifest; with `signer` (the signing
+    key's public half), also that the manifest was signed on the backup server.
+
+    Without a signer this only detects corruption: age needs only public keys, so
+    anyone who can write to backup storage could build a backup that matches its own
+    manifest. A restore must always pass a signer."""
+    if signer is not None:
+        check_signature(backup, signer)
     try:
         manifest: dict[str, Any] = json.loads(
             (backup / "manifest.json").read_text(encoding="utf-8")
@@ -277,6 +352,7 @@ def main(argv: list[str]) -> int:
     make = commands.add_parser("create")
     make.add_argument("--to", type=Path, required=True)
     make.add_argument("--recipients", type=Path, required=True)
+    make.add_argument("--signing-key", type=Path, required=True)
     trim = commands.add_parser("prune")
     trim.add_argument("--to", type=Path, required=True)
     for sub in (make, trim):
@@ -284,18 +360,22 @@ def main(argv: list[str]) -> int:
         sub.add_argument("--keep-min", type=int, default=7)
     check = commands.add_parser("verify")
     check.add_argument("--backup", type=Path, required=True)
+    check.add_argument("--signer", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
-            path = create(args.to, read_recipients(args.recipients))
+            path = create(args.to, read_recipients(args.recipients), args.signing_key)
             verify(path)
             print(f"backup written and verified: {path}")
             removed = prune(args.to, args.keep_days, args.keep_min)
         elif args.command == "prune":
             removed = prune(args.to, args.keep_days, args.keep_min)
         else:
-            manifest = verify(args.backup)
-            print(f"backup {manifest['id']} matches its manifest")
+            manifest = verify(args.backup, args.signer)
+            signed = (
+                "signed manifest" if args.signer else "manifest (signature NOT checked)"
+            )
+            print(f"backup {manifest['id']} matches its {signed}")
             return 0
     except BackupError as error:
         print(f"FAIL: {error}", file=sys.stderr)
