@@ -684,6 +684,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **P-03 — Asset identity reconciliation**
   - Dependency: P-02
   - Acceptance: Fixtures cover duplicate IPs across engagements, changing addresses, aliases, IPv6 and conflicting fingerprints; no cross-tenant merges.
+  - Status: Verified, awaiting review
 
 - [ ] **P-04 — Assessment outcome semantics**
   - Dependency: P-03

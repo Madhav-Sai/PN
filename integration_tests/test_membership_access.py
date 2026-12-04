@@ -13525,3 +13525,100 @@ def test_h09_revoked_content_is_not_served_and_leaves_the_inventory(
             .where(ObservationRow.artifact_id == UUID(artifact))
         )
     assert kept > 0
+
+
+IDENTITY = ROOT_DIR / "fixtures/identity/v1"
+
+
+def test_p03_asset_identity_reconciliation(
+    upload_client, organizations, artifact_store
+):
+    """P-03: fixtures/identity/v1/README.md, case by case."""
+    client = upload_client
+    first = (IDENTITY / "scan-first.xml").read_bytes()
+    later = (IDENTITY / "scan-later.xml").read_bytes()
+    # Each approved_scope opens a new session, so import before opening the next.
+    for key, scans in (("p03-one", (first, later)), ("p03-two", (first,))):
+        engagement, _, head = approved_scope(client, organizations, key)
+        if key == "p03-one":
+            one = engagement
+        else:
+            two, headers = engagement, head
+        for data in scans:
+            artifact = uploaded(client, head, engagement, data, "application/xml")
+            imported = run_import(client, head, artifact, "nmap_xml")
+            assert imported.status_code == 200, imported.text
+
+    with as_member(organizations, "lead") as (connection, _):
+
+        def assets(engagement):
+            return {
+                row.canonical_identifier: row.id
+                for row in connection.execute(
+                    select(Asset.canonical_identifier, Asset.id).where(
+                        Asset.engagement_id == engagement
+                    )
+                )
+            }
+
+        mine, theirs = assets(one), assets(two)
+        # Canonical forms only: no uppercase or uncompressed IPv6, no mapped IPv4.
+        assert sorted(mine) == [
+            "192.0.2.40",
+            "192.0.2.41",
+            "192.0.2.42",
+            "2001:db8::40",
+        ]
+        assert sorted(theirs) == ["192.0.2.40", "192.0.2.41", "2001:db8::40"]
+        # Same IP in two engagements: two assets, nothing shared or linked.
+        assert set(mine.values()).isdisjoint(theirs.values())
+        relations = {
+            (
+                frozenset({row.from_asset_id, row.to_asset_id}),
+                row.relationship_type,
+                row.confidence,
+                row.engagement_id,
+            )
+            for row in connection.execute(select(Relationship))
+            if row.engagement_id in (one, two)
+        }
+        assert relations == {
+            # A changing address is linked, never merged.
+            (
+                frozenset({mine["192.0.2.40"], mine["192.0.2.42"]}),
+                "shared_mac",
+                "high",
+                one,
+            ),
+            (
+                frozenset({mine["192.0.2.40"], mine["2001:db8::40"]}),
+                "shared_hostname",
+                "medium",
+                one,
+            ),
+            (
+                frozenset({theirs["192.0.2.40"], theirs["2001:db8::40"]}),
+                "shared_hostname",
+                "medium",
+                two,
+            ),
+        }
+        aliases = connection.execute(
+            select(AssetAlias.engagement_id, AssetAlias.asset_id).where(
+                AssetAlias.engagement_id.in_([one, two])
+            )
+        ).all()
+        owner = {**{v: one for v in mine.values()}, **{v: two for v in theirs.values()}}
+        assert all(owner[asset] == engagement for engagement, asset in aliases)
+
+    # Conflicting fingerprints: one service, both labels, shown as a conflict.
+    detail = client.get(
+        f"/v1/assets/{mine['192.0.2.40']}",
+        headers={k: v for k, v in headers.items() if k != "Idempotency-Key"},
+    ).json()
+    https = next(s for s in detail["services"] if s["port"] == 443)
+    assert {(label["product"], label["version"]) for label in https["labels"]} == {
+        ("Example Web", "2.4"),
+        ("Other Proxy", "1.9"),
+    }
+    assert len(https["observations"]) == 2

@@ -3295,3 +3295,19 @@ Recorded in `docs/operations/backup-restore.md`.
   - `scripts/check-db.sh -q`: 223 passed. The P-01 integration test also asserts provenance and times in the snapshot and in finding detail.
   - `scripts/check-web-ui.sh`: 11 PASS. The review screen shows the sources.
 - Next: P-03.
+
+## 2026-12-04 — P-03 Asset identity reconciliation (Verified, awaiting review)
+
+- Fixtures: `fixtures/identity/v1/` holds two synthetic Nmap scans a day apart. Its README states the expected outcome for each case.
+- Checked by `test_p03_asset_identity_reconciliation`, which imports the scans into two engagements of one organization:
+  - The same IP in two engagements gives separate assets, and no alias or relationship crosses an engagement.
+  - A changing address (the same MAC on .40, then .42) gives a high-confidence `shared_mac` relationship, never a merge.
+  - A hostname alias gives a medium-confidence `shared_hostname` relationship.
+  - Upper-case, uncompressed IPv6 is stored as `2001:db8::40`.
+  - Conflicting fingerprints give one service with both labels and both observations.
+- **Defect fixed.** The Nmap parser and the shared scanner address helper accepted an IPv4-mapped IPv6 address (`::ffff:192.0.2.41`) as its own host. Scope targets reject that form, so the host would have split into a second, out-of-scope identity. Both parsers now map it to the IPv4 address, and `record_import` refuses a mapped address as a second guard. The parser sandbox images need rebuilding on the server.
+- No cross-tenant merges: alias matching is bound to the engagement, and row-level security already isolates tenants (existing tests such as `test_services_and_relationships_are_tamper_resistant`).
+- Tests:
+  - `scripts/check.sh`: 1038 passed (new parser case).
+  - `scripts/check-db.sh -q`: 224 passed.
+- Next: P-04.

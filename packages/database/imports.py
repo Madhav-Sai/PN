@@ -287,7 +287,11 @@ def record_import(
     try:
         for host in hosts:
             address = str(host["address"])
-            if str(ip_address(address)) != address:
+            parsed_address = ip_address(address)
+            if str(parsed_address) != address or (
+                getattr(parsed_address, "ipv4_mapped", None) is not None
+            ):
+                # Parsers canonicalize; an IPv4-mapped form would split one host (P-03).
                 raise ValueError("non-canonical host address")
             observed = host.get("observed_at")
             moment = _timestamp(observed) if isinstance(observed, str) else None

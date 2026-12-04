@@ -216,7 +216,9 @@ def _address(host: Host) -> tuple[str, str | None]:
                 raise _fail("invalid_address", where) from None
             if f"ipv{address.version}" != kind:
                 raise _fail("invalid_address", where)
-            ips.append(str(address))
+            # P-03: an IPv4-mapped IPv6 address is the IPv4 host, not a second one.
+            mapped = getattr(address, "ipv4_mapped", None)
+            ips.append(str(mapped or address))
         elif kind == "mac":
             if not MAC.fullmatch(value.lower()):
                 raise _fail("invalid_address", where)

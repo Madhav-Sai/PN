@@ -31,9 +31,12 @@ def address(value: str | None, where: str) -> str:
     if not value or "%" in value:
         raise fail("invalid_address", where)
     try:
-        return str(ipaddress.ip_address(value))
+        parsed = ipaddress.ip_address(value)
     except ValueError:
         raise fail("invalid_address", where) from None
+    # P-03: an IPv4-mapped IPv6 address is the IPv4 host, not a second identity.
+    mapped = getattr(parsed, "ipv4_mapped", None)
+    return str(mapped or parsed)
 
 
 def is_address(value: str | None) -> bool:

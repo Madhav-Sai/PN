@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!-- Synthetic identity fixture (P-03): a day later. Documentation addresses only. -->
+<nmaprun scanner="nmap" version="7.95" start="1768557600">
+<host><status state="up"/><address addr="192.0.2.40" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="443"><state state="open"/><service name="https" product="Other Proxy" version="1.9" method="probed" conf="10"/></port></ports></host>
+<host><status state="up"/><address addr="192.0.2.42" addrtype="ipv4"/>
+<address addr="00:00:5e:00:53:40" addrtype="mac"/></host>
+<host><status state="up"/><address addr="192.0.2.41" addrtype="ipv4"/></host>
+</nmaprun>

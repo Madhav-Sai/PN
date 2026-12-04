@@ -10,6 +10,7 @@ from apps.parser.registry import ParseError
 from apps.parser.sandbox import Limits, Status, run_parser
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "nmap" / "v1"
+ROOT_IDENTITY = Path(__file__).resolve().parents[1] / "fixtures" / "identity" / "v1"
 SCAN = (FIXTURE / "imports" / "nmap-scan.xml").read_bytes()
 LIMITS = Limits(seconds=10)
 
@@ -267,3 +268,12 @@ def test_host_without_ports_and_unknown_elements_are_handled():
     assert output["hosts"][0]["address"] == "192.0.2.10"
     assert output["observations"] == []
     assert output["hosts"][0]["observed_at"] == "2026-01-15T10:00:00Z"
+
+
+def test_ipv4_mapped_and_uncompressed_ipv6_become_one_canonical_identity():
+    """P-03: one host, one address string, whatever form the scanner printed."""
+    data = (ROOT_IDENTITY / "scan-first.xml").read_bytes()
+    output = nmap_xml.parse(data)
+    hosts = {host["address"]: host for host in output["hosts"]}
+    assert sorted(hosts) == ["192.0.2.40", "192.0.2.41", "2001:db8::40"]
+    assert hosts["192.0.2.40"]["mac"] == "00:00:5e:00:53:40"
