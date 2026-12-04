@@ -212,6 +212,14 @@ def render_markdown(
                 for e in finding["evidence"]
             ),
         )
+        checks = finding.get("validations") or []
+        if checks:
+            lines += ["", "Manual validation:", ""]
+            lines += [
+                f"- {md(v['method'].replace('_', ' '))} on {md(v['validated_at'])}; "
+                f"limitations: {md(v['limitations'])}"
+                for v in checks
+            ]
         facts = finding.get("freshness") or {}
         notes = []
         if facts.get("stale"):

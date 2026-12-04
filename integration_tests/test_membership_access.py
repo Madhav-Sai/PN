@@ -107,6 +107,7 @@ from packages.database.models import (
     Finding,
     FindingInstance,
     FindingRevision,
+    FindingValidation,
     GlobalControl,
     GlobalControlEvent,
     ImportAttempt,
@@ -13764,3 +13765,121 @@ def test_p05_newer_conflicting_evidence_sends_a_finding_back_to_review(
     assert len(drift) == 1
     assert drift[0]["now"][1:] == ["Other Proxy", "1.9"]
     assert "evidence_drift" in {b["check"] for b in qa["blockers"]}
+
+
+def test_p07_a_model_finding_needs_an_independent_manual_validation(
+    upload_client, organizations, artifact_store
+):
+    """P-07: the analyst records method, limitations and self-collected evidence;
+    a reviewer other than the validator confirms; the model never approves itself."""
+    from packages.database.findings import EvidenceInput, InstanceInput, draft_finding
+
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "p07-validation"
+    )
+    # A model suggestion becomes a draft citing only what the model cited.
+    with as_member(organizations, "lead") as (connection, _):
+        finding_id = draft_finding(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            origin="model",
+            title="Legacy TLS accepted (model suggestion)",
+            category="model_suggestion",
+            summary="The model read legacy TLS from the scan.",
+            instances=[InstanceInput(asset_id, service_id)],
+            evidence=[
+                EvidenceInput(
+                    observation["artifact_id"],
+                    observation["locator"],
+                    "supports",
+                    observation["id"],
+                )
+            ],
+        )
+    route = f"/v1/findings/{finding_id}"
+    detail = client.get(route, headers=plain).json()
+    assert detail["provenance"] == "ai_inference" and detail["validations"] == []
+    refused = review(
+        client,
+        organizations,
+        detail,
+        "confirm",
+        "Looks right to me",
+        detail["revision"],
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "manual_validation_required"
+
+    # The model's own citation is not independent evidence.
+    scanned = detail["evidence"][0]["id"]
+    body = {
+        "evidence_link_id": scanned,
+        "method": "manual_reproduction",
+        "limitations": "Tested from the internal segment only",
+    }
+    own = client.post(route + "/validations", json=body, headers=plain)
+    assert own.status_code == 422
+    assert own.json()["detail"]["code"] == "independent_evidence_required"
+
+    # The analyst checks by hand and records a note as evidence.
+    note = client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"title": "TLS check", "text": "openssl s_client -tls1 accepted"},
+        headers=plain,
+    )
+    assert note.status_code == 201, note.text
+    linked = client.post(
+        route + "/evidence",
+        json={
+            "artifact_id": note.json()["id"],
+            "locator": "note",
+            "relation": "supports",
+            "revision": detail["revision"],
+        },
+        headers=plain,
+    ).json()
+    link = next(e for e in linked["evidence"] if e["observation_id"] is None)
+    made = client.post(
+        route + "/validations",
+        json={**body, "evidence_link_id": link["id"]},
+        headers=plain,
+    )
+    assert made.status_code == 201, made.text
+    (validation,) = made.json()["validations"]
+    assert validation["method"] == "manual_reproduction"
+    assert validation["created_by"] == str(organizations.people["lead"])
+    # Append-only, also for its author.
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(
+                update(FindingValidation).values(limitations="No limits at all")
+            )
+
+    # The reviewer can read the validation (the confirm rule depends on it).
+    with as_member(organizations, "reviewer") as (connection, _):
+        assert connection.execute(select(FindingValidation.id)).all()
+    current = client.get(route, headers=plain).json()
+    confirmed = review(
+        client,
+        organizations,
+        current,
+        "confirm",
+        "Manual check reproduced it",
+        current["revision"],
+    )
+    assert confirmed.status_code == 200, confirmed.text
+
+    content = client.get(
+        "/v1/report-snapshots/"
+        + client.post(
+            f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+        ).json()["id"],
+        headers=plain,
+    ).json()["content"]
+    reported = next(f for f in content["findings"] if f["id"] == str(finding_id))
+    assert reported["provenance"] == "ai_inference"
+    assert reported["validations"][0]["limitations"] == body["limitations"]
+    assert reported["review"]["reviewed_by"] == str(organizations.people["reviewer"])

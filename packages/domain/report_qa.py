@@ -208,6 +208,12 @@ def check_release(
             blockers.append(Issue("missing_reference", where, "no supporting evidence"))
         if any(str(e.get("artifact_id")) in revoked for e in finding["evidence"]):
             blockers.append(Issue("evidence_revoked", where, "cites revoked evidence"))
+        # P-07: a model's claim needs an independent manual check. The database
+        # refuses to confirm one without it; this also covers older confirmations.
+        if finding.get("origin") == "model" and not finding.get("validations"):
+            blockers.append(
+                Issue("manual_validation", where, "model finding not validated by hand")
+            )
         # P-05: drift recorded after the review sends the finding back to review;
         # old or undated evidence is a warning. Older snapshots carry no facts.
         facts = finding.get("freshness") or {}

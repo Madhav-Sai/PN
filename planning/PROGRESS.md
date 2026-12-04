@@ -3376,3 +3376,23 @@ Recorded in `docs/operations/backup-restore.md`.
 - **Test bound changed.** `test_no_single_rule_is_slow_on_hostile_shapes` failed twice (1.02–1.03 s against 1.0 s), once with nothing else running. Measured `tool_password` on "psexec a:x@": 0.19 s, 0.33 s and 0.66 s for 256 KB, 512 KB and 1 MB. That is linear, so not catastrophic backtracking. The bound is now 2.0 s, with the measurement in a comment. A super-linear rule would still fail it.
 - **Suites.** `scripts/check.sh`: 1056 passed. `scripts/check-db.sh -q`: 226 passed.
 - **Next:** P-07.
+
+## 2026-12-04 — P-07 Manual validation workflow (Verified, awaiting review)
+
+- Migration 0067 adds the append-only `finding_validations` table. Each row records the method (manual reproduction, configuration review, authenticated check, vendor or client confirmation), the limitations of the check, the validator, and a link to supporting evidence the analyst collected. That link must be a note or file cited by locator, never a parser observation; row-level security enforces this. Reviewers read the table through their membership policy.
+- The model cannot approve its own finding:
+  - Already in place: confirmation needs a reviewer other than the author, a reason and supporting evidence (0021), and model output only ever becomes a draft.
+  - New: a model-origin finding cannot be confirmed without a validation by someone other than the confirming reviewer. A database trigger enforces this, and the API returns `manual_validation_required`.
+  - Release QA also blocks an unvalidated model finding, which covers confirmations made before 0067.
+- API: `POST /v1/findings/{id}/validations`. Finding detail, snapshots (`validations`, `review.reviewed_by`) and report.md show the method and limitations.
+- Test `test_p07_a_model_finding_needs_an_independent_manual_validation` covers:
+  - a model draft refused for confirmation;
+  - the model's own citation refused as validation;
+  - a note-based validation accepted;
+  - append-only behaviour;
+  - the reviewer's visibility;
+  - confirmation by an independent reviewer;
+  - the snapshot contents.
+- Suites: `scripts/check.sh` 1058 passed; `scripts/check-db.sh -q` 227 passed (after aligning the model index name).
+- Limitation: no web form for validations yet; the API and the record exist.
+- Next: P-08.

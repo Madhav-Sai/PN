@@ -24,6 +24,7 @@ from packages.database.findings import (
     ReviewRejected,
     ScoreRejected,
     add_finding_evidence,
+    add_validation,
     draft_finding,
     edit_finding,
     finding_detail,
@@ -77,6 +78,19 @@ class DraftBody(BaseModel):
     uncertainty: Literal["low", "medium", "high", "unknown"] = "unknown"
 
 
+class ValidationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    evidence_link_id: UUID
+    method: Literal[
+        "manual_reproduction",
+        "configuration_review",
+        "authenticated_check",
+        "vendor_confirmation",
+        "client_confirmation",
+    ]
+    limitations: Annotated[str, Field(min_length=4, max_length=2000)]
+
+
 class FindingOut(BaseModel):
     id: UUID
     engagement_id: UUID
@@ -88,6 +102,8 @@ class FindingOut(BaseModel):
     origin: str
     # P-02: analyst_supplied, deterministic_rule or ai_inference (detail only).
     provenance: str | None = None
+    # P-07: independent manual checks, with method and limitations (detail only).
+    validations: list[dict[str, object]] = []
     status: str
     reviewed_by: UUID | None
     review_reason: str | None
@@ -162,6 +178,10 @@ REVIEW_STATUS = {
     "already_decided": 409,
     "author_cannot_review": 403,
     "confirmation_requirements_unmet": 422,
+    "manual_validation_required": 422,
+    "independent_evidence_required": 422,
+    "limitations_required": 422,
+    "invalid_method": 422,
 }
 
 
@@ -511,6 +531,54 @@ def findings_router(
             raise HTTPException(
                 422,
                 {"detail": "invalid request", "code": "reference_outside_engagement"},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return FindingOut.model_validate(detail)
+
+    @router.post("/v1/findings/{finding_id}/validations", status_code=201)
+    def validate(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: ValidationBody,
+        org_id: OrgHeader,
+    ) -> FindingOut:
+        """Record an independent manual check (P-07): method, limitations and the
+        analyst-collected evidence it rests on. Needed before a model finding can be
+        confirmed, by a reviewer other than the validator."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.DRAFT_FINDING,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                add_validation(
+                    connection,
+                    org_id=access.org_id,
+                    finding_id=finding_id,
+                    evidence_link_id=body.evidence_link_id,
+                    method=body.method,
+                    limitations=body.limitations,
+                    actor=principal.id,
+                )
+                detail = finding_detail(connection, finding_id)
+        except ReviewRejected as rejected:
+            raise HTTPException(
+                REVIEW_STATUS.get(rejected.reason, 422),
+                {"detail": "validation refused", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        except (IntegrityError, ProgrammingError):
+            raise HTTPException(
+                422,
+                {
+                    "detail": "validation refused",
+                    "code": "independent_evidence_required",
+                },
                 headers=PRIVATE_HEADERS,
             ) from None
         return FindingOut.model_validate(detail)

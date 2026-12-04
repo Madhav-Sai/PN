@@ -701,6 +701,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **P-07 — Manual validation workflow**
   - Dependency: P-06
   - Acceptance: Analyst records independently collected evidence, reviewer identity and limitations; model cannot approve its own finding.
+  - Status: Verified, awaiting review
 
 - [ ] **P-08 — Severity and business context**
   - Dependency: P-07

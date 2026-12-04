@@ -19,6 +19,7 @@ from packages.database.models import (
     Finding,
     FindingInstance,
     FindingRevision,
+    FindingValidation,
     Observation,
 )
 from packages.domain.advisories import Advisory, Basis, assess
@@ -221,6 +222,7 @@ def finding_detail(
     return {
         **dict(finding),
         "provenance": finding_provenance(finding["origin"]).value,
+        "validations": validations(connection, finding_id),
         "instances": instance_rows,
         "evidence": evidence_rows,
         "evidence_revoked": bool(revoked),
@@ -605,7 +607,9 @@ def review_finding(
                     revision=expected_revision + 1,
                 )
             )
-    except IntegrityError:
+    except IntegrityError as error:
+        if "independent manual validation" in str(error.orig):
+            raise ReviewRejected("manual_validation_required") from None
         # Missing supporting evidence, version-only advisories or a non-reviewer.
         raise ReviewRejected("confirmation_requirements_unmet") from None
     record_event(
@@ -741,3 +745,86 @@ def add_finding_evidence(
         object_revision=expected_revision + 1,
         reason=evidence.relation,
     )
+
+
+VALIDATION_METHODS = (
+    "manual_reproduction",
+    "configuration_review",
+    "authenticated_check",
+    "vendor_confirmation",
+    "client_confirmation",
+)
+
+
+def add_validation(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    finding_id: UUID,
+    evidence_link_id: UUID,
+    method: str,
+    limitations: str,
+    actor: UserId,
+) -> UUID:
+    """Record an independent manual check (P-07). The database requires the cited
+    evidence to support this finding and to be analyst-collected (no observation)."""
+    if method not in VALIDATION_METHODS:
+        raise ReviewRejected("invalid_method")
+    if len(limitations.strip()) < 4:
+        raise ReviewRejected("limitations_required")
+    finding = connection.execute(
+        select(Finding.engagement_id, Finding.status).where(Finding.id == finding_id)
+    ).one_or_none()
+    if finding is None:
+        raise ReviewRejected("finding_unavailable")
+    if finding.status in ("rejected", "duplicate"):
+        raise ReviewRejected("already_decided")
+    link = connection.execute(
+        select(EvidenceLink.relation, EvidenceLink.observation_id).where(
+            EvidenceLink.id == evidence_link_id,
+            EvidenceLink.finding_id == finding_id,
+        )
+    ).one_or_none()
+    if link is None or link.relation != "supports" or link.observation_id is not None:
+        raise ReviewRejected("independent_evidence_required")
+    validation_id = connection.execute(
+        insert(FindingValidation)
+        .values(
+            org_id=org_id,
+            engagement_id=finding.engagement_id,
+            finding_id=finding_id,
+            evidence_link_id=evidence_link_id,
+            method=method,
+            limitations=limitations.strip(),
+            created_by=actor,
+        )
+        .returning(FindingValidation.id)
+    ).scalar_one()
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="finding.validated",
+        object_type="finding",
+        object_id=finding_id,
+        reason=method,
+    )
+    return UUID(str(validation_id))
+
+
+def validations(connection: Connection, finding_id: UUID) -> list[dict[str, object]]:
+    return [
+        dict(row)
+        for row in connection.execute(
+            select(
+                FindingValidation.id,
+                FindingValidation.evidence_link_id,
+                FindingValidation.method,
+                FindingValidation.limitations,
+                FindingValidation.created_by,
+                FindingValidation.created_at,
+            )
+            .where(FindingValidation.finding_id == finding_id)
+            .order_by(FindingValidation.created_at, FindingValidation.id)
+        ).mappings()
+    ]

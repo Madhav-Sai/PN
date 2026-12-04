@@ -29,6 +29,7 @@ from packages.database.models import (
     EvidenceLink,
     Finding,
     FindingInstance,
+    FindingValidation,
     Observation,
     ReportSnapshot,
     ScopeRevision,
@@ -132,6 +133,17 @@ def _findings(
             .where(EvidenceLink.finding_id == row["id"])
             .order_by(EvidenceLink.created_at, EvidenceLink.id)
         ).all()
+        checked = connection.execute(
+            select(
+                FindingValidation.method,
+                FindingValidation.limitations,
+                FindingValidation.created_by,
+                FindingValidation.created_at,
+                FindingValidation.evidence_link_id,
+            )
+            .where(FindingValidation.finding_id == row["id"])
+            .order_by(FindingValidation.created_at, FindingValidation.id)
+        ).all()
         vendor = connection.execute(
             select(
                 AdvisoryMatch.advisory_id,
@@ -206,6 +218,17 @@ def _findings(
                     ((e.id, e.observation_id) for e in evidence),
                     taken_at,
                 ),
+                # P-07: independent manual checks and their limits.
+                "validations": [
+                    {
+                        "method": v.method,
+                        "limitations": v.limitations,
+                        "validated_by": str(v.created_by),
+                        "validated_at": _iso(v.created_at),
+                        "evidence_link_id": str(v.evidence_link_id),
+                    }
+                    for v in checked
+                ],
                 "vendor_references": [
                     {
                         "advisory_id": v.advisory_id,

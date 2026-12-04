@@ -942,6 +942,30 @@ class EvidenceLink(Base):
     )
 
 
+class FindingValidation(Base):
+    """An analyst's independent check of a finding (P-07). Append-only."""
+
+    __tablename__ = "finding_validations"
+    __table_args__ = (
+        _bound("finding_id", "findings"),
+        Index("ix_sentinel_finding_validations_finding", "finding_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    finding_id: Mapped[UUID] = mapped_column(Uuid())
+    evidence_link_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.evidence_links.id")
+    )
+    method: Mapped[str] = mapped_column(String(24))
+    limitations: Mapped[str] = mapped_column(String(2000))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class AdvisoryMatch(Base):
     __tablename__ = "advisory_matches"
     __table_args__ = (

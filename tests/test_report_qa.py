@@ -105,3 +105,20 @@ def test_evidence_that_resolves_to_no_stored_artifact_blocks_release():
     content = copy.deepcopy(CONTENT)
     content["findings"][0]["evidence"][0]["artifact_sha256"] = None
     assert checks(check_release(content, SNAPSHOT)) == ["orphaned_evidence"]
+
+
+def test_a_model_finding_needs_a_manual_validation_to_be_released():
+    content = copy.deepcopy(CONTENT)
+    content["findings"][0]["origin"] = "model"
+    assert "manual_validation" in checks(check_release(content, SNAPSHOT))
+    content["findings"][0]["validations"] = [
+        {
+            "method": "manual_reproduction",
+            "limitations": "Tested from the internal segment only",
+            "validated_by": "u2",
+            "validated_at": "2026-12-02T10:00:00+00:00",
+            "evidence_link_id": "l1",
+        }
+    ]
+    result = check_release(content, SNAPSHOT)
+    assert result.passed, result.blockers
