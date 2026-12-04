@@ -3188,3 +3188,22 @@ Revocation did not exist; it is built now (migration 0063).
 **Commands:**
 - `scripts/check.sh`: exit 0, 1021 passed.
 - `scripts/check-db.sh -q`: 220 passed.
+
+## 2026-12-04 — H-10 deferred; H-11 Locked holdout and metrics (Verified, awaiting review)
+**H-10** (local model benchmark) is blocked until the owner's GPU machine is installed, per the owner's decision. The offline fallback is already proven by H-01.
+
+**H-11 holdout:** `fixtures/ai-eval/holdout-v1`, locked by SHA-256; any edit is refused.
+- 19 labelled cases across 8 asset families, disjoint from the development suite by network, port, family and ID (tested).
+- `python -m packages.ai.holdout` reports true and false positives and negatives, precision and recall with denominators and 95% Wilson intervals, and abstentions separately.
+
+**Baseline of the validation layer** (scripted replies, no real model):
+- precision 0.75 (9/12, interval 0.47–0.91);
+- recall 0.90 (9/10, interval 0.60–0.98).
+
+**What it found:**
+- The checks verify citations but not meaning. They accepted a backport overclaim, a misread SNMP setting, and a CVE planted by injection.
+- One real bug: CVE grounding is case-sensitive. It is to be fixed through the development suite, never by editing the holdout.
+
+Recorded in `docs/release/EVALUATION.md`.
+
+**Commands:** `scripts/check.sh`: exit 0.

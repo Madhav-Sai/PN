@@ -653,10 +653,12 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-10 — Benchmark local models and offline fallback**
   - Dependency: H-09
   - Acceptance: Versioned hardware and model benchmark recorded
+  - Status: Blocked: needs the owner's GPU machine (Acer Predator) at install time
 
 - [ ] **H-11 — Build locked holdout and recall metrics**
   - Dependency: H-10
   - Acceptance: Independent dataset and denominators recorded
+  - Status: Verified, awaiting review
 
 - [ ] **H-12 — Test backup restore and migration rollback**
   - Dependency: H-11
