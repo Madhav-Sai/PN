@@ -105,6 +105,7 @@ from packages.database.models import (
     Engagement,
     EvidenceLink,
     Finding,
+    FindingBusinessContext,
     FindingInstance,
     FindingRevision,
     FindingValidation,
@@ -13883,3 +13884,77 @@ def test_p07_a_model_finding_needs_an_independent_manual_validation(
     assert reported["provenance"] == "ai_inference"
     assert reported["validations"][0]["limitations"] == body["limitations"]
     assert reported["review"]["reviewed_by"] == str(organizations.people["reviewer"])
+
+
+def test_p08_business_priority_is_separate_from_cvss_and_unknown_by_default(
+    upload_client, organizations, artifact_store
+):
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "p08-business"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    route = f"/v1/findings/{made['id']}"
+    detail = client.get(route, headers=plain).json()
+    assert detail["business"]["priority"] == "unknown"
+    assert detail["business"]["criticality"] == "unknown"
+    scored = client.post(
+        route + "/cvss",
+        json={
+            "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            "revision": detail["revision"],
+            "rationale": "Remote, no privileges, data exposure and tampering",
+        },
+        headers=plain,
+    ).json()
+    assert scored["cvss_severity"] == "critical"
+    # A severity alone still gives no business priority.
+    assert scored["business"]["priority"] == "unknown"
+    reason = "Payment gateway reachable from the internet"
+    context = client.post(
+        route + "/business-context",
+        json={"criticality": "high", "exposure": "internet", "rationale": reason},
+        headers=plain,
+    )
+    assert context.status_code == 201, context.text
+    body = context.json()
+    assert body["business"]["priority"] == "P1"
+    assert body["business"]["rule"] == "pn-business-priority-1"
+    # CVSS is untouched by business context.
+    assert (body["cvss_score"], body["cvss_vector"]) == (
+        scored["cvss_score"],
+        scored["cvss_vector"],
+    )
+    # Later context replaces the current value; history is kept.
+    lower = client.post(
+        route + "/business-context",
+        json={
+            "criticality": "low",
+            "exposure": "isolated",
+            "rationale": "Lab replica only, no client data",
+        },
+        headers=plain,
+    ).json()
+    assert lower["business"]["priority"] == "P3"
+    with organizations.admin.connect() as connection:
+        history = connection.scalar(
+            select(func.count())
+            .select_from(FindingBusinessContext)
+            .where(FindingBusinessContext.finding_id == UUID(made["id"]))
+        )
+    assert history == 2
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(
+                update(FindingBusinessContext).values(criticality="critical")
+            )
+    refused = client.post(
+        route + "/business-context",
+        json={"criticality": "extreme", "exposure": "internet", "rationale": reason},
+        headers=plain,
+    )
+    assert refused.status_code == 422

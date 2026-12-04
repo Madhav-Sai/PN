@@ -17,12 +17,14 @@ from packages.database.models import (
     Artifact,
     EvidenceLink,
     Finding,
+    FindingBusinessContext,
     FindingInstance,
     FindingRevision,
     FindingValidation,
     Observation,
 )
 from packages.domain.advisories import Advisory, Basis, assess
+from packages.domain.business import RULE_VERSION, priority
 from packages.domain.cvss import CALCULATOR, base_score
 from packages.domain.identity import EngagementId, OrganizationId, UserId
 from packages.domain.provenance import evidence_provenance, finding_provenance
@@ -223,6 +225,10 @@ def finding_detail(
         **dict(finding),
         "provenance": finding_provenance(finding["origin"]).value,
         "validations": validations(connection, finding_id),
+        # P-08: business priority, separate from CVSS; unknown without context.
+        "business": business_context(
+            connection, finding_id, finding.get("cvss_severity") or "unscored"
+        ),
         "instances": instance_rows,
         "evidence": evidence_rows,
         "evidence_revoked": bool(revoked),
@@ -828,3 +834,74 @@ def validations(connection: Connection, finding_id: UUID) -> list[dict[str, obje
             .order_by(FindingValidation.created_at, FindingValidation.id)
         ).mappings()
     ]
+
+
+def set_business_context(
+    connection: Connection,
+    *,
+    org_id: OrganizationId,
+    finding_id: UUID,
+    criticality: str,
+    exposure: str,
+    rationale: str,
+    actor: UserId,
+) -> None:
+    """Record business context (P-08). It never touches the CVSS fields."""
+    if len(rationale.strip()) < 10:
+        raise ReviewRejected("reason_required")
+    finding = connection.execute(
+        select(Finding.engagement_id).where(Finding.id == finding_id)
+    ).one_or_none()
+    if finding is None:
+        raise ReviewRejected("finding_unavailable")
+    connection.execute(
+        insert(FindingBusinessContext).values(
+            org_id=org_id,
+            engagement_id=finding.engagement_id,
+            finding_id=finding_id,
+            criticality=criticality,
+            exposure=exposure,
+            rationale=rationale.strip(),
+            created_by=actor,
+        )
+    )
+    record_event(
+        connection,
+        org_id=org_id,
+        actor=actor,
+        action="finding.business_context_set",
+        object_type="finding",
+        object_id=finding_id,
+        reason=f"criticality {criticality}; exposure {exposure}",
+    )
+
+
+def business_context(
+    connection: Connection, finding_id: UUID, rating: str | None
+) -> dict[str, object]:
+    """The current context and the priority it gives; unknown when none recorded."""
+    row = connection.execute(
+        select(
+            FindingBusinessContext.criticality,
+            FindingBusinessContext.exposure,
+            FindingBusinessContext.rationale,
+            FindingBusinessContext.created_by,
+            FindingBusinessContext.created_at,
+        )
+        .where(FindingBusinessContext.finding_id == finding_id)
+        .order_by(
+            FindingBusinessContext.created_at.desc(), FindingBusinessContext.id.desc()
+        )
+        .limit(1)
+    ).one_or_none()
+    criticality = row.criticality if row else "unknown"
+    exposure = row.exposure if row else "unknown"
+    return {
+        "criticality": criticality,
+        "exposure": exposure,
+        "rationale": row.rationale if row else None,
+        "set_by": str(row.created_by) if row else None,
+        "set_at": row.created_at.isoformat() if row else None,
+        "priority": priority(rating, criticality, exposure),
+        "rule": RULE_VERSION,
+    }

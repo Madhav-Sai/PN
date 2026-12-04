@@ -20,6 +20,7 @@ export type Finding = {
   cwe: string | null;
   origin: string;
   provenance?: "analyst_supplied" | "deterministic_rule" | "ai_inference";
+  business?: { priority: string; criticality: string; exposure: string; rationale: string | null };
   status: string;
   uncertainty: string;
   reviewed_by: string | null;

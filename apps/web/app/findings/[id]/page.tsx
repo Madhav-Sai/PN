@@ -534,6 +534,12 @@ export default function FindingPage() {
       <section data-testid="severity">
         <Severity finding={finding} />
         <p className="hint">CVSS describes technical severity only, not business priority.</p>
+        <p data-testid="business-priority">
+          Business priority:{" "}
+          {finding.business && finding.business.priority !== "unknown"
+            ? `${finding.business.priority} (criticality ${finding.business.criticality}, exposure ${finding.business.exposure})`
+            : "Unknown: criticality or exposure not recorded"}
+        </p>
         {flash?.source === "score" && <Notice kind={flash.kind}>{flash.text}</Notice>}
         {can(org, "draft_finding") && !CLOSED.has(finding.status) && (
           <ScoreForm key={finding.id} finding={finding} org={org.id} onSaved={saved} />

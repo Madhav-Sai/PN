@@ -966,6 +966,28 @@ class FindingValidation(Base):
     )
 
 
+class FindingBusinessContext(Base):
+    """Business context for a finding (P-08). Append-only; newest is current."""
+
+    __tablename__ = "finding_business_contexts"
+    __table_args__ = (
+        _bound("finding_id", "findings"),
+        Index("ix_sentinel_business_contexts_finding", "finding_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(Uuid())
+    engagement_id: Mapped[EngagementUUID] = mapped_column(Uuid())
+    finding_id: Mapped[UUID] = mapped_column(Uuid())
+    criticality: Mapped[str] = mapped_column(String(8))
+    exposure: Mapped[str] = mapped_column(String(8))
+    rationale: Mapped[str] = mapped_column(String(2000))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class AdvisoryMatch(Base):
     __tablename__ = "advisory_matches"
     __table_args__ = (

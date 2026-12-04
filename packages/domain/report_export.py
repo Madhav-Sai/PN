@@ -212,6 +212,21 @@ def render_markdown(
                 for e in finding["evidence"]
             ),
         )
+        context = finding.get("business") or {}
+        if context.get("priority") in (None, "unknown"):
+            lines += [
+                "",
+                "Business priority: unknown (criticality or exposure not recorded). "
+                "CVSS is technical severity only.",
+            ]
+        else:
+            lines += [
+                "",
+                f"Business priority: {md(context['priority'])} "
+                f"(criticality {md(context['criticality'])}, "
+                f"exposure {md(context['exposure'])}; {md(context.get('rationale') or '')}). "
+                "CVSS is technical severity only.",
+            ]
         checks = finding.get("validations") or []
         if checks:
             lines += ["", "Manual validation:", ""]

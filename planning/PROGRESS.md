@@ -3396,3 +3396,37 @@ Recorded in `docs/operations/backup-restore.md`.
 - Suites: `scripts/check.sh` 1058 passed; `scripts/check-db.sh -q` 227 passed (after aligning the model index name).
 - Limitation: no web form for validations yet; the API and the record exist.
 - Next: P-08.
+
+## 2026-12-04 — Review of c9feba4 and P-03..P-07 (reviewer at c000b17)
+
+- **Accepted:**
+  - c9feba4, including the 2.0 s timing bound, which the reviewer agreed with.
+  - P-03 (mutation detected).
+  - P-04.
+  - P-05 with notes (mutation detected).
+  - P-06 with notes (two mutations detected).
+- **Suites (reviewer):** check 1058, check-db 227, web-ui 11, run one after another.
+- **P-07: Changes requested (Major).** A model-origin finding could be confirmed after a "validation" citing a second link, by locator, to the same scanner artifact the model used, with the limitations "None really". Minor: a validation citing revoked evidence was accepted. Note: the 0067 downgrade drops validations without a guard. Being fixed.
+- **Notes to address:**
+  - **P-05:** drift compares only the single newest observation, ranked by the time the file states. A later file claiming a far-future time with the old values can mask real drift.
+  - **P-06:** "2.4.57 (Debian)", Red Hat and CentOS banners are not treated as possible backports. This over-reports, which is the safe direction, but contradicts the stated rule.
+
+## 2026-12-04 — P-08 Severity and business context (Verified, awaiting review)
+
+- **CVSS was already deterministic and versioned:** calculator `pn-cvss31-1`, with version, vector and rationale stored, and release QA recomputes `inconsistent_score`.
+- **Business priority** (`packages/domain/business.py`, rule `pn-business-priority-1`) is a fixed table:
+  - Inputs: the CVSS rating, criticality (low to critical) and exposure (isolated, internal, internet).
+  - Scale: 7 points or more is P1, 5–6 P2, 3–4 P3, otherwise P4.
+  - The result is **unknown** whenever any input is unknown or the finding is unscored.
+  - It never changes CVSS.
+- **Storage:** migration 0068, `finding_business_contexts`. It is append-only, and the newest row is current, so history is kept. Reviewers read it through their membership policy.
+- **API and display:** `POST /v1/findings/{id}/business-context`. Finding detail, snapshots, report.md and the finding page show the priority separately from CVSS. Missing context reads "unknown (criticality or exposure not recorded)".
+- **Tests:**
+  - `tests/test_business.py`: the table, the unknown cases, and "the same rating gives a different priority".
+  - `test_p08_…`:
+    - the priority is unknown by default and stays unknown with a CVSS score alone;
+    - adding context gives P1, with CVSS unchanged;
+    - newer context replaces the old, with history kept;
+    - rows are append-only;
+    - invalid values are refused.
+  - `scripts/check.sh` 1072 passed; `scripts/check-db.sh -q` 228 passed; `scripts/check-web-ui.sh` 11 PASS.

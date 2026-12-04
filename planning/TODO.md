@@ -678,34 +678,31 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: P-01
   - Acceptance: Distinguish analyst supplied, scanner supplied, vendor reference and AI inference; reject orphaned evidence and retain original timestamps.
 
-- [ ] **P-03 — Asset identity reconciliation**
+- [x] **P-03 — Asset identity reconciliation**
   - Dependency: P-02
   - Acceptance: Fixtures cover duplicate IPs across engagements, changing addresses, aliases, IPv6 and conflicting fingerprints; no cross-tenant merges.
-  - Status: Verified, awaiting review
 
-- [ ] **P-04 — Assessment outcome semantics**
+- [x] **P-04 — Assessment outcome semantics**
   - Dependency: P-03
   - Acceptance: Pass, fail, blocked, not assessed, inconclusive and not applicable are distinct; unreachable or missing data never implies pass.
-  - Status: Verified, awaiting review
 
-- [ ] **P-05 — Evidence freshness and drift**
+- [x] **P-05 — Evidence freshness and drift**
   - Dependency: P-04
   - Acceptance: Stale or conflicting evidence triggers review; report snapshot pins observation times and reference versions.
-  - Status: Verified, awaiting review
 
-- [ ] **P-06 — Vendor applicability and patch ambiguity**
+- [x] **P-06 — Vendor applicability and patch ambiguity**
   - Dependency: P-05
   - Acceptance: Test backported patches, ambiguous versions and disabled features; version-only observations cannot become confirmed findings.
-  - Status: Verified, awaiting review
 
 - [ ] **P-07 — Manual validation workflow**
   - Dependency: P-06
   - Acceptance: Analyst records independently collected evidence, reviewer identity and limitations; model cannot approve its own finding.
-  - Status: Verified, awaiting review
+  - Status: In progress
 
 - [ ] **P-08 — Severity and business context**
   - Dependency: P-07
   - Acceptance: Deterministic CVSS calculation with versioned vectors; business priority separate; missing context visibly unknown.
+  - Status: Verified, awaiting review
 
 - [ ] **P-09 — Import compatibility matrix**
   - Dependency: P-08

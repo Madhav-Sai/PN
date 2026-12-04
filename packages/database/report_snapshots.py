@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from packages.database.audit import record_event
 from packages.database.coverage_report import coverage_report
+from packages.database.findings import business_context
 from packages.database.freshness import freshness
 from packages.database.models import (
     AdvisoryMatch,
@@ -217,6 +218,10 @@ def _findings(
                     connection,
                     ((e.id, e.observation_id) for e in evidence),
                     taken_at,
+                ),
+                # P-08: business priority, separate from the CVSS block above.
+                "business": business_context(
+                    connection, row["id"], row["cvss_severity"] or "unscored"
                 ),
                 # P-07: independent manual checks and their limits.
                 "validations": [

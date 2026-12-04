@@ -32,6 +32,7 @@ from packages.database.findings import (
     link_advisory,
     merge_duplicate,
     review_finding,
+    set_business_context,
     set_cvss,
     suggest_duplicates,
 )
@@ -78,6 +79,13 @@ class DraftBody(BaseModel):
     uncertainty: Literal["low", "medium", "high", "unknown"] = "unknown"
 
 
+class BusinessBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    criticality: Literal["low", "medium", "high", "critical", "unknown"]
+    exposure: Literal["isolated", "internal", "internet", "unknown"]
+    rationale: Annotated[str, Field(min_length=10, max_length=2000)]
+
+
 class ValidationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     evidence_link_id: UUID
@@ -104,6 +112,8 @@ class FindingOut(BaseModel):
     provenance: str | None = None
     # P-07: independent manual checks, with method and limitations (detail only).
     validations: list[dict[str, object]] = []
+    # P-08: criticality, exposure, priority (P1-P4 or unknown) and the rule used.
+    business: dict[str, object] | None = None
     status: str
     reviewed_by: UUID | None
     review_reason: str | None
@@ -579,6 +589,44 @@ def findings_router(
                     "detail": "validation refused",
                     "code": "independent_evidence_required",
                 },
+                headers=PRIVATE_HEADERS,
+            ) from None
+        return FindingOut.model_validate(detail)
+
+    @router.post("/v1/findings/{finding_id}/business-context", status_code=201)
+    def business(
+        request: Request,
+        response: Response,
+        finding_id: UUID,
+        body: BusinessBody,
+        org_id: OrgHeader,
+    ) -> FindingOut:
+        """Record business context (P-08). Priority is computed from it and the CVSS
+        rating by a fixed table; CVSS itself is never changed."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.DRAFT_FINDING,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                set_business_context(
+                    connection,
+                    org_id=access.org_id,
+                    finding_id=finding_id,
+                    criticality=body.criticality,
+                    exposure=body.exposure,
+                    rationale=body.rationale,
+                    actor=principal.id,
+                )
+                detail = finding_detail(connection, finding_id)
+        except ReviewRejected as rejected:
+            raise HTTPException(
+                REVIEW_STATUS.get(rejected.reason, 422),
+                {"detail": "context refused", "code": rejected.reason},
                 headers=PRIVATE_HEADERS,
             ) from None
         return FindingOut.model_validate(detail)

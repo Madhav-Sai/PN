@@ -107,6 +107,8 @@ try {
   check(await page.getByRole("alert").filter({ hasText: "Conflicting evidence" }).isVisible(), "conflicts not shown");
   check((await page.locator("tr[data-relation]").count()) === 2, "evidence rows missing");
   check((await page.locator("tr[data-relation=contradicts]").count()) === 1, "contradiction row missing");
+  check((await page.getByTestId("business-priority").innerText()).includes("Unknown: criticality or exposure not recorded"),
+    "missing business context is not shown as unknown");
   const sources = await page.getByTestId("provenance").allInnerTexts();
   check(sources[0]?.startsWith("Parsed import, observed") && sources[0]?.includes("as stated in the file") && sources[1] === "Analyst",
     `evidence sources not shown: ${JSON.stringify(sources)}`);
