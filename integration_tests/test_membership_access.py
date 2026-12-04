@@ -4665,6 +4665,7 @@ def test_m3_04_coverage_endpoint_counts_only_assessed_checks(
         "by_status": {
             "blocked": 0,
             "fail": 0,
+            "inconclusive": 0,
             "not_applicable": 0,
             "partial": 0,
             "pass": 1,
@@ -13649,3 +13650,63 @@ def test_p03_asset_identity_reconciliation(
         ("Other Proxy", "1.9"),
     }
     assert len(https["observations"]) == 2
+
+
+def test_p04_outcomes_are_distinct_and_nothing_unknown_is_a_pass(
+    upload_client, organizations, artifact_store
+):
+    """P-04: pass, fail, partial, blocked, not applicable, inconclusive and not
+    assessed stay distinct; missing or unreachable data never becomes a pass."""
+    client = upload_client
+    engagement, plain = checks_engagement(client, organizations, "p04-outcomes")
+    route = f"/v1/engagements/{engagement}/coverage"
+    assert client.post(
+        f"/v1/engagements/{engagement}/checks/sync", headers=plain
+    ).status_code in (200, 201)
+    # The fixture has a down host and closed or filtered ports: planning alone
+    # decides nothing, so every check is "not assessed" and none is a pass.
+    checks = list_checks(client, plain, engagement)
+    assert {c["status"] for c in checks} == {"pending"}
+    assert client.get(route, headers=plain).json()["checks"]["assessed"] == 0
+
+    first = checks[0]
+
+    def set_status(check, status, version, rationale=None):
+        body = {"status": status, "version": version}
+        if rationale is not None:
+            body["rationale"] = rationale
+        return client.post(f"/v1/checks/{check['id']}/status", json=body, headers=plain)
+
+    # Inconclusive needs a reason and cited evidence, like an assessed outcome.
+    missing = set_status(first, "inconclusive", 1)
+    assert missing.json()["detail"]["code"] == "rationale_required"
+    reason = "Banner and configuration disagree on the TLS versions"
+    uncited = set_status(first, "inconclusive", 1, reason)
+    assert uncited.json()["detail"]["code"] == "evidence_required"
+    # The database refuses it too, whatever the application does.
+    with as_member(organizations, "lead") as (connection, _):
+        with (
+            pytest.raises(DBAPIError, match="needs cited evidence"),
+            connection.begin_nested(),
+        ):
+            connection.execute(
+                update(MethodologyCheck)
+                .where(MethodologyCheck.id == UUID(first["id"]))
+                .values(
+                    status="inconclusive",
+                    rationale=reason,
+                    decided_by=organizations.people["lead"],
+                    version=2,
+                )
+            )
+    cite(client, plain, engagement, first)
+    decided = set_status(first, "inconclusive", 1, reason)
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["status"] == "inconclusive"
+
+    report = client.get(route, headers=plain).json()
+    assert report["checks"]["assessed"] == 0
+    assert report["checks"]["by_status"]["inconclusive"] == 1
+    assert report["checks"]["by_status"]["pending"] == len(checks) - 1
+    open_items = {(i["id"], i["status"]) for i in report["limits"]}
+    assert (first["id"], "inconclusive") in open_items

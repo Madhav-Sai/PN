@@ -27,10 +27,22 @@ class CheckStatus(StrEnum):
     PARTIAL = "partial"
     BLOCKED = "blocked"
     NOT_APPLICABLE = "not_applicable"
+    # P-04: evidence was examined and does not decide the check.
+    INCONCLUSIVE = "inconclusive"
 
 
-NEEDS_RATIONALE = frozenset({CheckStatus.NOT_APPLICABLE, CheckStatus.BLOCKED})
-ASSESSED_STATUSES = frozenset({CheckStatus.PASS, CheckStatus.FAIL, CheckStatus.PARTIAL})
+NEEDS_RATIONALE = frozenset(
+    {CheckStatus.NOT_APPLICABLE, CheckStatus.BLOCKED, CheckStatus.INCONCLUSIVE}
+)
+# Outcomes that need cited evidence (the database enforces the same, 0066).
+ASSESSED_STATUSES = frozenset(
+    {
+        CheckStatus.PASS,
+        CheckStatus.FAIL,
+        CheckStatus.PARTIAL,
+        CheckStatus.INCONCLUSIVE,
+    }
+)
 MIN_RATIONALE = 10
 
 

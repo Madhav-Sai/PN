@@ -13,7 +13,17 @@ from collections.abc import Iterable
 from typing import Any
 
 RATING_ORDER = ("critical", "high", "medium", "low", "none", "unscored")
-STATUS_ORDER = ("pass", "fail", "partial", "blocked", "pending", "not_applicable")
+STATUS_ORDER = (
+    "pass",
+    "fail",
+    "partial",
+    "inconclusive",
+    "blocked",
+    "pending",
+    "not_applicable",
+)
+# P-04: "pending" means nobody has assessed the check yet.
+STATUS_LABELS = {"pending": "not assessed"}
 MD_SPECIAL = re.compile(r"([\\`*_{}\[\]<>()#+!|~])")
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
@@ -117,7 +127,11 @@ def render_markdown(
         "",
     ]
     lines += _table(
-        ["Category", *[s.replace("_", " ") for s in STATUS_ORDER], "Completion"],
+        [
+            "Category",
+            *[STATUS_LABELS.get(s, s.replace("_", " ")) for s in STATUS_ORDER],
+            "Completion",
+        ],
         (
             [
                 md(name.replace("_", " ")),

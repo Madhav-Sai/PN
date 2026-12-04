@@ -48,3 +48,27 @@ def test_asset_coverage_is_separate_and_ignores_out_of_scope():
     assert (result.in_scope_assets, result.assessed_assets) == (3, 1)
     assert result.completion == Fraction(1, 3)
     assert asset_coverage(set(), {"z"}).completion is None
+
+
+def test_inconclusive_and_not_assessed_never_count_as_assessed():
+    """P-04: six distinct outcomes; only pass and fail are assessed, and nothing
+    unknown is silently a pass."""
+    from packages.domain.coverage import coverage
+
+    result = coverage(
+        [
+            "pass",
+            "fail",
+            "partial",
+            "blocked",
+            "pending",
+            "inconclusive",
+            "not_applicable",
+        ]
+    )
+    assert result.applicable == 6
+    assert result.assessed == 2
+    assert result.percent == "33.3%"
+    assert set(result.by_status) >= {"inconclusive", "pending", "blocked"}
+    only_unknown = coverage(["pending", "blocked", "inconclusive"])
+    assert only_unknown.assessed == 0 and only_unknown.percent == "0.0%"

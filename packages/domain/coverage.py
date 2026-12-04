@@ -1,7 +1,8 @@
 """Deterministic methodology coverage, per design/docs/05-assessment-workflows.md.
 
 Applicable = all checks - not_applicable. Completion = (pass + fail) / applicable.
-Pending, blocked and partial stay in the denominator and never count as done.
+Pending (not assessed), blocked, partial and inconclusive stay in the denominator
+and never count as done: missing or unreachable data never implies a pass (P-04).
 A zero denominator is reported as N/A, never as 0% or 100%.
 """
 
@@ -11,7 +12,17 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 ASSESSED = frozenset({"pass", "fail"})
-KNOWN = frozenset({"pending", "pass", "fail", "partial", "blocked", "not_applicable"})
+KNOWN = frozenset(
+    {
+        "pending",
+        "pass",
+        "fail",
+        "partial",
+        "blocked",
+        "not_applicable",
+        "inconclusive",
+    }
+)
 
 
 @dataclass(frozen=True)

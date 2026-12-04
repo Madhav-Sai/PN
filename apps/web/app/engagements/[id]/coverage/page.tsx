@@ -14,7 +14,7 @@ type Limit = {
   title: string;
   category: string;
   asset_id: string | null;
-  status: "blocked" | "partial" | "not_applicable_unapproved";
+  status: "blocked" | "partial" | "inconclusive" | "not_applicable_unapproved";
   rationale: string | null;
   limitation: string;
 };
@@ -38,14 +38,16 @@ const COLUMNS = [
   ["pass", "Pass"],
   ["fail", "Fail"],
   ["partial", "Partial"],
+  ["inconclusive", "Inconclusive"],
   ["blocked", "Blocked"],
-  ["pending", "Pending"],
+  ["pending", "Not assessed"],
   ["not_applicable", "Not applicable"],
 ] as const;
 
 const LIMIT_STATUS: Record<Limit["status"], string> = {
   blocked: "Blocked",
   partial: "Partial",
+  inconclusive: "Inconclusive",
   not_applicable_unapproved: "Not applicable, awaiting reviewer approval",
 };
 
@@ -105,7 +107,7 @@ export default function CoveragePage() {
         .
       </p>
       <p className="hint">
-        Only pass and fail count as assessed. Pending, partial and blocked checks stay in the denominator. A
+        Only pass and fail count as assessed. Not assessed, partial, inconclusive and blocked checks stay in the denominator. A
         not-applicable check leaves it only after a reviewer approves; until then it counts as pending.
       </p>
 
@@ -153,7 +155,7 @@ export default function CoveragePage() {
         </li>
       </ul>
       {report.limits.length === 0 ? (
-        <p>No blocked, partial or unapproved not-applicable checks.</p>
+        <p>No blocked, partial, inconclusive or unapproved not-applicable checks.</p>
       ) : (
         <ul className="approvals" data-testid="limits">
           {report.limits.map((limit) => (

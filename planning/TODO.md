@@ -686,6 +686,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **P-04 — Assessment outcome semantics**
   - Dependency: P-03
   - Acceptance: Pass, fail, blocked, not assessed, inconclusive and not applicable are distinct; unreachable or missing data never implies pass.
+  - Status: Verified, awaiting review
 
 - [ ] **P-05 — Evidence freshness and drift**
   - Dependency: P-04

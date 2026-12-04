@@ -3328,3 +3328,18 @@ Recorded in `docs/operations/backup-restore.md`.
   - A role that reads observations but not artifacts would bypass 0065. No such role exists today.
   - Task inputs and outbox payloads that name an artifact.
 - **Suites (writer).** check 1039, check-db 224, web-ui 11.
+
+## 2026-12-04 — P-04 Assessment outcome semantics (Verified, awaiting review)
+
+- Outcomes: pass, fail, partial, blocked, not applicable and the new **inconclusive** (migration 0066) are distinct. `pending` is shown as **Not assessed** in report.md and on the coverage page; machine names stay unchanged in the API and CSV.
+- Inconclusive means evidence was examined but does not decide the check. It needs cited evidence and a reason of at least 10 characters. The API checks both (`rationale_required`, `evidence_required`), and so does the database (constraint plus `require_check_evidence`).
+- Nothing unknown is a pass:
+  - Only pass and fail count as assessed. Not assessed, partial, blocked and inconclusive stay in the denominator.
+  - Inconclusive appears among the coverage limits (open items).
+  - Planning never sets an outcome. On the fixture (a down host, closed and filtered ports) every check stays not assessed, with 0 assessed.
+- Downgrade: inconclusive becomes partial (version bumped). Evidence and reason are kept, and neither outcome counts as assessed. A refusing downgrade would block the test teardown and the rollback drill.
+- Tests:
+  - `scripts/check.sh`: 1040 passed (coverage case and CSV column).
+  - `scripts/check-db.sh -q`: 225 passed (new `test_p04_outcomes_are_distinct_and_nothing_unknown_is_a_pass`).
+  - `scripts/check-web-ui.sh`: 11 PASS (the coverage page shows "Not assessed" and "Inconclusive").
+- Next: P-05.

@@ -80,7 +80,7 @@ class LimitItem(BaseModel):
     title: str
     category: str
     asset_id: UUID | None
-    status: str  # blocked, partial, or not_applicable_unapproved
+    status: str  # blocked, partial, inconclusive or not_applicable_unapproved
     rationale: str | None
     limitation: str  # The catalog's own statement of what the check cannot show.
 

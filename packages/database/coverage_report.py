@@ -18,7 +18,7 @@ from packages.domain.coverage import ASSESSED, Coverage, asset_coverage, coverag
 from packages.domain.methodology import LoadedCatalog
 
 MAX_LIMITS = 200
-OPEN_KINDS = ("blocked", "partial", "not_applicable_unapproved")
+OPEN_KINDS = ("blocked", "partial", "inconclusive", "not_applicable_unapproved")
 
 
 def _block(result: Coverage) -> dict[str, Any]:

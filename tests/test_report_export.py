@@ -214,7 +214,9 @@ def test_csv_exports_match_the_snapshot_and_cannot_run_formulas():
     title = list(csv.reader(io.StringIO(remediation_csv(formula))))[1][2]
     assert title.startswith("'=")
     coverage = list(csv.reader(io.StringIO(coverage_csv(CONTENT))))
-    assert coverage[-1] == ["all", "1", "1", "0", "1", "0", "0", "3", "2", "66.6%"]
+    # pass, fail, partial, inconclusive, blocked, pending, not_applicable, ...
+    assert coverage[-1] == ["all", "1", "1", "0", "0", "1", "0", "0", "3", "2", "66.6%"]
+    assert coverage[0][4] == "inconclusive"
     assert render("coverage.csv", CONTENT, SNAPSHOT) == coverage_csv(CONTENT)
 
 

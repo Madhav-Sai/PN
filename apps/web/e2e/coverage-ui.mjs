@@ -118,7 +118,8 @@ try {
   await page.goto(`${BASE}/engagements/${EMPTY}/coverage?org=${ORG}`);
   await page.getByRole("heading", { name: "Matrix" }).waitFor();
   check((await page.getByTestId("completion").innerText()) === "N/A", "empty coverage not N/A");
-  check(await page.getByText("No blocked, partial or unapproved not-applicable checks.").isVisible(), "empty limits");
+  check(await page.getByText("No blocked, partial, inconclusive or unapproved not-applicable checks.").isVisible(), "empty limits");
+  check(await page.getByRole("columnheader", { name: "Not assessed" }).first().isVisible(), "pending is not labelled not assessed");
   await page.context().close();
 
   page = await newPage({ viewport: { width: 375, height: 740 } });
