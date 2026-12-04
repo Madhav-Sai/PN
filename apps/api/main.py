@@ -21,6 +21,7 @@ from apps.api.inventory import inventory_router
 from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
 from apps.api.reports import reports_router
+from apps.api.request_log import RequestLogMiddleware
 from apps.api.retests import retests_router
 from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
@@ -35,6 +36,7 @@ from packages.database.roles import restricted_engine
 from packages.domain.advisories import Advisory, load_advisories
 from packages.domain.methodology import load_catalog
 from packages.integrations.remote_reports import RemoteReports
+from packages.observability.logs import configure_logging
 from packages.storage.objects import ObjectStore, artifact_store_from_environment
 from packages.storage.parse_jobs import spool_runner
 
@@ -60,6 +62,8 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    # Added first, so it runs inside the correlation middleware and logs its ID.
+    app.add_middleware(RequestLogMiddleware)
     app.add_middleware(CorrelationMiddleware)
 
     @app.exception_handler(RequestValidationError)
@@ -150,6 +154,7 @@ def create_app(
 
 
 def configured_app() -> FastAPI:
+    configure_logging(os.environ.get("LOG_LEVEL", "INFO").upper())
     require_valid()
     settings = OIDCSettings.from_environment()
     if settings is None:

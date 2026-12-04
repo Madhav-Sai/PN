@@ -24,6 +24,25 @@ JOB = re.compile(r"[0-9a-f]{32}")
 MAX_INPUT = int(os.environ.get("PARSER_MAX_INPUT_BYTES", str(64 * 1024 * 1024)))
 
 
+PARSER_NAME = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def _log(job: str, parser: str, status: str, started: float) -> None:
+    """One JSON line per job on stderr: job ID, parser, outcome and duration only.
+    Never input bytes or error text (the result carries those to the API)."""
+    record = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "level": "info",
+        "logger": "pn.parser",
+        "event": "parse.job",
+        "job": job,
+        "parser": parser if PARSER_NAME.fullmatch(parser) else "invalid",
+        "status": status,
+        "duration_ms": round((time.monotonic() - started) * 1000, 1),
+    }
+    print(json.dumps(record, sort_keys=True), file=sys.stderr, flush=True)
+
+
 def _publish(spool: Path, job: str, result: ParseResult) -> None:
     staging = spool / "out" / f".{job}-{secrets.token_hex(8)}"
     staging.mkdir(mode=0o770)
@@ -41,6 +60,7 @@ def process_one(spool: Path, limits: Limits = Limits()) -> str | None:
             os.rename(entry, work)
         except OSError:
             continue  # Another worker claimed it.
+        started = time.monotonic()
         try:
             request = json.loads((work / "request.json").read_text(encoding="utf-8"))
             parser = str(request["parser"])
@@ -52,6 +72,7 @@ def process_one(spool: Path, limits: Limits = Limits()) -> str | None:
         except (OSError, ValueError, KeyError, TypeError):
             result = ParseResult(Status.FAILED, "unknown", error="malformed job")
         _publish(spool, entry.name, result)
+        _log(entry.name, result.parser, str(result.status), started)
         shutil.rmtree(work, ignore_errors=True)
         return entry.name
     return None

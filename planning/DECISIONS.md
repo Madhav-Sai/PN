@@ -32,6 +32,16 @@ The [product definition](../design/docs/01-product.md), [policy](../design/docs/
 | ADR-016 | Accepted (owner directed continuous progress) | G4 software criteria are evidenced, but the real-model benchmark (M4-03/M4-04) needs the owner's hardware. M5 orchestration work proceeds meanwhile because it does not depend on model quality; G4 remains open and AI features may not be used in any pilot until the benchmark is measured. | Avoids idling on an owner-hardware dependency without weakening the release gate. |
 | ADR-017 | Accepted (implements ADR-006) | The coordinator uses LangGraph 1.2.25 with langgraph-checkpoint-postgres 3.2.1, pinned. Checkpoint tables are created by migration 0040 in schema `sentinel_graph` (LangGraph's own layout, migrations 0-9 recorded as applied); the application never calls `setup()` or needs DDL. Threads are `<org>:<run>` and forced row security limits each tenant to its own threads. State is validated as references only. LangGraph pulls in `langsmith`; the coordinator refuses to start if LangSmith/LangChain tracing is enabled, so no trace leaves the host. | Upgrading either library requires checking its checkpoint migrations against 0040 and re-running the crash/resume test. pip-audit: no known vulnerabilities (2026-12-02). |
 
+## Owner instructions
+
+- **2026-12-04, owner: "U just complete the tings".** Taken as approval to keep M8-01, M7-06 and M7-07 and to continue past owner-blocked tasks (M7-04/05) with work that can be built and verified locally with synthetic data and mock providers. Not covered, and still needing the owner:
+  - real host deployment, real identity provider and TLS;
+  - paid services and client data;
+  - license, backup-destination and key-custody choices;
+  - GPU and SysReptor.
+
+  Security constraints and independent review still apply to every task.
+
 ## Unresolved decisions
 
 | Decision | Needed for |

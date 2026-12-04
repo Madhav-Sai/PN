@@ -168,3 +168,19 @@ def test_uncollected_results_are_swept(tmp_path):
     os.utime(old, (0, 0))
     assert sweep(tmp_path, older_than=60) == 1
     assert not old.exists() and fresh.exists()
+
+
+def test_worker_logs_one_json_line_per_job_without_input_or_errors(tmp_path, capsys):
+    for name in ("in", "work", "out"):
+        (tmp_path / name).mkdir()
+    job = submit(tmp_path, "byte_summary", b"SECRET-INPUT-CANARY\n")
+    process_one(tmp_path, FAST)
+    bad = submit(tmp_path, "Nope Parser!", b"SECRET-INPUT-CANARY")
+    process_one(tmp_path, FAST)
+    lines = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    assert [(r["job"], r["status"], r["parser"]) for r in lines] == [
+        (job, "completed", "byte_summary"),
+        (bad, "unknown_parser", "invalid"),
+    ]
+    assert all(r["event"] == "parse.job" and r["duration_ms"] >= 0 for r in lines)
+    assert "CANARY" not in json.dumps(lines)

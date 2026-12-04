@@ -2815,3 +2815,35 @@ All three tasks are now **Done**. The out-of-order start of M8-01, M7-06 and M7-
 - `scripts/check.sh`: exit 0, 962 passed.
 
 **Next:** stopped for owner decisions. The M7 chain needs the staging host, sign-in provider and TLS (M7-04/05). Out-of-order work needs approval. The backup destination and key custody are also open.
+
+## 2026-12-04 — Owner instruction; M7-08 logs, metrics and alerts (Verified, awaiting review)
+**Owner:** "U just complete the tings". Recorded in DECISIONS.md as approval to keep the out-of-order work and to continue, in backlog order, with everything that can be built and verified locally. The real host, identity provider and TLS, paid services, client data, licenses, backup custody, GPU and SysReptor still need the owner.
+
+**M7-08 — logs:**
+- `packages/observability/logs.py` writes JSON lines carrying the request's correlation ID.
+  - Fields named like secrets are written as `[redacted]`.
+  - Every value passes through the evidence redactor; text it cannot check is `[withheld]`.
+  - Exceptions are logged by type only, and values are capped at 500 characters.
+- The API logs one `http.request` per request with the route template, status and duration. Raw paths and query strings are never logged, and Uvicorn's own access log is off.
+- The parser logs one `parse.job` line per job, using the standard library only.
+
+**M7-08 — monitor:** `python -m packages.observability.monitor check`.
+- Reads only counts, ages and sums across tenants: queue, expired leases, outbox, import failures, denials, export conflicts, model usage, latency and cost, budget ratio, global stop, and audit-chain verification.
+- Also checks disk use and backup freshness.
+- Thirteen alert rules (`docs/operations/monitoring.md`).
+- Exits 0, 1 or 2, and can write a Prometheus text file. Nothing leaves the host.
+
+**Tests:**
+- Unit tests: no secret fields; secrets masked in messages and values; route templates; stuck-job, queue, backup (missing, stale, failed), disk, integrity, budget and abuse alerts; exit codes; text file.
+- Integration test: a lease expired by a dead worker raises `stuck_jobs` against real PostgreSQL, and recovery clears it.
+
+**Live on staging (rebuilt image):**
+- The monitor exits 0 and reads every metric.
+- `staging-smoke.mjs` PASS.
+- After the sign-in flow, the API logs contain none of: demo passwords, OIDC client secret, database passwords, or OAuth `code` and `state`.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 982 passed.
+- `scripts/check-db.sh -q`: 210 passed.
+
+**Limit:** alerts are delivered by exit code, cron mail or a local Prometheus. Choosing a paging channel is an owner decision.

@@ -12521,3 +12521,48 @@ def test_r_m7_provisioning_is_idempotent_and_reports_role_changes(organizations)
         {"organization": name, "members": [{**member, "role": "reviewer"}]}
     )
     assert changed["roles_changed"] == 1 and changed["memberships"] == 0
+
+
+def test_m7_08_monitor_reads_every_metric_and_alerts_on_a_stuck_job(
+    organizations, workers
+):
+    from packages.observability import monitor
+
+    engagement = plain_engagement(organizations, "monitor-stuck")
+    lead, org = organizations.people["lead"], organizations.org
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection, org_id=org, engagement_id=engagement, actor=lead, purpose="m"
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "stuck")
+    with organizations.admin.connect() as connection:
+        before = monitor.database_metrics(connection)
+    assert set(monitor.DATABASE_METRICS) <= set(before)
+    assert before["audit_chains_broken"] == 0
+    with workers["alpha"].begin() as connection:
+        lease = leases.acquire(connection, task, ttl=60)
+    # The worker dies: its lease passes its expiry without a heartbeat or release.
+    # Simulated by moving the expiry back, bypassing triggers (superuser, test only).
+    with organizations.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(
+            text(
+                "UPDATE sentinel.task_leases SET expires_at = now() - interval '1 min'"
+                " WHERE id = :id"
+            ),
+            {"id": lease},
+        )
+    with organizations.admin.connect() as connection:
+        report = monitor.run_check(connection, [], None)
+    assert (
+        report.metrics["leases_expired_unreleased"]
+        == before["leases_expired_unreleased"] + 1
+    )
+    assert ("stuck_jobs", "critical") in {(a.name, a.severity) for a in report.alerts}
+    assert report.exit_code == 2
+    # Recovery clears it: the expired lease is reclaimed and the alert stops.
+    with workers["beta"].begin() as connection:
+        leases.recover_expired(connection)
+    with organizations.admin.connect() as connection:
+        after = monitor.database_metrics(connection)
+    assert after["leases_expired_unreleased"] == 0
