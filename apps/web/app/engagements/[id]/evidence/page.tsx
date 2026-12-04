@@ -184,6 +184,22 @@ function NoteForm({ engagement, org, onAdded }: { engagement: string; org: strin
   );
 }
 
+// P-09: say plainly why evidence was not imported, so an analyst can act on it.
+function importOutcome(last: { adapter: string; outcome: string; detail: string | null }): string {
+  const why = last.detail ? `: ${last.detail}` : "";
+  switch (last.outcome) {
+    case "unsupported":
+      return `Not imported by ${last.adapter}, which does not support this file${why}. Try the adapter for the tool that made it.`;
+    case "incomplete":
+      return `Imported by ${last.adapter}, but the scan did not record a clean finish${why}.`;
+    case "timeout":
+    case "failed":
+      return `Import by ${last.adapter} failed for now${why}. It can be retried.`;
+    default:
+      return `Last import by ${last.adapter}: ${last.outcome.replace("_", " ")}${why}.`;
+  }
+}
+
 export default function EvidencePage() {
   const { id } = useParams<{ id: string }>();
   const session = useSession();
@@ -244,6 +260,12 @@ export default function EvidencePage() {
                   <td>
                     <Link href={withOrg(`/artifacts/${item.id}`, org.id)}>{item.display_name ?? "(unnamed)"}</Link>
                     {item.state !== "accepted" && <span className="hint"> ({item.state.replace("_", " ")})</span>}
+                    {item.last_import && item.last_import.outcome !== "completed" && (
+                      <span className="hint" data-testid="import-outcome">
+                        {" "}
+                        {importOutcome(item.last_import)}
+                      </span>
+                    )}
                   </td>
                   <td>
                     {item.media_type}, {size(item.size_bytes)}

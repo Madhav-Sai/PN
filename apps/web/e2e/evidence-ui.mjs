@@ -99,13 +99,17 @@ try {
         const created = artifact(UPLOADED, name, { media_type: request.headers()["content-type"],
           classification: request.headers()["x-artifact-classification"], state: "quarantined",
           size_bytes: request.postDataBuffer().length });
-        state.items.unshift({ ...created, redaction: null });
+        // As the API reports a file the chosen adapter could not read (P-09).
+        state.items.unshift({ ...created, redaction: null, last_import: {
+          adapter: "nmap_xml", outcome: "unsupported", detail: "not_nmap_xml", at: "2026-12-01T10:00:00Z" } });
         return json(created, 201);
       }
       if (path === `/v1/engagements/${ENG}/notes`) {
         const body = request.postDataJSON();
         const created = artifact(NOTE, body.title ?? "note", { source: "manual" });
-        state.items.unshift({ ...created, redaction: null });
+        // As the API reports a file the chosen adapter could not read (P-09).
+        state.items.unshift({ ...created, redaction: null, last_import: {
+          adapter: "nmap_xml", outcome: "unsupported", detail: "not_nmap_xml", at: "2026-12-01T10:00:00Z" } });
         return json(created, 201);
       }
       const one = path.match(/^\/v1\/artifacts\/([^/]+)(\/[a-z-]+)?$/);
@@ -170,6 +174,11 @@ try {
   check(upload?.body.equals(xml), "upload body is not the file's bytes");
   check((await status(UPLOADED).getAttribute("data-redaction")) === "none", "new upload not listed as hidden");
   check((await page.locator(`tr[data-artifact="${UPLOADED}"]`).innerText()).includes("quarantined"), "state not shown");
+  // After an import attempt the listing says why the file is still quarantined.
+  await page.reload();
+  await page.locator(`tr[data-artifact="${UPLOADED}"]`).waitFor();
+  check((await page.locator(`tr[data-artifact="${UPLOADED}"]`).innerText())
+    .includes("Not imported by nmap_xml, which does not support this file: not_nmap_xml"), "import outcome not shown");
 
   // A refused upload says why.
   await page.getByLabel("File", { exact: true }).setInputFiles({ name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("x") });

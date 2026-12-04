@@ -157,10 +157,20 @@ class RedactionStatus(BaseModel):
     ambiguous: bool
 
 
+class LastImport(BaseModel):
+    """The latest import attempt: which adapter, its outcome and why (P-09)."""
+
+    adapter: str
+    outcome: str
+    detail: str | None
+    at: datetime
+
+
 class EvidenceItem(ArtifactSummary):
     """An original in the evidence library with its current redacted copy, if any."""
 
     redaction: RedactionStatus | None
+    last_import: LastImport | None = None
 
     @classmethod
     def entry(cls, entry: EvidenceEntry) -> "EvidenceItem":
@@ -174,7 +184,9 @@ class EvidenceItem(ArtifactSummary):
                 flagged=int(report.get("flagged", 0)),
                 ambiguous=bool(report.get("ambiguous")),
             )
-        return cls.model_validate({**summary, "redaction": redaction})
+        return cls.model_validate(
+            {**summary, "redaction": redaction, "last_import": entry.last_import}
+        )
 
 
 def artifacts_router(

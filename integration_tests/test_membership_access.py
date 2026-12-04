@@ -14098,6 +14098,23 @@ def test_p09_import_compatibility_matrix(upload_client, organizations, artifact_
     assert retried.status_code == 200 and retried.json()["state"] == "accepted"
     assert "untested" in last_attempt(wrong).detail  # Nessus states no version.
 
+    # The evidence list says why each file is still quarantined.
+    listed = {
+        item["id"]: item
+        for item in client.get(
+            f"/v1/engagements/{engagement}/artifacts", headers=plain
+        ).json()
+    }
+    assert listed[too_old]["last_import"]["outcome"] == "unsupported"
+    assert listed[tested]["last_import"]["outcome"] in ("completed", "incomplete")
+    # A file no adapter accepts is not retried for ever: rejected after five tries.
+    other = uploaded(client, plain, engagement, b"<other/>", "application/xml")
+    states = [
+        run_import(client, plain, other, name).json()["state"]
+        for name in ("nmap_xml", "greenbone_xml", "nessus_v2", "nmap_xml", "nessus_v2")
+    ]
+    assert states == ["quarantined"] * 4 + ["rejected"]
+
     # Broken files are rejected, never half-imported.
     malformed, result = attempt(b"<nmaprun scanner='nmap' version='7.95'><host>")
     assert result["state"] == "rejected"

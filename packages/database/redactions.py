@@ -17,7 +17,7 @@ from packages.database.artifacts import (
     usable,
 )
 from packages.database.audit import Outcome, record_event
-from packages.database.models import Artifact, ArtifactDerivative
+from packages.database.models import Artifact, ArtifactDerivative, ImportAttempt
 from packages.domain.identity import ArtifactId, ArtifactSource, EngagementId, UserId
 from packages.domain.redaction import (
     HIGH_ENTROPY,
@@ -176,6 +176,8 @@ class EvidenceEntry:
     artifact: ArtifactRecord
     redacted_id: UUID | None
     report: dict[str, Any] | None
+    # The latest import attempt (P-09 review): why evidence is still quarantined.
+    last_import: dict[str, Any] | None = None
 
 
 def list_evidence(
@@ -202,9 +204,31 @@ def list_evidence(
         .limit(1)
         .lateral("current_redaction")
     )
+    attempt = (
+        select(
+            ImportAttempt.adapter,
+            ImportAttempt.outcome,
+            ImportAttempt.detail,
+            ImportAttempt.created_at,
+        )
+        .where(ImportAttempt.artifact_id == Artifact.id)
+        .order_by(ImportAttempt.created_at.desc(), ImportAttempt.id.desc())
+        .limit(1)
+        .lateral("last_attempt")
+    )
     rows = connection.execute(
-        select(*FIELDS, current.c.derived_artifact_id, current.c.details)
+        select(
+            *FIELDS,
+            current.c.derived_artifact_id,
+            current.c.details,
+            attempt.c.adapter.label("attempt_adapter"),
+            attempt.c.outcome.label("attempt_outcome"),
+            attempt.c.detail.label("attempt_detail"),
+            attempt.c.created_at.label("attempt_at"),
+        )
+        .select_from(Artifact)
         .outerjoin(current, true())
+        .outerjoin(attempt, true())
         .where(
             Artifact.engagement_id == engagement_id,
             Artifact.source != ArtifactSource.DERIVED,
@@ -218,7 +242,17 @@ def list_evidence(
         fields = {name: row[name] for name in ArtifactRecord.__dataclass_fields__}
         entries.append(
             EvidenceEntry(
-                ArtifactRecord(**fields), row["derived_artifact_id"], row["details"]
+                ArtifactRecord(**fields),
+                row["derived_artifact_id"],
+                row["details"],
+                {
+                    "adapter": row["attempt_adapter"],
+                    "outcome": row["attempt_outcome"],
+                    "detail": row["attempt_detail"],
+                    "at": row["attempt_at"],
+                }
+                if row["attempt_outcome"]
+                else None,
             )
         )
     return entries

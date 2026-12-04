@@ -210,7 +210,8 @@ export type Artifact = {
 export type RedactionStatus = { redacted_id: string; masked: number; flagged: number; ambiguous: boolean };
 
 /** GET /v1/engagements/{id}/artifacts: originals with their current redacted copy. */
-export type EvidenceItem = Artifact & { redaction: RedactionStatus | null };
+export type LastImport = { adapter: string; outcome: string; detail: string | null; at: string };
+export type EvidenceItem = Artifact & { redaction: RedactionStatus | null; last_import?: LastImport | null };
 
 export type RedactionReport = {
   ambiguous: boolean;

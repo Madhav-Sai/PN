@@ -3497,3 +3497,12 @@ Recorded in `docs/operations/backup-restore.md`.
   - the API has no cloud keys or switches.
 - **Documentation.** `docs/release/CONFIDENTIALITY.md` maps each control to its enforcement and tests: isolation, redaction, downloads, retention and deletion, export permission, and no external model. It also states the known limits: backups, superusers and future model callers.
 - **Suites:** `scripts/check.sh` 1097 passed, `scripts/check-db.sh -q` 231 passed.
+
+## 2026-12-04 — Follow-up to the P-09 review notes
+
+- **Retry cap.** After five `unsupported` attempts (one per enabled adapter), the file is rejected with "unsupported by every adapter tried". It no longer stays quarantined for ever, and the parser sandbox can no longer be invoked without limit (`MAX_UNSUPPORTED_ATTEMPTS`).
+- **Why a file is not imported.** The evidence listing now returns each artifact's latest import attempt (adapter, outcome, detail, time). The evidence page explains it in plain words, for example "Not imported by nmap_xml, which does not support this file: not_nmap_xml. Try the adapter for the tool that made it." It does the same for incomplete and transient failures.
+- **Tests.**
+  - `test_p09_…` checks the listing's `last_import`, and that a file no adapter accepts is quarantined four times, then rejected.
+  - `evidence-ui.mjs` checks the plain-language reason.
+- **Suites.** `scripts/check.sh` 1097 passed, `scripts/check-db.sh -q` 231 passed, `scripts/check-web-ui.sh` 11 PASS.

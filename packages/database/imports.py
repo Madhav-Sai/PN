@@ -116,6 +116,8 @@ def prepare_import(
 
 MAX_TRANSIENT_ATTEMPTS = 3
 TRANSIENT = frozenset({"timeout", "failed"})
+# One try per enabled adapter is enough to find the right one (P-09 review).
+MAX_UNSUPPORTED_ATTEMPTS = 5
 
 
 def record_attempt(
@@ -171,6 +173,21 @@ def _unsupported(
         outcome=Outcome.FAILED,
         reason=f"{adapter.name}: {detail}"[:500],
     )
+    tries = connection.execute(
+        select(func.count()).where(
+            ImportAttempt.artifact_id == artifact.id,
+            ImportAttempt.outcome == "unsupported",
+        )
+    ).scalar_one()
+    if tries >= MAX_UNSUPPORTED_ATTEMPTS:
+        # No adapter took it after one try each: end the quarantine (P-09 review).
+        return _reject(
+            connection,
+            artifact,
+            actor,
+            adapter,
+            f"unsupported by every adapter tried ({tries} attempts); last: {detail}",
+        )
     return ImportSummary(
         artifact.id,
         ArtifactState.QUARANTINED,
