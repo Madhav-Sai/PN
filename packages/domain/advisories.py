@@ -48,7 +48,9 @@ class Advisory(BaseModel):
 # Distribution and vendor builds that may carry backported fixes: the upstream
 # number no longer says whether the fix is in (P-06).
 BACKPORT = re.compile(
-    r"(deb\d|ubuntu|el\d|\.el|fc\d|amzn|suse|sles|fips|backport|\+|~|p\d|-\d)",
+    r"(deb\d|debian|ubuntu|red ?hat|rhel|centos|rocky|almalinux|oracle linux|"
+    r"alpine|el\d|\.el|fc\d|fedora|amzn|amazon linux|suse|sles|fips|backport|"
+    r"\+|~|p\d|-\d)",
     re.IGNORECASE,
 )
 NUMBERED = re.compile(r"\d")

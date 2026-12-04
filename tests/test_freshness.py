@@ -69,3 +69,15 @@ def test_the_report_states_freshness_problems():
     }
     text = render("report.md", content, SNAPSHOT)
     assert "Evidence freshness: 1 item(s) with no stated time; 1 item(s)" in text
+
+
+def test_a_far_future_claim_with_old_values_cannot_mask_drift():
+    """P-05 review: every other observation counts, not just the latest claimed."""
+    item = cited("cited", 10)
+    genuine = newer(1, product="Other Proxy")
+    masking = Newer(
+        "obs-mask", NOW + timedelta(days=3650), NOW, "open", "Example Web", "2.4"
+    )
+    facts = assess([(item, [masking, genuine])], NOW)
+    assert [d["link_id"] for d in facts["drift"]] == ["cited"]
+    assert facts["drift"][0]["now"] == ["open", "Other Proxy", "2.4"]

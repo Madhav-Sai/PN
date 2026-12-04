@@ -776,7 +776,7 @@ def add_validation(
     evidence to support this finding and to be analyst-collected (no observation)."""
     if method not in VALIDATION_METHODS:
         raise ReviewRejected("invalid_method")
-    if len(limitations.strip()) < 4:
+    if len(limitations.strip()) < 10:
         raise ReviewRejected("limitations_required")
     finding = connection.execute(
         select(Finding.engagement_id, Finding.status).where(Finding.id == finding_id)
@@ -785,14 +785,31 @@ def add_validation(
         raise ReviewRejected("finding_unavailable")
     if finding.status in ("rejected", "duplicate"):
         raise ReviewRejected("already_decided")
+    # Independent (P-07 review): a supporting note or file received after the
+    # finding was drafted, so never a source the model already cited; not revoked.
     link = connection.execute(
-        select(EvidenceLink.relation, EvidenceLink.observation_id).where(
+        select(
+            EvidenceLink.relation,
+            EvidenceLink.observation_id,
+            Artifact.state,
+            (Artifact.received_at > Finding.created_at).label("after_draft"),
+        )
+        .join(Artifact, Artifact.id == EvidenceLink.artifact_id)
+        .join(Finding, Finding.id == EvidenceLink.finding_id)
+        .where(
             EvidenceLink.id == evidence_link_id,
             EvidenceLink.finding_id == finding_id,
         )
     ).one_or_none()
-    if link is None or link.relation != "supports" or link.observation_id is not None:
+    if (
+        link is None
+        or link.relation != "supports"
+        or link.observation_id is not None
+        or not link.after_draft
+    ):
         raise ReviewRejected("independent_evidence_required")
+    if link.state == "revoked":
+        raise ReviewRejected("evidence_revoked")
     validation_id = connection.execute(
         insert(FindingValidation)
         .values(

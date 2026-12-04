@@ -11,6 +11,9 @@ from sqlalchemy.engine import Connection
 from packages.database.models import Observation
 from packages.domain.freshness import Cited, Newer, assess
 
+# Bounded: the most recently recorded observations of one service.
+MAX_COMPARED = 200
+
 
 def _label(service: object, key: str) -> str | None:
     value = service.get(key) if isinstance(service, dict) else None
@@ -41,7 +44,7 @@ def freshness(
             ).where(Observation.id.in_([UUID(str(obs)) for _, obs in cited]))
         )
     }
-    facts: list[tuple[Cited, Newer | None]] = []
+    facts: list[tuple[Cited, Newer | list[Newer] | None]] = []
     for link, obs in cited:
         row = rows.get(UUID(str(obs)))
         if row is None:
@@ -53,38 +56,32 @@ def freshness(
             _label(row.service, "product"),
             _label(row.service, "version"),
         )
-        newest = None
+        others: list[Newer] = []
         if row.service_id is not None:
-            newest = connection.execute(
-                select(
-                    Observation.id,
-                    Observation.observed_at,
-                    Observation.created_at,
-                    Observation.state,
-                    Observation.service,
+            others = [
+                Newer(
+                    str(other.id),
+                    other.observed_at,
+                    other.created_at,
+                    other.state,
+                    _label(other.service, "product"),
+                    _label(other.service, "version"),
                 )
-                .where(
-                    Observation.service_id == row.service_id,
-                    Observation.id != row.id,
+                for other in connection.execute(
+                    select(
+                        Observation.id,
+                        Observation.observed_at,
+                        Observation.created_at,
+                        Observation.state,
+                        Observation.service,
+                    )
+                    .where(
+                        Observation.service_id == row.service_id,
+                        Observation.id != row.id,
+                    )
+                    .order_by(Observation.created_at.desc(), Observation.id)
+                    .limit(MAX_COMPARED)
                 )
-                .order_by(
-                    Observation.observed_at.desc().nulls_last(),
-                    Observation.created_at.desc(),
-                    Observation.id,
-                )
-                .limit(1)
-            ).one_or_none()
-        newer = (
-            Newer(
-                str(newest.id),
-                newest.observed_at,
-                newest.created_at,
-                newest.state,
-                _label(newest.service, "product"),
-                _label(newest.service, "version"),
-            )
-            if newest is not None
-            else None
-        )
-        facts.append((item, newer))
+            ]
+        facts.append((item, others))
     return assess(facts, taken_at)

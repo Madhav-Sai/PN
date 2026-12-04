@@ -96,7 +96,8 @@ class ValidationBody(BaseModel):
         "vendor_confirmation",
         "client_confirmation",
     ]
-    limitations: Annotated[str, Field(min_length=4, max_length=2000)]
+    # What the check did not cover. Length cannot prove quality: the reviewer reads it.
+    limitations: Annotated[str, Field(min_length=10, max_length=2000)]
 
 
 class FindingOut(BaseModel):
@@ -192,6 +193,7 @@ REVIEW_STATUS = {
     "independent_evidence_required": 422,
     "limitations_required": 422,
     "invalid_method": 422,
+    "evidence_revoked": 409,
 }
 
 

@@ -13825,6 +13825,44 @@ def test_p07_a_model_finding_needs_an_independent_manual_validation(
     assert own.status_code == 422
     assert own.json()["detail"]["code"] == "independent_evidence_required"
 
+    # Review probe: a second link to the model's own scanner file, by locator only,
+    # is not independent either.
+    relinked = client.post(
+        route + "/evidence",
+        json={
+            "artifact_id": observation["artifact_id"],
+            "locator": "whole file",
+            "relation": "supports",
+            "revision": detail["revision"],
+        },
+        headers=plain,
+    ).json()
+    same_file = next(e for e in relinked["evidence"] if e["observation_id"] is None)[
+        "id"
+    ]
+    again = client.post(
+        route + "/validations",
+        json={**body, "evidence_link_id": same_file},
+        headers=plain,
+    )
+    assert again.status_code == 422
+    assert again.json()["detail"]["code"] == "independent_evidence_required"
+    # And the database refuses it whatever the application does.
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(
+                insert(FindingValidation).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    finding_id=finding_id,
+                    evidence_link_id=UUID(same_file),
+                    method="manual_reproduction",
+                    limitations="Not independent at all",
+                    created_by=organizations.people["lead"],
+                )
+            )
+    detail = client.get(route, headers=plain).json()
+
     # The analyst checks by hand and records a note as evidence.
     note = client.post(
         f"/v1/engagements/{engagement}/notes",
@@ -13842,7 +13880,7 @@ def test_p07_a_model_finding_needs_an_independent_manual_validation(
         },
         headers=plain,
     ).json()
-    link = next(e for e in linked["evidence"] if e["observation_id"] is None)
+    link = next(e for e in linked["evidence"] if e["artifact_id"] == note.json()["id"])
     made = client.post(
         route + "/validations",
         json={**body, "evidence_link_id": link["id"]},

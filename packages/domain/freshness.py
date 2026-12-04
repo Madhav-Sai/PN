@@ -39,25 +39,37 @@ def _signature(item: Cited | Newer) -> tuple[str | None, str | None, str | None]
     return (item.state, item.product, item.version)
 
 
+def _drifts(item: Cited, other: Newer) -> bool:
+    if _signature(other) == _signature(item):
+        return False
+    # Newer as the files state it; an undated side cannot be ordered, so it counts.
+    return (
+        item.observed_at is None
+        or other.observed_at is None
+        or other.observed_at > item.observed_at
+    )
+
+
 def assess(
-    cited: list[tuple[Cited, Newer | None]], taken_at: datetime
+    cited: list[tuple[Cited, Newer | list[Newer] | None]], taken_at: datetime
 ) -> dict[str, Any]:
-    """Freshness facts for one finding's cited observations."""
+    """Freshness facts for one finding's cited observations.
+
+    Every other observation of the service is considered, not only the one that
+    claims the latest time, so a file stating a far-future time with the old values
+    cannot mask a genuine change (P-05 review)."""
     undated, stale, drift = [], [], []
     limit = taken_at - timedelta(days=MAX_AGE_DAYS)
-    for item, newer in cited:
+    for item, others in cited:
         if item.observed_at is None:
             undated.append(item.link_id)
         elif item.observed_at < limit:
             stale.append(item.link_id)
-        if newer is None or _signature(newer) == _signature(item):
+        candidates = [others] if isinstance(others, Newer) else list(others or [])
+        changed = [other for other in candidates if _drifts(item, other)]
+        if not changed:
             continue
-        if (
-            item.observed_at is not None
-            and newer.observed_at is not None
-            and newer.observed_at <= item.observed_at
-        ):
-            continue  # Not newer as stated by the files.
+        newer = max(changed, key=lambda other: other.recorded_at)
         drift.append(
             {
                 "link_id": item.link_id,

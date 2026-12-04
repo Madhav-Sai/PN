@@ -76,6 +76,9 @@ def test_version_parsing():
         "1.0-3ubuntu0.2",
         "1.0 (backport)",
         "1.0~rc1",
+        "2.4.57 (Debian)",  # Distribution builds may carry backported fixes.
+        "2.4.6 (Red Hat Enterprise Linux)",
+        "7.4 (CentOS)",
     ],
 )
 def test_backported_and_ambiguous_versions_are_unknown(banner):

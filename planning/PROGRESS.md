@@ -3430,3 +3430,10 @@ Recorded in `docs/operations/backup-restore.md`.
     - rows are append-only;
     - invalid values are refused.
   - `scripts/check.sh` 1072 passed; `scripts/check-db.sh -q` 228 passed; `scripts/check-web-ui.sh` 11 PASS.
+
+## 2026-12-04 — P-07 review fix, and P-05 and P-06 notes
+
+- **P-07 Major (migration 0069).** A validation must now cite supporting evidence received *after* the finding was drafted, so a source the model already cited never qualifies, and that evidence must not be revoked. Both the API (`independent_evidence_required`, `evidence_revoked`) and the insert policy enforce this. A validation whose evidence is revoked later no longer counts towards confirming. Limitations need at least 10 characters (a `NOT VALID` constraint for new rows); length cannot prove quality, so the reviewer reads the text. The reviewer's probe is now part of `test_p07` (a second locator link to the model's scanner file is refused, including by a direct insert). A 0067/0069 downgrade still drops validations; the audit log keeps every one as `finding.validated`.
+- **P-05 note.** Drift now considers every other observation of the service, up to the 200 most recently recorded, not just the one claiming the latest time. A far-future claim with the old values therefore cannot mask a real change. This is tested in `test_freshness.py`.
+- **P-06 note.** Distribution names without digits (Debian, Red Hat, RHEL, CentOS, Rocky, AlmaLinux, Oracle Linux, Alpine, Fedora, Amazon Linux) now mark a version as possibly backported, so it is unknown.
+- **Suites.** `scripts/check.sh`: 1076 passed. `scripts/check-db.sh -q`: 228 passed. One new harmless reflection warning comes from the `NOT VALID` constraint.
