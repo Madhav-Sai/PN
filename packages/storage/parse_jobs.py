@@ -18,9 +18,19 @@ class ParseJobError(Exception):
 def submit(spool: Path, parser: str, data: bytes) -> str:
     job = secrets.token_hex(16)
     staging = spool / "in" / f".{job}"
-    staging.mkdir(mode=0o770)
-    (staging / "input").write_bytes(data)
-    (staging / "request.json").write_text(json.dumps({"parser": parser}), "utf-8")
+    staging.mkdir()
+    # The parser runs as another user in the shared spool group. It claims a job by
+    # renaming its directory, which needs write permission on the directory itself,
+    # and reads the files. Set modes explicitly: the process umask (022 in the image)
+    # would otherwise strip group write and the job would never be picked up.
+    os.chmod(staging, 0o2770)  # Keep setgid: files inherit the shared spool group.
+    for name, content in (
+        ("input", data),
+        ("request.json", json.dumps({"parser": parser}).encode("utf-8")),
+    ):
+        path = staging / name
+        path.write_bytes(content)
+        os.chmod(path, 0o640)
     os.rename(staging, spool / "in" / job)  # The worker only sees complete jobs.
     return job
 

@@ -5,7 +5,8 @@ Extra fields are scrubbed before they are written:
   * a field whose name suggests a secret (password, token, cookie, key...) is
     replaced by "[redacted]", whatever its value;
   * string values pass through the evidence redactor, so a credential that slips
-    into an ordinary field is masked; text it cannot check is withheld;
+    into an ordinary field is masked; text it cannot check, or in which it finds
+    a secret keyword it cannot mask, is withheld whole;
   * values are bounded, and nested structures are flattened to bounded JSON.
 Exception messages can carry data, so only the exception type is logged.
 
@@ -24,7 +25,8 @@ from packages.domain.redaction import redact_text
 
 SECRET_NAME = re.compile(
     r"(?i)(pass(word|wd|phrase)?|secret|token|cookie|session|authori[sz]ation|"
-    r"api[_-]?key|private|credential|bearer|^key$|_key$|signature|nonce|verifier)"
+    r"api[_-]?key|private|credential|bearer|^key$|_key$|signature|nonce|verifier|"
+    r"^code$|_code$|authcode|^auth|dsn|community|kennwort|contrase|mot_de_passe)"
 )
 STANDARD = frozenset(vars(logging.makeLogRecord({})).keys()) | {"message", "asctime"}
 MAX_VALUE = 500
@@ -42,7 +44,8 @@ def _scrub(name: str, value: Any) -> Any:
             value = repr(value)
     value = value[: MAX_VALUE * 2]
     result = redact_text(value)
-    if result.text is None:
+    # Flagged-but-unmasked hits (a secret keyword with its value) are withheld whole.
+    if result.text is None or result.ambiguous:
         return "[withheld]"
     text = result.text
     return text if len(text) <= MAX_VALUE else text[: MAX_VALUE - 1] + "…"

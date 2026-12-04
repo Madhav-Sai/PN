@@ -184,3 +184,30 @@ def test_worker_logs_one_json_line_per_job_without_input_or_errors(tmp_path, cap
     ]
     assert all(r["event"] == "parse.job" and r["duration_ms"] >= 0 for r in lines)
     assert "CANARY" not in json.dumps(lines)
+
+
+def test_spool_entries_are_group_writable_whatever_the_umask(tmp_path):
+    """Regression: under the image's umask 022 the API's job directory lost group
+    write, so the parser (another user) could never rename it to claim the job, and
+    every import timed out after 120 s. Results had the same problem the other way."""
+    import os
+    import stat
+
+    for name in ("in", "work", "out"):
+        (tmp_path / name).mkdir()
+    previous = os.umask(0o077)
+    try:
+        job = submit(tmp_path, "byte_summary", b"x\n")
+        entry = tmp_path / "in" / job
+        # Group-writable, and setgid kept so files inherit the spool's group:
+        # clearing it (a plain chmod 770) made the files unreadable to the parser.
+        assert stat.S_IMODE(entry.stat().st_mode) == 0o2770
+        for name in ("input", "request.json"):
+            assert stat.S_IMODE((entry / name).stat().st_mode) == 0o640
+        process_one(tmp_path, FAST)
+        out = tmp_path / "out" / job
+        assert stat.S_IMODE(out.stat().st_mode) == 0o2770
+        assert stat.S_IMODE((out / "result.json").stat().st_mode) == 0o640
+    finally:
+        os.umask(previous)
+    assert result(tmp_path, job, timeout=1)["status"] == "completed"

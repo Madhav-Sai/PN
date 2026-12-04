@@ -140,6 +140,7 @@ def backups_dir(tmp_path, *ages_hours, partial=False, now):
         path = tmp_path / f"{moment:%Y%m%dT%H%M%SZ}-0000abcd"
         path.mkdir()
         (path / "manifest.json").write_text("{}")
+        (path / "manifest.sig").write_bytes(b"sig")
     if partial:
         (tmp_path / f".partial-{now:%Y%m%dT%H%M%SZ}-0000ffff").mkdir()
     return tmp_path
@@ -164,8 +165,11 @@ def test_backup_freshness_alerts(tmp_path, ages, partial, expected):
     assert names(monitor.evaluate(metrics, monitor.Thresholds())) == expected
 
 
-def test_a_directory_without_a_manifest_is_not_a_backup(tmp_path):
-    (tmp_path / f"{NOW:%Y%m%dT%H%M%SZ}-0000abcd").mkdir()
+def test_a_directory_without_a_signed_manifest_is_not_a_backup(tmp_path):
+    unsigned = tmp_path / f"{NOW:%Y%m%dT%H%M%SZ}-0000abcd"
+    unsigned.mkdir()
+    assert monitor.backup_metrics(tmp_path, NOW)["backup_newest_age_hours"] == -1
+    (unsigned / "manifest.json").write_text("{}")
     assert monitor.backup_metrics(tmp_path, NOW)["backup_newest_age_hours"] == -1
 
 
@@ -240,3 +244,35 @@ def test_the_command_runs_without_a_database_and_reports_by_exit_code(tmp_path, 
     root = logging.getLogger()
     root.handlers = [h for h in root.handlers if h.get_name() != "pn-json"]
     del capsys
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        ({"detail": "SNMP community string: Zx9-pq81-Lm"}, "ok"),
+        ({}, "login with kennwort %s" % "hunter2-abc"),
+        ({"items": ["kennwort hunter2-abc"]}, "ok"),
+        ({"authcode": "Zx9-pq81-Lm"}, "ok"),
+        ({"code": "Zx9-pq81-Lm"}, "ok"),
+        ({"database_dsn": "postgresql://u:Zx9-pq81-Lm@db/x"}, "ok"),
+    ],
+)
+def test_flagged_values_and_more_secret_names_are_withheld(captured, extra, message):
+    """Review M7-08: values the redactor flags but cannot mask were logged in full."""
+    logging.getLogger("pn.test").info(message, extra=extra)
+    (line,) = captured()
+    raw = json.dumps(line)
+    assert "Zx9-pq81-Lm" not in raw and "hunter2-abc" not in raw
+
+
+def test_route_templates_and_ids_are_still_logged(captured):
+    logging.getLogger("pn.test").info(
+        "http.request",
+        extra={
+            "route": "/v1/things/{thing_id}",
+            "object": "3f2b9c1e-1111-4222-8333-944455556666",
+        },
+    )
+    (line,) = captured()
+    assert line["route"] == "/v1/things/{thing_id}"
+    assert line["object"].startswith("3f2b9c1e")

@@ -67,13 +67,31 @@ check(redacted.status === 200, `redaction: ${redacted.status}`);
 const preview = await call(lead, "GET", `/v1/artifacts/${note.body.id}/preview`, null, org);
 check(preview.body?.content?.includes("TLS 1.0"), "preview missing");
 
+// Evidence import through the isolated parser container: the API and the parser run
+// as different users sharing the spool, which no single-user test exercises.
+const scan = readFileSync(new URL("../../../fixtures/nmap/v1/imports/nmap-scan.xml", import.meta.url), "utf8");
+const uploaded = await lead.evaluate(async ({ id, org, scan }) => {
+  const csrf = document.cookie.match(/__Host-pn-csrf=([^;]+)/)?.[1];
+  const response = await fetch(`/v1/engagements/${id}/artifacts`, {
+    method: "POST", body: scan,
+    headers: { "Content-Type": "application/xml", "X-Organization-ID": org,
+      "X-CSRF-Token": csrf, "Idempotency-Key": `smoke-${crypto.randomUUID()}`,
+      "X-Artifact-Name": "nmap-scan.xml" },
+  });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}, { id: engagement.body.id, org, scan });
+check(uploaded.status === 201, `upload: ${uploaded.status}`);
+const imported = await call(lead, "POST", `/v1/artifacts/${uploaded.body?.id}/imports`, { adapter: "nmap_xml" }, org);
+check(imported.status === 200 && imported.body?.state === "accepted" && imported.body?.assets === 4,
+  `import through the parser container: ${imported.status} ${JSON.stringify(imported.body)}`);
+
 // The web pages render with real data.
 lead.on("response", (r) => { if (r.status() >= 400) console.error("HTTP", r.status(), r.url()); });
 await lead.goto(`${BASE}/engagements/${engagement.body.id}/evidence?org=${org}`);
 await lead.getByRole("heading", { name: "Evidence", exact: true }).waitFor().catch(async () => {
   failures.push("evidence page did not render: " + (await lead.locator("main").innerText()).slice(0, 200));
 });
-check((await lead.locator("tr[data-artifact]").count()) === 1, "evidence row missing in the page");
+check((await lead.locator("tr[data-artifact]").count()) === 2, "evidence rows missing in the page");
 
 // A reviewer signs in separately and sees the approvals and evidence, not lead powers.
 const reviewer = await signIn("reviewer@pn.localhost", password("reviewer"));

@@ -161,7 +161,10 @@ def backup_metrics(directory: Path, now: datetime) -> dict[str, float]:
         if name.startswith(".partial-"):
             failed += 1
             continue
-        if len(name) != BACKUP_NAME_LENGTH or not (entry / "manifest.json").is_file():
+        # Only signed backups count: an unsigned directory must not silence the alert.
+        if len(name) != BACKUP_NAME_LENGTH or not all(
+            (entry / f).is_file() for f in ("manifest.json", "manifest.sig")
+        ):
             continue
         try:
             moment = datetime.strptime(name[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)

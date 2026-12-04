@@ -2897,3 +2897,40 @@ All three tasks are now **Done**. The out-of-order start of M8-01, M7-06 and M7-
 - S-2 (High): the gosu CVEs in the database image, accepted as never executed; needs owner sign-off.
 
 **Honesty note:** reviews so far are by an AI reviewer agent. That is not a substitute for a human security review before any client data.
+
+## 2026-12-04 — Review of M7-08, M7-09 and backup signing; fixes; M7-11 benchmark
+**Reviewer verdicts:**
+- Backup signing: Accept. The forgery is caught, the restore drill refuses it, and no plaintext is left behind.
+- M7-08: Accept with notes.
+- M7-09: Changes requested (Major).
+
+**M7-09 fixes:**
+- **The Major bug:** a purge failed on any engagement whose checks covered two or more assets. Clearing every nullable link collided with the per-asset uniqueness of methodology checks.
+  - Only links in a reference cycle are cleared now, and a unique conflict is tolerated. Any other cycle still fails safely at the emptiness check.
+  - The test now builds checks across many assets plus a run and tasks. With the fix removed, it fails with exactly the reviewer's error.
+- The database enforces a cooling-off of at least one hour, not only the operator command.
+- New tests: a hold placed after approval stops the purge, and another lead cannot request deletion.
+- New rule in DECISIONS.md: engagement content never enters the knowledge base. Purge-time locking of every tenant is documented.
+
+**M7-08 fixes:**
+- Values the redactor flags but cannot mask are withheld whole. Examples: an SNMP community string, "kennwort …", the same inside a list.
+- More secret field names are redacted: `code`, `auth*`, `dsn`, `community` and others.
+- Backup freshness now counts only signed backups.
+
+**M7-11 benchmark** (`docs/release/BENCHMARK.md`; the development container, not reference hardware):
+- **Fixture:** a deterministic 250-host scan.
+- **Import:** 6.9 s, of which parsing takes 0.44 s.
+- **Dashboard reads, one client:** p95 of 11–25 ms. The exception is coverage at 1.5 s in the minute after a bulk import, while planner statistics are stale; it drops to 42–56 ms once autoanalyze runs.
+- **Ten clients:** 82 requests/s, 0 errors, p95 of 147–288 ms.
+- **Memory:** API 94 MiB, database 71 MiB.
+- **Target (p95 under 2 s) met.** Model throughput was not measured: there is no model runtime here.
+
+**Defect found by the benchmark (High, fixed):** evidence imports never worked in the built images.
+- The API's umask removed group write from spool job directories, so the parser, running as another user, could not claim them.
+- The first fix also cleared setgid, which made the files unreadable to the parser.
+- Spool directories are now `2770` and files `0640` on both sides. A strict-umask regression test was added.
+- `staging-smoke.mjs` now imports evidence through the real containers and PASSES.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 990 passed.
+- `scripts/check-db.sh -q`: 212 passed.

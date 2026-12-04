@@ -22,7 +22,7 @@ Client evidence is kept only as long as the contract allows. Deleting it takes t
      api python -m packages.database.retention purge --min-age-hours 24
    ```
 
-   - Requests approved less than `--min-age-hours` ago are skipped. The cooling-off period is at least one hour (default 24), so a mistaken approval can still be cancelled.
+   - Requests approved less than `--min-age-hours` ago are skipped. The cooling-off period is at least one hour (default 24), so a mistaken approval can still be cancelled. The database enforces the one-hour minimum itself, not only this command.
    - `status` shows what is waiting.
 
 Every step is recorded in the audit trail:
@@ -54,3 +54,7 @@ The tables are found from the database catalog, so a table added later is includ
 **How it is enforced.** Evidence tables are append-only, and their guards refuse even the owner. The purge function runs as the schema owner and is executable by no application role. It lifts those guards and forced row security only inside its own transaction, holding each table exclusively, and restores them before commit; the test suite checks that.
 
 Because it holds those tables exclusively, run it in a quiet window. It gives up after 10 seconds rather than queue behind live work.
+
+**Rule: engagement content never enters the knowledge base.** Knowledge documents and their embeddings are organization or shared reference material: curated, approved, and carrying no engagement ID. That is why a purge does not touch them. Ingesting engagement evidence, findings or report text into the knowledge base would put client data outside retention and deletion, so it is not allowed. Any future feature that wants it needs an engagement-scoped store instead.
+
+**All tenants are affected while a purge runs.** It locks every engagement table, for every organization, until it commits. It usually takes seconds, but schedule it as a maintenance window.

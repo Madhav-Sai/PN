@@ -42,6 +42,10 @@ The [product definition](../design/docs/01-product.md), [policy](../design/docs/
 
   Security constraints and independent review still apply to every task.
 
+## Data rules
+
+- **2026-12-04 (M7-09):** engagement content (evidence, findings, reports) is never ingested into the knowledge base or its embeddings. That store is organization reference material outside engagement retention; see docs/operations/retention.md.
+
 ## Unresolved decisions
 
 | Decision | Needed for |

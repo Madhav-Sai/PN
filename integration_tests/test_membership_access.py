@@ -12625,12 +12625,42 @@ def test_m7_09_two_person_deletion_purges_every_row_and_file_and_keeps_a_tombsto
     )
     assert made.status_code == 201, made.text
     clean_snapshot(organizations, engagement, 2, "Legacy TLS")
+    # Checks across several assets (unique per asset and service) and a run with
+    # tasks: the shapes a real engagement has, which a purge must still remove.
+    synced = client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    assert synced.status_code == 200, synced.text
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="purge",
+        )
+        queued_task(connection, organizations, engagement, run, "purge-a")
+        queued_task(connection, organizations, engagement, run, "purge-b")
     # A second engagement must not lose a single row.
     other, other_plain, *_ = finding_setup(client, organizations, "keep-me")
     plain = other_plain  # The same lead, in the newer session it just signed in.
     other_before = engagement_rows(organizations, other)
     before = engagement_rows(organizations, engagement)
-    assert {"artifacts", "observations", "findings", "report_snapshots"} <= set(before)
+    assert {
+        "artifacts",
+        "observations",
+        "findings",
+        "report_snapshots",
+        "runs",
+        "tasks",
+    } <= set(before)
+    with organizations.admin.connect() as connection:
+        checked_assets = connection.execute(
+            text(
+                "SELECT count(DISTINCT asset_id) FROM sentinel.methodology_checks "
+                "WHERE engagement_id = :e"
+            ),
+            {"e": engagement},
+        ).scalar_one()
+    assert checked_assets >= 2
     with organizations.admin.connect() as connection:
         keys = (
             connection.execute(
@@ -12667,6 +12697,33 @@ def test_m7_09_two_person_deletion_purges_every_row_and_file_and_keeps_a_tombsto
     )
     assert requested.status_code == 201, requested.text
     request_id = requested.json()["id"]
+    # Another lead of the same organization cannot ask to delete it.
+    with organizations.admin.begin() as connection:
+        second = connection.scalar(
+            insert(User)
+            .values(
+                oidc_issuer=ISSUER, oidc_subject=f"lead-{uuid4()}", display_name="L2"
+            )
+            .returning(User.id)
+        )
+        connection.execute(
+            insert(Membership).values(
+                org_id=organizations.org, user_id=second, role=MembershipRole.LEAD
+            )
+        )
+    with organizations.runtime.begin() as connection:
+        connection.execute(
+            text(
+                "SELECT set_config('sentinel.user_id', :u, true), "
+                "set_config('sentinel.org_id', :o, true)"
+            ),
+            {"u": str(second), "o": str(organizations.org)},
+        )
+        with pytest.raises(DBAPIError, match="engagement_not_found"):
+            connection.execute(
+                text("SELECT sentinel.request_deletion(:e, 'not mine')"),
+                {"e": engagement},
+            )
     again = client.post(
         f"/v1/engagements/{engagement}/deletion-requests", json=reason, headers=plain
     )
@@ -12722,10 +12779,41 @@ def test_m7_09_two_person_deletion_purges_every_row_and_file_and_keeps_a_tombsto
     assert [(str(o.request_id), o.purged) for o in outcomes] == [(request_id, False)]
     assert "deletion_cooling_off" in outcomes[0].detail
     waiting = engagement_rows(organizations, engagement)
-    assert waiting == {**before, "deletion_requests": 1, "legal_holds": 1}
+    assert waiting == {**before, "deletion_requests": 1, "legal_holds": 1}, waiting
 
+    # The database itself refuses a cooling-off shorter than an hour.
+    outcomes, _ = retention.purge_all(organizations.admin, artifact_store, timedelta(0))
+    assert "cooling_off_too_short" in outcomes[0].detail
+    # Test only: the approval was two hours ago.
+    with organizations.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(
+            text(
+                "UPDATE sentinel.deletion_requests "
+                "SET decided_at = now() - interval '2 hours' WHERE id = :r"
+            ),
+            {"r": request_id},
+        )
+    # A hold placed after approval still stops the purge.
+    with other_session(client, organizations, "owner") as owner:
+        late = client.post(
+            "/v1/legal-holds",
+            json={"engagement_id": str(engagement), "reason": "Late notice"},
+            headers=owner,
+        )
+        assert late.status_code == 201, late.text
+        outcomes, _ = retention.purge_all(
+            organizations.admin, artifact_store, timedelta(hours=1)
+        )
+        assert "legal_hold_active" in outcomes[0].detail
+        assert engagement_rows(organizations, engagement).get("artifacts")
+        client.post(
+            f"/v1/legal-holds/{late.json()['id']}/release",
+            json={"reason": "Withdrawn"},
+            headers=owner,
+        )
     outcomes, removed = retention.purge_all(
-        organizations.admin, artifact_store, timedelta(0)
+        organizations.admin, artifact_store, timedelta(hours=1)
     )
     assert [(str(o.request_id), o.purged) for o in outcomes] == [(request_id, True)], (
         outcomes
@@ -12767,7 +12855,9 @@ def test_m7_09_two_person_deletion_purges_every_row_and_file_and_keeps_a_tombsto
     ):
         assert action in actions, action
     # Executed requests are final.
-    rerun, _ = retention.purge_all(organizations.admin, artifact_store, timedelta(0))
+    rerun, _ = retention.purge_all(
+        organizations.admin, artifact_store, timedelta(hours=1)
+    )
     assert rerun == []
 
 

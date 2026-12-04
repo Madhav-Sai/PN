@@ -241,6 +241,10 @@ BEGIN
     IF pending.decision IS DISTINCT FROM 'approved' THEN
         RAISE EXCEPTION 'deletion_not_approved' USING ERRCODE = '55000';
     END IF;
+    -- The cooling-off period has a floor here, not only in the operator's command.
+    IF p_min_age < interval '1 hour' THEN
+        RAISE EXCEPTION 'cooling_off_too_short' USING ERRCODE = '22023';
+    END IF;
     IF pending.decided_at > now() - p_min_age THEN
         RAISE EXCEPTION 'deletion_cooling_off' USING ERRCODE = '55000';
     END IF;
@@ -299,13 +303,19 @@ BEGIN
           AND c.confrelid::regclass::text = ANY (
               SELECT 'sentinel.' || quote_ident(t) FROM unnest(scoped) AS t)
           AND a.attname NOT IN ('org_id', 'engagement_id') AND NOT a.attnotnull
+          -- Only links in a cycle: the referenced table also references this one.
+          -- Clearing other links is needless and can collide with unique keys
+          -- (methodology checks are unique per asset and service).
+          AND EXISTS (SELECT 1 FROM pg_constraint AS back
+                      WHERE back.contype = 'f' AND back.conrelid = c.confrelid
+                        AND back.confrelid = c.conrelid)
         GROUP BY c.oid, c.conrelid
     LOOP
         BEGIN
             EXECUTE format('UPDATE %s SET %s WHERE engagement_id = $1',
                            link.tbl, array_to_string(link.assignments, ', '))
             USING target;
-        EXCEPTION WHEN check_violation OR not_null_violation THEN
+        EXCEPTION WHEN check_violation OR not_null_violation OR unique_violation THEN
             NULL;
         END;
     END LOOP;

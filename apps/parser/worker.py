@@ -45,8 +45,13 @@ def _log(job: str, parser: str, status: str, started: float) -> None:
 
 def _publish(spool: Path, job: str, result: ParseResult) -> None:
     staging = spool / "out" / f".{job}-{secrets.token_hex(8)}"
-    staging.mkdir(mode=0o770)
-    (staging / "result.json").write_text(json.dumps(asdict(result)), encoding="utf-8")
+    staging.mkdir()
+    # The API, another user in the spool group, reads the result and then removes
+    # the directory, which needs group write: set it whatever the umask is.
+    os.chmod(staging, 0o2770)  # Keep setgid: files inherit the shared spool group.
+    path = staging / "result.json"
+    path.write_text(json.dumps(asdict(result)), encoding="utf-8")
+    os.chmod(path, 0o640)
     os.rename(staging, spool / "out" / job)
 
 

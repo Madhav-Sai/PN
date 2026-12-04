@@ -488,6 +488,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-11 — Benchmark 250-asset fixture and concurrency**
   - Dependency: M7-10
   - Acceptance: Measured latency, memory, queue and model throughput documented.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-12 — Document operational and rollback runbooks**
   - Dependency: M7-11
