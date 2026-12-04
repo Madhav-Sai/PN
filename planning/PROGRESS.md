@@ -3006,3 +3006,8 @@ Started while the G7 review is pending, on the owner's instruction "Work on othe
 - `scripts/check-supply-chain.sh`: exit 0; SBOMs match, pip-audit 0, npm audit 0.
 
 The database suite and the rebuilt staging smoke test on 3.13 were still running at commit time; their results are recorded in the next entry.
+
+## 2026-12-04 — S-1 verification completed on Python 3.13
+- `scripts/check-db.sh -q`: 213 passed.
+- Staging rebuilt: the API reports Python 3.13.18, and `staging-smoke.mjs` PASS, including sign-in through Dex and an evidence import through the parser container.
+- **S-1 is closed.**
