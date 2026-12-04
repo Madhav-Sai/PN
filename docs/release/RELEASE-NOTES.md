@@ -17,10 +17,10 @@ PN Sentinel helps an analyst-led team turn evidence they already have into a rev
   Imports pass through an isolated parser container with no network. Every original is hashed and kept immutable, and assets are classified against the approved scope.
 - **Review.**
   - A methodology checklist with coverage.
-  - Findings drafted from evidence, with CVSS 3.1 and 4.0 scoring and rationale.
+  - Findings drafted from evidence, with CVSS 3.1 scoring and rationale.
   - Reviewer approval with separation of duties, duplicate detection and retests.
 - **Optional local AI.** Triage, suggestions and narrative drafts run on a local Ollama model only. Every claim is checked against evidence, and the product works rule-only when there is no model. Cloud providers are disabled.
-- **Reports.** Immutable snapshots, Markdown and HTML exports, release QA (secrets, placeholders, inconsistent scores), reviewer release and amendments. Idempotent export to a reporting tool (tested against a stand-in).
+- **Reports.** Immutable snapshots; a Markdown report plus remediation and coverage CSV files; release QA (secrets, placeholders, inconsistent scores), reviewer release and amendments. Idempotent export to a reporting tool (tested against a stand-in).
 - **Redaction.** Previews and exports are redacted, and uncertain content is withheld.
 - **Operations:**
   - tenant isolation by database row security;
@@ -35,7 +35,7 @@ PN Sentinel helps an analyst-led team turn evidence they already have into a rev
 ## Known limitations
 
 - **Not deployed** to a real server; only a local rehearsal. The HTTPS, identity provider and TLS set-up there is for development.
-- **Open High issues:** S-1, a CVE in the Python 3.12 base image, and S-3, no human security review. See `SECURITY-REVIEW.md`.
+- **Open High issue:** S-3, no human security review yet. S-1 is fixed (Python 3.13) and S-2 is accepted. See `SECURITY-REVIEW.md`.
 - **Performance** was measured in the development container, not on target hardware. **Model performance was not measured;** no local model has run yet (M4).
 - **Nessus and Greenbone importers** have been checked against synthetic exports only.
 - **Report export** to SysReptor is tested against an in-memory stand-in only (M6-14).
@@ -45,7 +45,11 @@ PN Sentinel helps an analyst-led team turn evidence they already have into a rev
 - **Database connections** do not require TLS yet (M7-05).
 - **Backups:** deleted engagements remain in backups until they expire (30 days by default).
 - **Reviews:** all reviews so far were done by an AI reviewer agent.
+- **Redaction:** the preview withholds anything flagged, but the redacted copy keeps values the redactor flagged without masking (S-12).
+- **Deletion:** a retention purge locks every tenant's engagement tables while it runs, so schedule it in a maintenance window. Audit events keep referring to purged engagements by ID.
+- **Greenbone:** an import counts as complete only when the export's result counts match; export unfiltered.
+- **Home deployment:** reachable only through Tailscale, with Tailscale's certificate for the `.ts.net` name. A custom domain needs a public certificate first.
 
 ## Upgrading
 
-Follow `docs/operations/runbooks.md`, section 3. Migration 0060 adds retention. Downgrading it drops legal holds and deletion requests (section 4).
+Follow `docs/operations/runbooks.md`, section 3. Migration 0060 adds retention. Its downgrade refuses to run while any legal hold or pending deletion request exists (section 4).

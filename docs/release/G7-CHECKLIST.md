@@ -8,9 +8,9 @@ The G7 criteria come from design/planning/ACCEPTANCE.md. Each row records the ev
 
 | G7 criterion | Status | Evidence |
 |---|---|---|
-| Private deployment | **Not met** | Only a local staging rehearsal: `scripts/staging-local.sh`, with HTTPS, Dex, all services and the smoke test passing. M7-04 and M7-05 (the real host, identity provider and TLS) need the owner. |
+| Private deployment | **Not met** | Home-server kit ready and tested here (`scripts/deploy-home.sh`, `docs/deploy/HOME-SERVER.md`; Tailscale-only, Tailscale certificates). The owner installs it on DEVIL at the end, by decision. |
 | Network isolation verified | Met on staging | `tests/test_compose_hardening.py`; probes on running stacks: web→db and proxy→db blocked, parser with no network, internal back-end networks. Repeat on the real host. Open: S-4, web egress through the ingress network. |
-| No high or critical platform defects outstanding | **Not met** | `SECURITY-REVIEW.md`, issue register: S-1 (Python 3.12 CVE) and S-3 (no human security review) open; S-2 awaiting owner sign-off |
+| No high or critical platform defects outstanding | **Not met** | `SECURITY-REVIEW.md`, issue register: S-3 (no human security review) open. S-1 fixed (Python 3.13); S-2 accepted by the owner. |
 | Backup and restore with hash verification | Met | Signed, encrypted backups (`apps/ops/backup.py`). Restore drill: table digests, stop flags, audit chains, and every artifact's SHA-256 and size identical; crash test lost no acknowledged commit (`backup-restore.md`, PROGRESS 2026-12-03/04) |
 | Security tests | Met | `SECURITY-REVIEW.md`: suites, gitleaks, supply chain, bandit triage, threat-to-test map. Every task independently reviewed (AI reviewer) except the latest fixes. |
 | Documentation | Met | `docs/operations/` (runbooks, backup and restore, monitoring, retention), `docs/integrations/`, `docs/release/`, `docs/DEVELOPMENT.md` |
@@ -19,8 +19,8 @@ The G7 criteria come from design/planning/ACCEPTANCE.md. Each row records the ev
 
 ## What the owner must do to pass G7
 
-1. Choose the server, identity provider and TLS certificates. Then run M7-04 and M7-05 there: deploy, repeat the network probes, the benchmark and the restore drill on that hardware.
-2. Decide S-1 (move the images to Python 3.13, or accept the risk in writing), and sign off S-2.
+1. Install on the chosen home server (DEVIL) with `docs/deploy/HOME-SERVER.md`. Then repeat the network probes, the benchmark and the restore drill on that hardware (M7-04, M7-05).
+2. Done: S-1 fixed (Python 3.13) and S-2 accepted, 2026-12-04.
 3. Arrange a human security review (S-3) before any client data.
 4. Confirm the licenses (S-6) and choose the backup destination and key custody.
 5. Approve the gate. Then the candidate is tagged `v0.7.0` and the release notes are finalized.

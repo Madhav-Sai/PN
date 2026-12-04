@@ -3,23 +3,38 @@
 # ingress only. Run from the checkout in a Linux shell with Docker (on Windows: the
 # WSL Ubuntu shell with Docker Desktop's WSL integration).
 #
-#   PN_DOMAIN=ai.pentestnotes.tech PN_BIND=<VPN address> scripts/deploy-home.sh up
-#   scripts/deploy-home.sh down          stop (keeps all data)
-#   scripts/deploy-home.sh check         production configuration and health
+#   PN_DOMAIN=<name> scripts/deploy-home.sh up      e.g. devil.tail1234.ts.net
+#   PN_DOMAIN=<name> scripts/deploy-home.sh down    stop (keeps all data)
+#   PN_DOMAIN=<name> scripts/deploy-home.sh check   production configuration, health
+#
+# The app listens on 127.0.0.1:8080 of this machine only; `tailscale serve` publishes
+# it to your tailnet with a valid certificate (docs/deploy/HOME-SERVER.md).
 #
 # Creates three sign-in accounts (owner, lead, reviewer) with random passwords, kept
-# in local-data/home/*-password (readable only by you) and printed once. Re-running
+# in local-data/home/*-password, readable only by you. They are never printed: this
+# script may run under an AI assistant, and its output would reach the model. Re-running
 # `up` keeps every secret and all data, rebuilds the images and applies migrations:
 # take a signed backup first (docs/operations/runbooks.md, section 3).
 set -eu
 cd "$(dirname "$0")/.."
-: "${PN_DOMAIN:=ai.pentestnotes.tech}"
-: "${PN_BIND:=127.0.0.1}"
+: "${PN_DOMAIN:?set PN_DOMAIN to the address devices will use, e.g. devil.tail1234.ts.net}"
 : "${PN_ORG:=PentestNotes}"
-export PN_DOMAIN PN_BIND
+# The sign-in issuer is derived from this name and is part of every account's
+# identity: refuse anything that is not a plain host name.
+if ! printf '%s' "$PN_DOMAIN" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'; then
+    echo "PN_DOMAIN must be a lower-case host name, e.g. devil.tail1234.ts.net" >&2
+    exit 2
+fi
+export PN_DOMAIN
 project=pn-sentinel-home
+files="-f compose.yaml -f infra/home/compose.yaml"
+# Test only: also publish the internal HTTPS site on loopback for a browser test.
+if [ "${PN_HOME_TEST:-}" = 1 ]; then
+    files="$files -f infra/home/compose.test.yaml"
+fi
 compose() {
-    docker compose -p "$project" -f compose.yaml -f infra/home/compose.yaml "$@"
+    # shellcheck disable=SC2086
+    docker compose -p "$project" $files "$@"
 }
 state=local-data/home
 issuer="https://$PN_DOMAIN/dex"
@@ -37,19 +52,6 @@ check)
 up) ;;
 *)
     echo "usage: scripts/deploy-home.sh up|down|check" >&2
-    exit 2
-    ;;
-esac
-
-case "$PN_BIND" in
-127.0.0.1 | 100.* | 10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;;
-0.0.0.0)
-    echo "PN_BIND=0.0.0.0 listens on every interface: allowed only with the firewall rule" >&2
-    echo "in docs/deploy/HOME-SERVER.md (Tailscale addresses only). Set PN_BIND_ANY=yes." >&2
-    [ "${PN_BIND_ANY:-}" = yes ] || exit 2
-    ;;
-*)
-    echo "PN_BIND=$PN_BIND is not a private address; refusing (design/docs/10)." >&2
     exit 2
     ;;
 esac
@@ -126,8 +128,9 @@ EOF
 chmod 0644 "$state/provision.json"
 
 if [ -n "${PN_BUILD_CA_FILE:-}" ]; then  # Only behind a TLS-inspecting build proxy.
-    docker compose -p "$project" -f compose.yaml -f infra/home/compose.yaml \
-        -f infra/compose.proxy-ca.yaml build api web parser
+    # shellcheck disable=SC2086
+    docker compose -p "$project" $files -f infra/compose.proxy-ca.yaml \
+        build api web parser
 else
     compose build api web parser
 fi
@@ -140,7 +143,6 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 2
 done
 chmod 0644 "$state/api/caddy-root.crt"
-cp "$state/api/caddy-root.crt" "$state/pn-sentinel-root.crt"
 
 compose exec -T db psql -v ON_ERROR_STOP=1 -U pn_dev -d pn_sentinel <infra/postgres/bootstrap-roles.sql >/dev/null
 compose exec -T db psql -v ON_ERROR_STOP=1 -U pn_dev -d pn_sentinel >/dev/null <<EOF
@@ -167,12 +169,11 @@ compose up --detach --wait
 compose exec -T api python -m apps.api.config
 cat <<EOF
 
-PN Sentinel is running in production mode, listening on $PN_BIND:443.
-  Address:   https://$PN_DOMAIN   (from a device on your VPN; see HOME-SERVER.md)
-  Trust:     install $state/pn-sentinel-root.crt on each device once
-  Owner:     owner@$PN_DOMAIN     / $(cat "$state/owner-password")
-  Lead:      lead@$PN_DOMAIN      / $(cat "$state/lead-password")
-  Reviewer:  reviewer@$PN_DOMAIN  / $(cat "$state/reviewer-password")
-Store these passwords in a password manager; they are not shown again by default
-(they stay in $state/*-password, readable only by this user).
+PN Sentinel is running in production mode on 127.0.0.1:8080 of this machine.
+  Publish it to your tailnet (PowerShell on Windows, or any shell):
+      tailscale serve --bg --https=443 http://127.0.0.1:8080
+  Then open:  https://$PN_DOMAIN   from a device signed in to Tailscale
+  Accounts:   owner@$PN_DOMAIN, lead@$PN_DOMAIN, reviewer@$PN_DOMAIN
+  Passwords:  in $PWD/$state/owner-password, lead-password and reviewer-password
+              (open them yourself; move them to a password manager)
 EOF

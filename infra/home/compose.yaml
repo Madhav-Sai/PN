@@ -1,15 +1,15 @@
 # Home server deployment (M7-04/05): production mode, private ingress only.
 # Start it with scripts/deploy-home.sh; secrets live under local-data/home (git-ignored).
-# PN_BIND is the address port 443 listens on: the server's VPN (Tailscale) address,
-# or 127.0.0.1 (the default) for the machine itself only. Never a public address
-# before the independent security review (design/docs/10).
+# The only published port is 127.0.0.1:8080 on the server itself; Tailscale serve
+# publishes it to the owner's tailnet with a valid certificate. Never a public
+# address before the independent security review (design/docs/10).
 services:
   caddy:
     image: caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
     environment:
       PN_DOMAIN: ${PN_DOMAIN:?set PN_DOMAIN}
     ports:
-      - "${PN_BIND:-127.0.0.1}:443:443"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./infra/home/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -26,10 +26,11 @@ services:
     restart: unless-stopped
     networks:
       ingress: {}
-      # The API reaches the sign-in provider through the proxy by its public name.
+      # The API fetches tokens and keys from the sign-in provider here, inside the
+      # internal network only.
       frontend:
         aliases:
-          - ${PN_DOMAIN}
+          - idp.pn.internal
 
   dex:
     image: ghcr.io/dexidp/dex:v2.41.1@sha256:bc7cfce7c17f52864e2bb2a4dc1d2f86a41e3019f6d42e81d92a301fad0c8a1d
@@ -53,6 +54,8 @@ services:
     restart: unless-stopped
   web:
     restart: unless-stopped
+    # Reached only through the proxy: no second, plain way in on the server.
+    ports: !reset []
 
   api:
     restart: unless-stopped
@@ -60,8 +63,10 @@ services:
       PN_ENV: production
       OIDC_ISSUER: https://${PN_DOMAIN}/dex
       OIDC_AUTHORIZATION_ENDPOINT: https://${PN_DOMAIN}/dex/auth
-      OIDC_TOKEN_ENDPOINT: https://${PN_DOMAIN}/dex/token
-      OIDC_JWKS_URI: https://${PN_DOMAIN}/dex/keys
+      # Server-to-server calls stay on the internal network; the browser uses the
+      # public name for sign-in, and the token's issuer is checked against OIDC_ISSUER.
+      OIDC_TOKEN_ENDPOINT: https://idp.pn.internal/dex/token
+      OIDC_JWKS_URI: https://idp.pn.internal/dex/keys
       OIDC_CLIENT_ID: pn-sentinel
       OIDC_CLIENT_SECRET_FILE: /run/home/oidc-client-secret
       OIDC_CA_FILE: /run/home/caddy-root.crt

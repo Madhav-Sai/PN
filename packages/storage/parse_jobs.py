@@ -15,6 +15,15 @@ class ParseJobError(Exception):
     """The job could not be submitted or its result could not be read."""
 
 
+def _write_private(path: Path, content: bytes) -> None:
+    """Create the file 0640 and set it again while still empty, so its content is
+    never readable by others whatever the umask."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    with os.fdopen(descriptor, "wb") as handle:
+        os.fchmod(handle.fileno(), 0o640)
+        handle.write(content)
+
+
 def submit(spool: Path, parser: str, data: bytes) -> str:
     job = secrets.token_hex(16)
     staging = spool / "in" / f".{job}"
@@ -28,9 +37,7 @@ def submit(spool: Path, parser: str, data: bytes) -> str:
         ("input", data),
         ("request.json", json.dumps({"parser": parser}).encode("utf-8")),
     ):
-        path = staging / name
-        path.write_bytes(content)
-        os.chmod(path, 0o640)
+        _write_private(staging / name, content)
     os.rename(staging, spool / "in" / job)  # The worker only sees complete jobs.
     return job
 

@@ -50,8 +50,12 @@ def _publish(spool: Path, job: str, result: ParseResult) -> None:
     # the directory, which needs group write: set it whatever the umask is.
     os.chmod(staging, 0o2770)  # Keep setgid: files inherit the shared spool group.
     path = staging / "result.json"
-    path.write_text(json.dumps(asdict(result)), encoding="utf-8")
-    os.chmod(path, 0o640)
+    # Created 0640 and set again while still empty, so it is never readable by
+    # others whatever the umask (the group is the spool's, through setgid).
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    with os.fdopen(descriptor, "wb") as handle:
+        os.fchmod(handle.fileno(), 0o640)
+        handle.write(json.dumps(asdict(result)).encode("utf-8"))
     os.rename(staging, spool / "out" / job)
 
 

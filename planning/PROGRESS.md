@@ -3078,3 +3078,39 @@ No product change was needed: the existing checks held in every case. 18 tests p
 **Commands:**
 - `scripts/check.sh`: exit 0, 1013 passed.
 - `scripts/check-db.sh -q`: 216 passed.
+
+## 2026-12-04 — Review round (905912b) and fixes
+**Verdicts:**
+- **Accept:** M7-08, M7-09, M7-11 and S-1.
+- **Accept with notes (notes fixed):** the spool permission fix, M7-12, H-01 and H-02.
+- **Changes requested (fixed):** M7-10, M7-13, and the home kit, which had a Major finding.
+
+M7-08, M7-09, M7-11, M7-12, H-01 and H-02 are now **Done**.
+
+**Home kit fixes:**
+- **Major: passwords in a model transcript.** The deploy script printed the passwords, and a Claude session running it would pass them to the model. They are never printed now; the script names the files that hold them.
+- **Major: a private root CA on every device.** Devices now reach the app through `tailscale serve --https=443 http://127.0.0.1:8080`, which uses Tailscale's own certificate, so no device installs a root.
+  - Caddy cannot use its local CA for `*.ts.net` names; it hands those to the Tailscale daemon.
+  - So the API's token and JWKS calls go to the internal-only name `idp.pn.internal`. The token's issuer is still checked against the public name.
+- **Minor:**
+  - `PN_DOMAIN` is now required and validated as a host name.
+  - `PN_BIND` is gone; the only published port is `127.0.0.1:8080`.
+  - The web container publishes no port.
+- **Verified:**
+  - Real mode with a `.ts.net` name: production check PASS, the API reaches the internal sign-in service, and only `127.0.0.1:8080` is published. No password or secret appears in the output.
+  - Test mode (`PN_HOME_TEST=1`, test-only overlay): the full browser sign-in PASSES.
+
+**Other fixes:**
+- Spool files are created `0640` from the start, with `fchmod` while still empty.
+- The 0060 downgrade refuses while holds or pending deletion requests exist, tested in `test_migrations`.
+- Serialization failures and deadlocks now give `409 retry` instead of 503.
+- `/health/ready` also checks the auth database.
+- New tests: the breaker's half-open single trial, and each H-02 guard in isolation.
+
+**Documentation:**
+- `SECURITY-REVIEW.md`: 47 bandit findings with the B103 triage, an authentication and session threat row, S-11..S-14 added, and grype on the Python 3.13 API image (0 Critical, 0 High).
+- The G7 checklist and release notes are corrected: no CVSS 4.0, no HTML export, S-1 shown fixed, and limitations added.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 1015 passed.
+- `scripts/check-db.sh -q`: 217 passed.

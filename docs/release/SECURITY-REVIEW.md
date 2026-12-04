@@ -18,8 +18,8 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 | Browser flows plus WCAG audit | `scripts/check-web-ui.sh` | 10 PASS (last run 2026-12-03) |
 | Secrets in all history | `scripts/check-secrets.sh` (gitleaks, digest-pinned) | 145 commits, no leaks; planted canary caught |
 | Dependency vulnerabilities and SBOM | `scripts/check-supply-chain.sh` | pip-audit 0, npm audit 0, SBOMs match lockfiles |
-| Python static analysis | `uvx --from bandit==1.8.6 bandit -r apps packages` | 45 findings, 0 real (triage below) |
-| Container images | grype, digest-pinned (DEPENDENCIES.md) | See register: S-1, S-2 |
+| Python static analysis | `uvx --from bandit==1.8.6 bandit -r apps packages` | 47 findings, 0 real (triage below) |
+| Container images | grype, digest-pinned (DEPENDENCIES.md) | API image on Python 3.13.18 (2026-12-04): 0 Critical, 0 High, 7 Medium, 1 Low. pgvector: S-2 |
 | Staging network isolation | probes on a running stack (PROGRESS 2026-12-03) | web→db and proxy→db blocked; web→api allowed |
 | Restore and crash | `apps.ops.drill` | identical restore; no acknowledged commit lost |
 | Logs hold no secrets | sign-in flow on staging, log scan | no passwords, client secret or OAuth codes found |
@@ -27,6 +27,7 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 **Bandit triage:**
 - B613 (2, High): bidirectional-control characters inside the regexes that *detect* them (`packages/ai/planning.py`, `packages/domain/redaction.py`). Intended.
 - B608 (5, Medium): SQL text built only from module constants and integers (`packages/database/retrieval.py`, `apps/ops/drill.py`). No user input reaches them.
+- B103 (2, Medium): the spool's group-writable `2770` directories (`packages/storage/parse_jobs.py`, `apps/parser/worker.py`). This is intended: the API and the parser are different users sharing only the spool group. Files inside are `0640`, created private.
 - The remaining 38 are Low (subprocess use in the operator tools, assert statements). They were reviewed and none is reachable from requests.
 
 ## Threats and evidence
@@ -45,6 +46,7 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 | Supply chain | Lockfiles, SBOM, digest-pinned images, audits | `scripts/check-supply-chain.sh`, DEPENDENCIES.md |
 | Worker compromise | Non-root, read-only, no caps, no sockets, no network (parser), fenced leases | `tests/test_compose_hardening.py`, lease tests |
 | Duplicate or replayed export | Idempotency keys; per-(finding, project) claims; ledger | export integration tests |
+| Authentication and sessions | OIDC with PKCE, state and nonce; opaque database sessions; `__Host-` Secure cookies; CSRF token and Origin check on every write; sign-in never creates users | `integration_tests/test_auth.py`, CSRF tests in `test_membership_access.py`, `tests/test_production_config.py` |
 | Insider misuse | Role matrix; separation of duties (reviewer releases, owner approves deletion); append-only audit | `tests/test_permissions.py`; release and deletion tests |
 | Lost server or power | Encrypted signed backups; restore drill; crash test; fail-closed stop | `apps/ops/drill.py` results in PROGRESS |
 
@@ -52,14 +54,18 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 
 | ID | Severity | Issue | Status / owner |
 |---|---|---|---|
-| S-1 | High | `python:3.12` base image: CVE-2025-13836 | **Fixed 2026-12-04**: images moved to `python:3.13.18-alpine` (digest-pinned), owner decision |
+| S-1 | High | `python:3.12` base image: CVE-2025-13836 | **Fixed 2026-12-04**: images moved to `python:3.13.18-alpine` (digest-pinned), owner decision; grype on the new API image shows no High or Critical |
 | S-2 | High (accepted) | pgvector image: Go standard-library CVEs in `gosu`, which is present but never executed (the database runs as `user: postgres`) | **Accepted by the owner 2026-12-04**; recheck each release |
 | S-3 | **High** | No human independent security review yet | **Open. Blocks pilot and client data.** Owner will arrange it once the whole app is ready |
 | S-4 | Medium | Web container can reach the internet through its published network | Open; the real reverse proxy as only ingress (M7-04/05) |
 | S-5 | Medium | Database connections do not require TLS (`sslmode`) | Open; M7-05 |
 | S-6 | Medium | Licenses LGPL, MPL and CC-BY need confirmation | Open; owner or legal |
 | S-7 | Low | Operator provisioning grants are not in the audit chain (documented; the spec file is the record) | Accepted for pilot |
-| S-8 | Low | Seven tables have RLS enabled but not forced (`memberships`, `audit_chain_heads`, `finding_revisions`, `workers`, `job_outbox`, `task_leases`, `lifecycle_events`) | To confirm: definer access by design? |
+| S-8 | Low | Seven tables have RLS enabled but not forced (`memberships`, `audit_chain_heads`, `finding_revisions`, `workers`, `job_outbox`, `task_leases`, `lifecycle_events`) | Open: decide at H-15. Only the owner role, used by migrations, definer functions and the operator, is exempt; application roles are still bound. |
+| S-11 | Medium | A retention purge locks every engagement table, for all tenants, until it commits | Accepted: maintenance-window operation with a 10 s lock timeout (`retention.md`, runbooks) |
+| S-12 | Medium | Known redaction misses: a value after `user:pw` followed by another word; bearer tokens made only of lowercase letters | Open: the preview withholds flagged text, but the redacted copy can keep such values; extend the redactor rules |
+| S-13 | Low | The monitor checks that `manifest.sig` exists, not that it verifies | Open: run `verify --signer` in the monitor once the signer key's location is fixed |
+| S-14 | Low | Downgrading 0060 would drop legal holds | Fixed: the downgrade refuses while any hold or pending request exists (tested) |
 | S-9 | Low | Engagements never become `active` (no activation step); work is gated by status not stopped or closed | Functional; open |
 | S-10 | Info | Nessus and Greenbone adapters checked against synthetic fixtures only | Before relying on them: real sanitized exports |
 

@@ -1,0 +1,11 @@
+# Test only (scripts/deploy-home.sh with PN_HOME_TEST=1): publishes an HTTPS site for
+# the public name on this machine's loopback so a browser test can sign in as a
+# device would through Tailscale. Never used on the owner's server. Use a test name
+# that is not *.ts.net (Caddy hands those to the Tailscale daemon).
+services:
+  caddy:
+    ports:
+      - "127.0.0.1:443:443"
+    volumes:
+      - ./infra/home/Caddyfile:/etc/caddy/Caddyfile.main:ro
+      - ./infra/home/Caddyfile.test:/etc/caddy/Caddyfile:ro

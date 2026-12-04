@@ -46,6 +46,7 @@ from packages.storage.objects import ObjectStore, artifact_store_from_environmen
 from packages.storage.parse_jobs import spool_runner
 
 log = logging.getLogger("pn.api")
+RETRYABLE_SQLSTATES = frozenset({"40001", "40P01"})
 DEFAULT_MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
 
 
@@ -87,6 +88,15 @@ def create_app(
         """H-01: the database is the source of truth. Without it nothing is decided
         (fail closed); say so plainly instead of a bare 500. A serialization failure
         handled by an endpoint never reaches here."""
+        state = getattr(getattr(error, "orig", None), "sqlstate", None)
+        if state in RETRYABLE_SQLSTATES:
+            # Serialization failure or deadlock: the database is fine, try again.
+            log.info("database.conflict", extra={"sqlstate": state})
+            return JSONResponse(
+                {"detail": "concurrent change; try again", "code": "retry"},
+                status_code=409,
+                headers={**PRIVATE_HEADERS, "Retry-After": "1"},
+            )
         log.warning("database.unavailable", extra={"error_type": type(error).__name__})
         return JSONResponse(
             {"detail": "database unavailable", "code": "database_unavailable"},
@@ -101,7 +111,11 @@ def create_app(
     @app.get("/health/ready")
     def readiness() -> JSONResponse:
         """Ready only when the database answers (no data is read)."""
-        engines = [e for e in (tenant_engine,) if e is not None]
+        engines = [
+            e
+            for e in (tenant_engine, auth_store.engine if auth_store else None)
+            if e is not None
+        ]
         try:
             for engine in engines:
                 with engine.connect() as connection:

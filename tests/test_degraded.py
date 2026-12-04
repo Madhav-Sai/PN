@@ -50,3 +50,25 @@ def test_readiness_reports_the_database_while_liveness_stays_up():
     ready = client.get("/health/ready")
     assert ready.status_code == 503
     assert ready.json() == {"status": "unavailable", "database": "unreachable"}
+
+
+def test_a_serialization_conflict_is_a_retry_not_an_outage():
+    """Review H-01: 40001/40P01 also raise OperationalError; they mean "try again"."""
+    from fastapi import FastAPI
+    from sqlalchemy.exc import OperationalError
+
+    import apps.api.main as main
+
+    app = unreachable_app()
+
+    class Conflict(Exception):
+        sqlstate = "40001"
+
+    @app.get("/conflict")
+    def conflict() -> None:
+        raise OperationalError("SELECT 1", {}, Conflict())
+
+    response = TestClient(app, raise_server_exceptions=False).get("/conflict")
+    assert response.status_code == 409
+    assert response.json()["code"] == "retry"
+    assert isinstance(app, FastAPI) and "40P01" in main.RETRYABLE_SQLSTATES

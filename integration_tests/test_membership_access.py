@@ -13100,3 +13100,56 @@ def test_h04_a_step_that_changes_nothing_stops_the_run_for_review(
     # Resuming the same run does not spin either: it stops again at once.
     again = coordinate_run(organizations, engagement, run)
     assert again["stop_reason"] == "repeated_state"
+
+
+def test_h02_each_reconcile_guard_holds_on_its_own(organizations, workers):
+    """Review H-02: the queued-state and live-lease guards each cover the other in
+    normal flows. Force the states apart (superuser, test only) so each is shown to
+    hold by itself."""
+    from packages.database.outbox import claim_jobs
+
+    engagement = plain_engagement(organizations, "h02-guards")
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="h02g",
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "h02g")
+    alpha = workers["alpha"]
+    with alpha.begin() as connection:
+        claim_jobs(connection, 100)
+        lease = leases.acquire(connection, task, ttl=60)
+    assert lease is not None
+
+    def force(sql):
+        with organizations.admin.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            connection.execute(text(sql), {"t": task})
+
+    def reconcile():
+        with alpha.begin() as connection:
+            return leases.reconcile_outbox(connection, 300)
+
+    # Live lease, but the task looks queued at its current version: lease guard alone.
+    force(
+        "UPDATE sentinel.tasks SET state = 'queued', version = version - 1 "
+        "WHERE id = :t"
+    )
+    force(
+        "UPDATE sentinel.job_outbox SET dispatched_at = now() - interval '10 minutes' "
+        "WHERE task_id = :t"
+    )
+    assert reconcile() == 0
+    # No live lease, the intent current, but the task is not queued: state guard alone.
+    force(
+        "UPDATE sentinel.task_leases SET released_at = now(), outcome = 'expired' "
+        "WHERE task_id = :t"
+    )
+    force("UPDATE sentinel.tasks SET state = 'blocked' WHERE id = :t")
+    assert reconcile() == 0
+    # Control: queued, current, no lease, old dispatch: re-offered.
+    force("UPDATE sentinel.tasks SET state = 'queued' WHERE id = :t")
+    assert reconcile() == 1

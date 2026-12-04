@@ -600,6 +600,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Dropping these tables would silently lift legal holds and forget approved
+    # deletions. Refuse while any exist; restore or fix forward instead.
+    op.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM sentinel.legal_holds WHERE released_at IS NULL)
+               OR EXISTS (SELECT 1 FROM sentinel.deletion_requests
+                          WHERE executed_at IS NULL
+                            AND (decision IS NULL OR decision = 'approved')) THEN
+                RAISE EXCEPTION 'downgrade refused: active legal holds or pending '
+                    'deletion requests would be lost (docs/operations/runbooks.md)';
+            END IF;
+        END $$;
+    """)
     for name, args in (
         ("mark_object_purged", "uuid, text"),
         ("purge_engagement", "uuid, interval"),

@@ -471,30 +471,26 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: M7-06
   - Acceptance: Restored hashes, records and stop flags match.
 
-- [ ] **M7-08 — Add structured logs, metrics and alerting**
+- [x] **M7-08 — Add structured logs, metrics and alerting**
   - Dependency: M7-07
   - Acceptance: No raw secret fields; stuck job and backup alerts tested.
-  - Status: Verified, awaiting review
 
-- [ ] **M7-09 — Implement retention/deletion jobs**
+- [x] **M7-09 — Implement retention/deletion jobs**
   - Dependency: M7-08
   - Acceptance: Derived data and embeddings removed with policy approval.
-  - Status: Verified, awaiting review
 
 - [ ] **M7-10 — Run security regression and independent review**
   - Dependency: M7-09
   - Acceptance: Critical/high issues tracked and block release.
   - Status: Verified, awaiting review
 
-- [ ] **M7-11 — Benchmark 250-asset fixture and concurrency**
+- [x] **M7-11 — Benchmark 250-asset fixture and concurrency**
   - Dependency: M7-10
   - Acceptance: Measured latency, memory, queue and model throughput documented.
-  - Status: Verified, awaiting review
 
-- [ ] **M7-12 — Document operational and rollback runbooks**
+- [x] **M7-12 — Document operational and rollback runbooks**
   - Dependency: M7-11
   - Acceptance: Staging upgrade and rollback drill recorded.
-  - Status: Verified, awaiting review
 
 - [ ] **M7-13 — Create versioned MVP release and G7 checklist**
   - Dependency: M7-12
@@ -611,15 +607,13 @@ CSV is canonical. Update both via generation; record actual test evidence before
 
 ## H
 
-- [ ] **H-01 — Define degraded modes and dependency inventory**
+- [x] **H-01 — Define degraded modes and dependency inventory**
   - Dependency: M7-13
   - Acceptance: Offline demo works with AI and queue unavailable
-  - Status: Verified, awaiting review
 
-- [ ] **H-02 — Add durable lease fencing and outbox reconciliation**
+- [x] **H-02 — Add durable lease fencing and outbox reconciliation**
   - Dependency: H-01
   - Acceptance: Crash and stale worker tests pass
-  - Status: Verified, awaiting review
 
 - [ ] **H-03 — Enforce model output and citation validation**
   - Dependency: H-02

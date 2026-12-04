@@ -179,3 +179,18 @@ def test_an_unexpected_error_does_not_leave_the_circuit_half_open():
     clock.now = 200
     router.local = MockProvider()
     assert router.run(request()).mode.value == "model"
+
+
+def test_only_one_trial_request_while_half_open():
+    """Review H-01: while the single trial is outstanding, others stay rule-only."""
+    from packages.ai.router import CircuitBreaker
+
+    clock = _Clock()
+    breaker = CircuitBreaker(threshold=1, cooldown=60, clock=clock)
+    breaker.record(False)
+    assert breaker.open and not breaker.allow()
+    clock.now = 61
+    assert breaker.allow()  # The trial.
+    assert not breaker.allow()  # Anyone else while it runs.
+    breaker.record(True)
+    assert breaker.allow() and not breaker.open

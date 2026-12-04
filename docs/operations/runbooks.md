@@ -68,7 +68,7 @@ Choose the path:
 |---|---|
 | 0060_retention | Retention policy, **legal holds**, deletion requests, tombstones, purge file list, `closed_at` |
 
-**Never downgrade past 0060 while a legal hold or an unexecuted deletion request exists.** The hold would vanish. Use path B, or fix forward instead.
+**The 0060 downgrade refuses to run while any legal hold or unexecuted deletion request exists,** because the hold would vanish. Use path B, or fix forward instead.
 
 **B. Restore, when the schema change cannot be undone safely, or data is damaged.**
 - Restore the pre-upgrade backup into a fresh stack (`backup-restore.md`, "Restore by hand"), then start the previous release.

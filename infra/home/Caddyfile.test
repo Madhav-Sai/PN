@@ -1,0 +1,8 @@
+# Test only (PN_HOME_TEST=1): everything in the real Caddyfile, plus the public name
+# over HTTPS from Caddy's CA, so a local browser test can sign in like a device.
+import /etc/caddy/Caddyfile.main
+
+https://{$PN_DOMAIN} {
+	tls internal
+	import routes
+}
