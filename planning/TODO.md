@@ -673,6 +673,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-14 — Review dependency licenses and SBOM**
   - Dependency: H-13
   - Acceptance: Inventory and unresolved license risks documented
+  - Status: Verified, awaiting review
 
 - [ ] **H-15 — Conduct independent security and release review**
   - Dependency: H-14

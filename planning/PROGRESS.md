@@ -3236,3 +3236,19 @@ Recorded in `docs/operations/backup-restore.md`.
   - Both states pass the accessibility audit.
 
 **Commands:** `scripts/check-web-ui.sh`: 11 PASS.
+
+## 2026-12-04 — H-14 Licenses and SBOM (Verified, awaiting review)
+**The license inventory is now generated:** `scripts/license-inventory.py` builds it from both SBOMs, 111 components.
+- Python licenses come from package metadata, npm licenses from the lockfile, and PyPI metadata covers `tzdata` and `httpx2-jsfetch`, which are not installed on Linux.
+- `check-supply-chain.sh` now fails if the inventory is stale, or if a copyleft, attribution-required or unknown license is not in the reviewed table.
+
+**New finding:** the Windows and wasm builds of sharp also bundle LGPL libvips. They are added to the reviewed LGPL row.
+
+**Still open for the owner or legal:**
+- LGPL: psycopg and sharp/libvips;
+- MPL: certifi and orjson;
+- CC-BY: caniuse-lite.
+
+**Also:** the S-1 line in `DEPENDENCIES.md` now says fixed.
+
+**Commands:** `scripts/check-supply-chain.sh`: PASS (SBOMs match, inventory current, pip-audit 0, npm audit 0).

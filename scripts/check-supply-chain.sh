@@ -25,6 +25,8 @@ for name in ("python", "web"):
 print("PASS: SBOMs match the lockfiles")
 PY
 
+uv run --locked python scripts/license-inventory.py --check
+
 uv export --locked --no-dev --format requirements-txt --no-emit-project --no-hashes >"$tmp/requirements.txt" 2>/dev/null
 uvx --from pip-audit==2.7.3 pip-audit -r "$tmp/requirements.txt" --no-deps --disable-pip --progress-spinner off
 (cd apps/web && npm audit --omit=dev --audit-level=low)
