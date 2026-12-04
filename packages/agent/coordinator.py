@@ -19,6 +19,8 @@ references the checkpoint may hold) and `job_limit` (the database's per-run task
 (`token_limit`).
 """
 
+import hashlib
+import json
 import os
 import time
 from collections.abc import Callable, Hashable
@@ -29,7 +31,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, StateGraph
 from langgraph.types import Command, interrupt
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
@@ -58,7 +60,9 @@ from packages.domain.runs import RunState, TaskState
 
 MAX_STEPS = 25
 MAX_DURATION = 15 * 60  # seconds of the run's own work
-LIMITS = frozenset({"step_limit", "time_limit", "task_limit", "job_limit"})
+LIMITS = frozenset(
+    {"step_limit", "time_limit", "task_limit", "job_limit", "repeated_state"}
+)
 BATCH = 50
 TRACING = (
     "LANGSMITH_TRACING",
@@ -76,6 +80,20 @@ def refuse_external_tracing() -> None:
     for name in TRACING:
         if os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no"):
             raise TracingEnabled(f"{name} must be unset or false")
+
+
+def fingerprint(state: GraphState) -> str:
+    """Digest of what a step can change: phase, tasks, approvals and the admission
+    backlog. Counters and the deadline are left out: they move on every step."""
+    body = json.dumps(
+        [
+            state.get("phase"),
+            sorted(state.get("task_ids", [])),
+            sorted(state.get("awaiting", [])),
+            state.get("pending", 0),
+        ]
+    )
+    return hashlib.sha256(body.encode()).hexdigest()
 
 
 def thread_id(org_id: UUID, run_id: UUID) -> str:
@@ -136,6 +154,13 @@ def build(
             result = checked({**state, **changes, "steps": steps})
             if result.get("stop_reason") in LIMITS:
                 return stop(result, str(result["stop_reason"]))
+            if counted and not result.get("stop_reason"):
+                # H-04: a step that leaves the run exactly as the previous one did
+                # made no progress and would repeat until a limit. Stop it for review.
+                mark = fingerprint(result)
+                if mark == state.get("fingerprint"):
+                    return stop(result, "repeated_state")
+                result = checked({**result, "fingerprint": mark})
             return result
 
         return run
@@ -239,8 +264,11 @@ def build(
                     connection, org_id=org, actor=actor, role=member.role, task_id=task
                 )
             waiting = awaiting(connection, run)
+            pending = connection.scalar(
+                select(func.count()).where(Task.run_id == run, Task.state == "proposed")
+            )
         if len(proposed) > BATCH:
-            return {"awaiting": waiting}
+            return {"awaiting": waiting, "pending": int(pending or 0)}
         if waiting:
             return {"awaiting": waiting, "phase": "awaiting_approval"}
         return {"awaiting": [], "phase": "admitted", "stop_reason": "admitted"}

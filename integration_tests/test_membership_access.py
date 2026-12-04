@@ -13071,3 +13071,32 @@ def test_h02_worker_maintenance_recovers_expired_leases_and_lost_dispatch(
         )
     expired, reoffered = maintain(workers["beta"])
     assert reoffered >= 1 and expired >= 0
+
+
+# --- H-04 loop detection ----------------------------------------------------------
+
+
+def test_h04_a_step_that_changes_nothing_stops_the_run_for_review(
+    upload_client, organizations, artifact_store, monkeypatch
+):
+    """Admission that makes no progress (here: a policy check that leaves every task
+    proposed) used to repeat until the step limit; now the second identical step
+    stops the run with an audited reason a person can act on."""
+    engagement, plain = checks_engagement(upload_client, organizations, "h04-loop")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    monkeypatch.setattr("packages.agent.coordinator.BATCH", 1)
+    monkeypatch.setattr(coordinator_module, "check_task_policy", lambda *a, **k: None)
+    run = new_run(organizations, engagement)
+    stopped = coordinate_run(organizations, engagement, run)
+    assert stopped["stop_reason"] == "repeated_state", stopped
+    assert stopped["steps"] < coordinator_module.MAX_STEPS
+    assert stopped["pending"] == len(stopped["task_ids"]) >= 2
+    reasons = [
+        e["reason"]
+        for e in audit_page(upload_client, organizations)
+        if e["action"] == "run.limit_reached"
+    ]
+    assert "repeated_state" in reasons
+    # Resuming the same run does not spin either: it stops again at once.
+    again = coordinate_run(organizations, engagement, run)
+    assert again["stop_reason"] == "repeated_state"

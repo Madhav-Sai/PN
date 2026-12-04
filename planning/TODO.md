@@ -629,6 +629,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-04 — Add loop detection and bounded retries**
   - Dependency: H-03
   - Acceptance: Repeated state stops without further work
+  - Status: Verified, awaiting review
 
 - [ ] **H-05 — Test stop and revocation concurrency**
   - Dependency: H-04

@@ -3067,3 +3067,14 @@ The DEVIL folder `C:\pn-sentinel` appears in Remote Control but is refused to th
 - An outage gives no draft and no retry.
 
 No product change was needed: the existing checks held in every case. 18 tests pass.
+
+## 2026-12-04 — H-04 Loop detection (Verified, awaiting review)
+**Already in place:** bounded retries (attempt limit, back-off, dead-letter) and step, time, task, job and token limits.
+
+**New:** the coordinator fingerprints the outcome of each counted step: phase, task references, approvals and the admission backlog. A step whose outcome is identical to the previous one stops the run with the audited reason `repeated_state`, instead of spinning until the step limit. Resuming the run stops again at once.
+
+**Tests:** with a policy check that leaves every task stuck, the new test passes, as do all existing coordinator tests.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 1013 passed.
+- `scripts/check-db.sh -q`: 216 passed.

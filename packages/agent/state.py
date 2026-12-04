@@ -34,6 +34,10 @@ class GraphState(TypedDict, total=False):
     deadline: int
     phase: str
     stop_reason: str | None
+    # H-04: tasks still waiting for admission, and a digest of the last step's
+    # outcome, so a step that changes nothing is recognised as a loop.
+    pending: int
+    fingerprint: str
 
 
 class CheckedState(BaseModel):
@@ -54,6 +58,8 @@ class CheckedState(BaseModel):
     deadline: Annotated[int, Field(ge=0)] = 0
     phase: Code = "load"
     stop_reason: Code | None = None
+    pending: Annotated[int, Field(ge=0, le=MAX_TASK_REFS)] = 0
+    fingerprint: Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{64})?$")] = ""
 
 
 def checked(state: Mapping[str, Any]) -> GraphState:
