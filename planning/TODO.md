@@ -633,6 +633,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-06 — Add atomic model budget reservations**
   - Dependency: H-05
   - Acceptance: Concurrent requests cannot exceed configured cap
+  - Status: Verified, awaiting review
 
 - [ ] **H-07 — Test parser resource limits and disk failure**
   - Dependency: H-06

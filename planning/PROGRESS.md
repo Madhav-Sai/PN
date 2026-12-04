@@ -3131,3 +3131,12 @@ M7-08, M7-09, M7-11, M7-12, H-01 and H-02 are now **Done**.
 **Commands:**
 - `scripts/check.sh`: exit 0, 1015 passed.
 - `scripts/check-db.sh -q`: 218 passed.
+
+## 2026-12-04 — H-06 Atomic budget reservations (Verified, awaiting review; evidence only)
+**Evidence:**
+- `sentinel.reserve_budget` is atomic: 20 concurrent reservations against a cap of 10 give exactly 10 accepted and 10 `budget_exhausted`. Settlement, expiry and tamper protection are tested.
+- Each run has its own token cap.
+
+**No code change:** no paid provider exists. Cloud is disabled in code, and the local model costs nothing, so no request path spends budget yet.
+
+**Recorded on M8-14 as a precondition:** every paid model call must reserve before the request and settle after it, failing closed to rule-only.
