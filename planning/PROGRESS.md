@@ -2971,3 +2971,22 @@ The temporary worktree, rollback images and keys were removed afterwards.
 The known limitations are published.
 
 **Milestone gate:** stop here for the independent G7 review, as the rules require. The review of the M7-08/09 fixes and of M7-10..13 was requested together.
+
+## 2026-12-04 — H-01 Degraded modes and dependency inventory (Verified, awaiting review)
+Started while the G7 review is pending, on the owner's instruction "Work on other thing currently iam sleeping".
+
+**Inventory:** `docs/operations/degraded-modes.md` lists each runtime dependency with its failure behaviour, the signal it gives, and the test that covers it.
+
+**New behaviour:**
+- **Model circuit breaker.** After three consecutive provider failures, rule-only answers come at once for 60 s, then a single trial request decides whether to close the circuit. An unexpected error cannot leave it stuck half-open.
+- **Database down.** A lost connection, an interface error or a pool timeout gives `503 database_unavailable` with `Retry-After` and no internal detail. The system fails closed.
+- **`/health/ready`** checks the database; `/health/live` stays process-only.
+
+**Offline demo:** an integration test with a configured but dead model and no worker.
+- The full G6 review path works, now shared as `review_path()`, along with a manual note and the report export.
+- The narrative endpoint answers 409 `model_unavailable` five times while the model is called exactly three times.
+- The AI status shows `rule_only`, and queued tasks wait visibly.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 995 passed.
+- `scripts/check-db.sh -q`: 213 passed.

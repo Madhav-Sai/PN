@@ -112,3 +112,70 @@ def test_no_providers_means_rule_only_and_slots_are_typed():
         ModelRouter(SpyCloud())
     with pytest.raises(ValueError):
         ModelRouter(None, MockProvider())
+
+
+# --- H-01 circuit breaker ----------------------------------------------------------
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _failing_router(clock):
+    from packages.ai.contracts import ProviderError
+    from packages.ai.mock import MockProvider
+    from packages.ai.router import CircuitBreaker, ModelRouter
+
+    provider = MockProvider([ProviderError("down")] * 20)
+    breaker = CircuitBreaker(threshold=3, cooldown=60, clock=clock)
+    return provider, ModelRouter(provider, breaker=breaker)
+
+
+def test_a_failing_model_opens_the_circuit_and_stops_being_called():
+    clock = _Clock()
+    provider, router = _failing_router(clock)
+    reasons = [router.run(request()).reason for _ in range(6)]
+    assert reasons == ["mock_unavailable"] * 3 + ["mock_circuit_open"] * 3
+    assert len(provider.requests) == 3  # No calls while open.
+    assert router.breaker.open
+
+
+def test_after_cooldown_one_trial_request_decides():
+    from packages.ai.mock import MockProvider
+
+    clock = _Clock()
+    provider, router = _failing_router(clock)
+    for _ in range(3):
+        router.run(request())
+    clock.now = 61
+    assert router.run(request()).reason == "mock_unavailable"  # Trial failed.
+    assert router.run(request()).reason == "mock_circuit_open"  # Reopened.
+    assert len(provider.requests) == 4
+    # The provider recovers: the next trial closes the circuit.
+    router.local = MockProvider()
+    clock.now = 200
+    assert router.run(request()).mode.value == "model"
+    assert not router.breaker.open
+    assert router.run(request()).mode.value == "model"
+
+
+def test_an_unexpected_error_does_not_leave_the_circuit_half_open():
+    from packages.ai.mock import MockProvider
+
+    clock = _Clock()
+    _, router = _failing_router(clock)
+    for _ in range(3):
+        router.run(request())
+    clock.now = 61
+    router.local = MockProvider([RuntimeError("bug")])
+    try:
+        router.run(request())
+    except RuntimeError:
+        pass
+    clock.now = 200
+    router.local = MockProvider()
+    assert router.run(request()).mode.value == "model"

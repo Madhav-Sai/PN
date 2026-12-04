@@ -7449,8 +7449,14 @@ def test_g6_import_to_reviewed_report_and_retest(
     upload_client, organizations, artifact_store
 ):
     """The whole review path on synthetic evidence, through the API only."""
+    review_path(upload_client, organizations, "g6")
+
+
+def review_path(upload_client, organizations, key):
+    """Import, finding, score, review, snapshot, QA, release, retest. Returns the
+    engagement, the lead's headers and the snapshot."""
     engagement, plain, asset_id, service_id, observation = finding_setup(
-        upload_client, organizations, "g6", reference="SOW-G6-0001"
+        upload_client, organizations, key, reference=f"SOW-{key.upper()}-0001"
     )
     finding = upload_client.post(
         f"/v1/engagements/{engagement}/findings",
@@ -7535,6 +7541,66 @@ def test_g6_import_to_reviewed_report_and_retest(
         f"/v1/report-snapshots/{snapshot['id']}", headers=plain
     ).json()
     assert stored["content_sha256"] == snapshot["content_sha256"]
+    return engagement, plain, snapshot
+
+
+# --- H-01 degraded modes: no model, no queue ---------------------------------------
+
+
+def test_h01_offline_review_path_works_with_the_model_down_and_no_worker(
+    organizations, artifact_store
+):
+    """The model is configured but unreachable and no worker drains the queue: the
+    whole evidence-to-released-report path still works, model features say so
+    plainly, and the circuit breaker stops calling the dead model."""
+    from packages.ai.contracts import ProviderError
+
+    dead = MockProvider([ProviderError("connection refused")] * 50)
+    with make_client(
+        organizations, artifact_store, sandbox_runner, 4096, model_provider=dead
+    ) as client:
+        engagement, plain, snapshot = review_path(client, organizations, "h01")
+        # Queued work nobody runs: it waits, visible, and blocks nothing above.
+        with as_member(organizations, "lead") as (connection, _):
+            run = create_run(
+                connection,
+                org_id=organizations.org,
+                engagement_id=engagement,
+                actor=organizations.people["lead"],
+                purpose="offline",
+            )
+            queued_task(connection, organizations, engagement, run, "offline-a")
+        with organizations.admin.connect() as connection:
+            waiting = connection.execute(
+                text(
+                    "SELECT count(*) FROM sentinel.tasks "
+                    "WHERE engagement_id = :e AND state = 'queued'"
+                ),
+                {"e": engagement},
+            ).scalar_one()
+        assert waiting == 1
+        # Model features degrade with a clear reason, never a server error.
+        route = f"/v1/report-snapshots/{snapshot['id']}/narratives"
+        answers = [client.post(route, headers=plain) for _ in range(5)]
+        assert {a.status_code for a in answers} == {409}, [a.text for a in answers]
+        assert all("model_unavailable" in a.text for a in answers)
+        # After three failures the circuit is open: the dead model is not called.
+        assert len(dead.requests) == 3
+        status = client.get("/v1/ai/status", headers=plain).json()
+        assert status["mode"] == "rule_only"
+        # Manual work continues: a note and the report export still work.
+        assert (
+            client.post(
+                f"/v1/engagements/{engagement}/notes",
+                json={"text": "Manual observation while offline"},
+                headers=plain,
+            ).status_code
+            == 201
+        )
+        report = client.get(
+            f"/v1/report-snapshots/{snapshot['id']}/exports/report.md", headers=plain
+        )
+        assert report.status_code == 200
 
 
 # --- M4-09 curated knowledge documents -----------------------------------------------

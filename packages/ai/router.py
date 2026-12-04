@@ -5,6 +5,9 @@ request: cloud use needs an enabled cloud provider, approval for this request an
 non-restricted data, and is only considered when no local provider is configured.
 """
 
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -39,6 +42,54 @@ class Routed:
         return self.mode is Mode.RULE_ONLY
 
 
+class CircuitBreaker:
+    """Stop calling a provider that keeps failing (H-01).
+
+    After `threshold` consecutive failures the circuit opens: requests get rule-only
+    at once instead of each waiting out the provider's timeout. After `cooldown`
+    seconds one trial request goes through; success closes the circuit, failure
+    reopens it for another cooldown.
+    """
+
+    def __init__(
+        self,
+        threshold: int = 3,
+        cooldown: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.threshold = threshold
+        self.cooldown = cooldown
+        self.clock = clock
+        self.failures = 0
+        self.opened_at: float | None = None
+        self.trial = False
+        self.lock = threading.Lock()
+
+    def allow(self) -> bool:
+        with self.lock:
+            if self.opened_at is None:
+                return True
+            if self.trial or self.clock() - self.opened_at < self.cooldown:
+                return False
+            self.trial = True  # Half-open: exactly one request tries the provider.
+            return True
+
+    def record(self, ok: bool) -> None:
+        with self.lock:
+            self.trial = False
+            if ok:
+                self.failures, self.opened_at = 0, None
+                return
+            self.failures += 1
+            if self.opened_at is not None or self.failures >= self.threshold:
+                self.opened_at = self.clock()
+
+    @property
+    def open(self) -> bool:
+        with self.lock:
+            return self.opened_at is not None
+
+
 class ModelRouter:
     def __init__(
         self,
@@ -46,6 +97,7 @@ class ModelRouter:
         cloud: Provider | None = None,
         *,
         cloud_enabled: bool = False,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         if local is not None and not local.local:
             raise ValueError("the local slot needs a local provider")
@@ -54,6 +106,7 @@ class ModelRouter:
         self.local = local
         self.cloud = cloud
         self.cloud_enabled = cloud_enabled and cloud is not None
+        self.breaker = breaker or CircuitBreaker()
 
     def run(
         self,
@@ -84,12 +137,21 @@ class ModelRouter:
             reason = "cloud_not_approved"
         return Routed(Mode.RULE_ONLY, reason)
 
-    @staticmethod
-    def _attempt(provider: Provider, request: ModelRequest) -> Routed:
+    def _attempt(self, provider: Provider, request: ModelRequest) -> Routed:
+        if not self.breaker.allow():
+            return Routed(
+                Mode.RULE_ONLY, f"{provider.name}_circuit_open", provider.name
+            )
         try:
             response = provider.complete(request)
         except ProviderError:
+            self.breaker.record(False)
             return Routed(Mode.RULE_ONLY, f"{provider.name}_unavailable", provider.name)
+        except BaseException:
+            self.breaker.record(False)  # Never leave a trial request outstanding.
+            raise
+        # A reachable provider that answered (even cut off) is not a failure.
+        self.breaker.record(True)
         if response.finish_reason is not FinishReason.STOP:
             return Routed(
                 Mode.RULE_ONLY,

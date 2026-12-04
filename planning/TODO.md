@@ -613,6 +613,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-01 — Define degraded modes and dependency inventory**
   - Dependency: M7-13
   - Acceptance: Offline demo works with AI and queue unavailable
+  - Status: Verified, awaiting review
 
 - [ ] **H-02 — Add durable lease fencing and outbox reconciliation**
   - Dependency: H-01

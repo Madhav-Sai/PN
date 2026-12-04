@@ -1,3 +1,4 @@
+import logging
 import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -5,7 +6,10 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from apps.api.ai import ai_router
 from apps.api.approvals import approvals_router
@@ -41,6 +45,7 @@ from packages.observability.logs import configure_logging
 from packages.storage.objects import ObjectStore, artifact_store_from_environment
 from packages.storage.parse_jobs import spool_runner
 
+log = logging.getLogger("pn.api")
 DEFAULT_MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
 
 
@@ -75,9 +80,37 @@ def create_app(
             headers=PRIVATE_HEADERS,
         )
 
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    @app.exception_handler(PoolTimeout)
+    async def database_unavailable(_: Request, error: Exception) -> JSONResponse:
+        """H-01: the database is the source of truth. Without it nothing is decided
+        (fail closed); say so plainly instead of a bare 500. A serialization failure
+        handled by an endpoint never reaches here."""
+        log.warning("database.unavailable", extra={"error_type": type(error).__name__})
+        return JSONResponse(
+            {"detail": "database unavailable", "code": "database_unavailable"},
+            status_code=503,
+            headers={**PRIVATE_HEADERS, "Retry-After": "5"},
+        )
+
     @app.get("/health/live")
     def liveness() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/health/ready")
+    def readiness() -> JSONResponse:
+        """Ready only when the database answers (no data is read)."""
+        engines = [e for e in (tenant_engine,) if e is not None]
+        try:
+            for engine in engines:
+                with engine.connect() as connection:
+                    connection.execute(text("SELECT 1"))
+        except (OperationalError, InterfaceError, PoolTimeout):
+            return JSONResponse(
+                {"status": "unavailable", "database": "unreachable"}, status_code=503
+            )
+        return JSONResponse({"status": "ok", "database": "ok" if engines else "none"})
 
     if (oidc is None) != (auth_store is None):
         raise ValueError(
