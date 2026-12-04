@@ -615,65 +615,55 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: H-01
   - Acceptance: Crash and stale worker tests pass
 
-- [ ] **H-03 — Enforce model output and citation validation**
+- [x] **H-03 — Enforce model output and citation validation**
   - Dependency: H-02
   - Acceptance: Malformed and unknown evidence fixtures rejected
-  - Status: Verified, awaiting review
 
-- [ ] **H-04 — Add loop detection and bounded retries**
+- [x] **H-04 — Add loop detection and bounded retries**
   - Dependency: H-03
   - Acceptance: Repeated state stops without further work
-  - Status: Verified, awaiting review
 
-- [ ] **H-05 — Test stop and revocation concurrency**
+- [x] **H-05 — Test stop and revocation concurrency**
   - Dependency: H-04
   - Acceptance: Queued stale approvals rejected
-  - Status: Verified, awaiting review
 
-- [ ] **H-06 — Add atomic model budget reservations**
+- [x] **H-06 — Add atomic model budget reservations**
   - Dependency: H-05
   - Acceptance: Concurrent requests cannot exceed configured cap
-  - Status: Verified, awaiting review
 
-- [ ] **H-07 — Test parser resource limits and disk failure**
+- [x] **H-07 — Test parser resource limits and disk failure**
   - Dependency: H-06
   - Acceptance: Quarantine and pause without partial evidence promotion
-  - Status: Verified, awaiting review
 
-- [ ] **H-08 — Implement export reconciliation**
+- [x] **H-08 — Implement export reconciliation**
   - Dependency: H-07
   - Acceptance: Mock remote commit timeout does not duplicate export
-  - Status: Verified, awaiting review
 
 - [ ] **H-09 — Test evidence revocation and report snapshots**
   - Dependency: H-08
   - Acceptance: Dependent drafts flagged; frozen snapshot preserved
-  - Status: Verified, awaiting review
+  - Status: In progress
 
 - [ ] **H-10 — Benchmark local models and offline fallback**
   - Dependency: H-09
   - Acceptance: Versioned hardware and model benchmark recorded
   - Status: Blocked: needs the owner's GPU machine (Acer Predator) at install time
 
-- [ ] **H-11 — Build locked holdout and recall metrics**
+- [x] **H-11 — Build locked holdout and recall metrics**
   - Dependency: H-10
   - Acceptance: Independent dataset and denominators recorded
-  - Status: Verified, awaiting review
 
-- [ ] **H-12 — Test backup restore and migration rollback**
+- [x] **H-12 — Test backup restore and migration rollback**
   - Dependency: H-11
   - Acceptance: Measured RPO/RTO and recovery evidence recorded
-  - Status: Verified, awaiting review
 
-- [ ] **H-13 — Review accessibility and degraded UI**
+- [x] **H-13 — Review accessibility and degraded UI**
   - Dependency: H-12
   - Acceptance: Keyboard and failure-state E2E pass
-  - Status: Verified, awaiting review
 
-- [ ] **H-14 — Review dependency licenses and SBOM**
+- [x] **H-14 — Review dependency licenses and SBOM**
   - Dependency: H-13
   - Acceptance: Inventory and unresolved license risks documented
-  - Status: Verified, awaiting review
 
 - [ ] **H-15 — Conduct independent security and release review**
   - Dependency: H-14
@@ -684,6 +674,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **P-01 — Engagement authorization and client acceptance**
   - Dependency: H-15
   - Acceptance: Require signed scope record, owner, expiry, permitted data handling and emergency contacts; expired or missing approval blocks release.
+  - Status: Verified, awaiting review
 
 - [ ] **P-02 — Evidence provenance and source trust**
   - Dependency: P-01

@@ -3252,3 +3252,20 @@ Recorded in `docs/operations/backup-restore.md`.
 **Also:** the S-1 line in `DEPENDENCIES.md` now says fixed.
 
 **Commands:** `scripts/check-supply-chain.sh`: PASS (SBOMs match, inventory current, pip-audit 0, npm audit 0).
+
+## 2026-12-04 — Review of H-03..H-14 and home-kit fixes (reviewer at 5f4cb9f)
+
+- Accepted: the home-kit fixes, H-03, H-04, H-05, H-06 (evidence only), H-07, H-08, H-11, H-12, H-13, H-14. Suites reproduced by the reviewer: check 1025, check-db 220, web-ui 11, supply-chain PASS. Three mutations (H-04, H-05, H-09 triggers) were detected.
+- **H-09: Changes requested (Major).** After revocation, preview, re-redaction, download grants and the download itself still worked, and observations/assets imported from revoked evidence stayed in the inventory. Minor: the refusal trigger does not lock the artifact row; task inputs and outbox payloads are not covered. Being fixed next.
+- Notes carried forward: H-07 disk threshold measures the artifact volume only (a single-disk proxy); H-08 the future SysReptor client must map httpx exceptions; H-11 the holdout's independence is nominal (same author), so a second author should review it and its hash should be held outside the repository before H-10; 0060's downgrade guard ignores executed deletion requests (tombstones would be dropped).
+
+## 2026-12-04 — P-01 Engagement authorization and client acceptance (Verified, awaiting review)
+
+- Scope input (`RulesOfEngagement`): new required `client_authorizer` and `authorization_signed_at` (aware, must be before `expires_at`), optional `authorization_document_sha256` (lower-case hex), and `ai_processing` (`none` or `local_only`, default `local_only`). Owner (lead), expiry and emergency contact were already required.
+- Snapshots freeze the four fields; `report.md` shows "Authorized by … (signed …)".
+- Release QA: blocker `authorization` when the snapshot has no signed record, or when the scope revision it rests on is no longer approved. Only leads can read scope revisions, so a reviewer's check could not see a revocation and released anyway (caught by the new integration test, which got 201). Migration 0064 adds `sentinel.snapshot_scope_status(uuid)`: status only, only to members of the snapshot's org in the current tenant; the API treats any status other than approved as withdrawn (fails closed).
+- `ai_processing: none` refuses narrative drafting with 409 `ai_not_permitted` before any model call (the only model entry point in the API).
+- Judgment: "expired approval" is read as a withdrawn authorization, not the end of the testing window; reports are normally released after the window closes.
+- Web: the wizard asks who signed, when, and which AI processing is allowed; the engagement page shows them.
+- Tests: `scripts/check.sh` 1033 passed; `scripts/check-db.sh -q` 222 passed (new: revoked authorization blocks a reviewer's release; no model call when AI is refused); `scripts/check-web-ui.sh` 11 PASS (wizard sends the new fields).
+- Next: H-09 fixes, then P-02.

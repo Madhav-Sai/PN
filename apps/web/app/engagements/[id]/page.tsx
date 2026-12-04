@@ -36,6 +36,13 @@ function RevisionRules({ revision }: { revision: ScopeRevision }) {
       <dd>{rules.exclusions?.join(", ") || "none"}</dd>
       <dt>Authorization reference</dt>
       <dd>{rules.authorization_reference}</dd>
+      <dt>Signed by</dt>
+      <dd>
+        {rules.client_authorizer ?? "not recorded"}
+        {rules.authorization_signed_at ? <>, <When value={rules.authorization_signed_at} /></> : null}
+      </dd>
+      <dt>AI processing</dt>
+      <dd>{rules.ai_processing === "none" ? "Not allowed" : "Local model only"}</dd>
       <dt>Window</dt>
       <dd>
         <When value={rules.starts_at} /> to <When value={rules.expires_at} />

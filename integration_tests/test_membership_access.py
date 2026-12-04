@@ -725,6 +725,8 @@ def test_scope_revisions_pin_rules_exclusions_expiry_and_approval_immutability(
     rules = {
         "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
         "emergency_contact": "Synthetic lead",
+        "client_authorizer": "Synthetic client CISO",
+        "authorization_signed_at": "2026-11-01T00:00:00Z",
         "starts_at": "2099-01-01T01:00:00+01:00",
         "expires_at": "2099-01-02T00:00:00Z",
         "targets": ["192.0.2.0/24", "Review.Example.Test."],
@@ -817,6 +819,8 @@ def scoped_engagement(client, headers, key, *, starts=None, expires=None):
         json={
             "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
             "emergency_contact": "Synthetic lead",
+            "client_authorizer": "Synthetic client CISO",
+            "authorization_signed_at": "2026-11-01T00:00:00Z",
             "starts_at": iso(window.get("starts", starts or now - timedelta(hours=1))),
             "expires_at": iso(
                 window.get("expires", expires or now + timedelta(days=1))
@@ -1812,6 +1816,8 @@ def test_g1_tenant_b_cannot_read_or_write_any_tenant_a_object(client, organizati
     rules = {
         "authorization_reference": "SYNTHETIC",
         "emergency_contact": "Attacker",
+        "client_authorizer": "Synthetic client CISO",
+        "authorization_signed_at": "2026-11-01T00:00:00Z",
         "starts_at": "2099-01-01T00:00:00Z",
         "expires_at": "2099-01-02T00:00:00Z",
         "targets": ["198.51.100.0/24"],
@@ -2959,7 +2965,13 @@ def test_services_and_relationships_are_tamper_resistant(
 
 
 def engagement_with_scope(
-    client, headers, key, targets, exclusions=(), reference="SYNTHETIC-FIXTURE-ONLY"
+    client,
+    headers,
+    key,
+    targets,
+    exclusions=(),
+    reference="SYNTHETIC-FIXTURE-ONLY",
+    ai_processing="local_only",
 ):
     created = client.post(
         "/v1/engagements",
@@ -2976,6 +2988,9 @@ def engagement_with_scope(
             json={
                 "authorization_reference": reference,
                 "emergency_contact": "Synthetic lead",
+                "client_authorizer": "Synthetic client CISO",
+                "authorization_signed_at": "2026-11-01T00:00:00Z",
+                "ai_processing": ai_processing,
                 "starts_at": iso(now - timedelta(hours=1)),
                 "expires_at": iso(now + timedelta(days=1)),
                 "targets": list(targets),
@@ -3779,6 +3794,8 @@ def test_r3_scope_status_follows_the_clock_at_read_time(
         json={
             "authorization_reference": "SYNTHETIC",
             "emergency_contact": "Synthetic lead",
+            "client_authorizer": "Synthetic client CISO",
+            "authorization_signed_at": "2026-11-01T00:00:00Z",
             "starts_at": iso(now - timedelta(minutes=1)),
             "expires_at": iso(now + timedelta(seconds=3)),
             "targets": ["192.0.2.0/28"],
@@ -6954,6 +6971,74 @@ def clean_snapshot(organizations, engagement, revision, title):
             )
         )
     return str(snapshot_id), text
+
+
+def test_a_revoked_authorization_blocks_release_of_an_earlier_snapshot(
+    upload_client, organizations, artifact_store
+):
+    """P-01: a snapshot taken under a scope that is later revoked cannot be released."""
+    engagement, _, headers = approved_scope(upload_client, organizations, "p01-revoke")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    snapshot, _ = clean_snapshot(organizations, engagement, 2, "Legacy TLS")
+    qa = upload_client.get(f"/v1/report-snapshots/{snapshot}/qa", headers=plain)
+    assert qa.status_code == 200 and qa.json()["passed"], qa.text
+    scope = upload_client.get(
+        f"/v1/engagements/{engagement}/authorization", headers=plain
+    ).json()["scope_revision_id"]
+    revoked = upload_client.post(
+        f"/v1/scope-revisions/{scope}/revocation", headers=headers
+    )
+    assert revoked.status_code == 200, revoked.text
+    qa = upload_client.get(f"/v1/report-snapshots/{snapshot}/qa", headers=plain).json()
+    assert [(b["check"], b["detail"]) for b in qa["blockers"]] == [
+        ("authorization", "authorization was revoked")
+    ]
+    with other_session(upload_client, organizations, "reviewer") as reviewer:
+        blocked = upload_client.post(
+            f"/v1/report-snapshots/{snapshot}/releases",
+            json={"reason": "Reviewed against the evidence and QA"},
+            headers=reviewer,
+        )
+    assert blocked.status_code == 409
+    assert {b["check"] for b in blocked.json()["detail"]["blockers"]} == {
+        "authorization"
+    }
+
+
+def test_no_model_sees_an_engagement_whose_client_refused_ai(
+    organizations, artifact_store
+):
+    """P-01: with ai_processing "none", narrative drafting is refused before any call."""
+    model = MockProvider()
+    with make_client(
+        organizations, artifact_store, sandbox_runner, 4096, model_provider=model
+    ) as client:
+        engagement, plain, asset_id, service_id, observation = finding_setup(
+            client, organizations, "p01-no-ai", ai_processing="none"
+        )
+        made = client.post(
+            f"/v1/engagements/{engagement}/findings",
+            json=draft_body(asset_id, service_id, observation),
+            headers=plain,
+        ).json()
+        decided = review(
+            client, organizations, made, "confirm", "Export reviewed", made["revision"]
+        )
+        assert decided.status_code == 200, decided.text
+        snapshot = client.post(
+            f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+        ).json()
+        content = client.get(
+            f"/v1/report-snapshots/{snapshot['id']}", headers=plain
+        ).json()["content"]
+        assert content["scope"]["ai_processing"] == "none"
+        assert content["scope"]["client_authorizer"] == "Synthetic client CISO"
+        refused = client.post(
+            f"/v1/report-snapshots/{snapshot['id']}/narratives", headers=plain
+        )
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["code"] == "ai_not_permitted"
+        assert model.requests == []
 
 
 def test_only_a_reviewer_releases_a_checked_snapshot_and_amendments_preserve_it(
@@ -10479,6 +10564,8 @@ def test_coordinator_resume_with_pending_approvals_stays_paused(
         json={
             "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
             "emergency_contact": "Synthetic lead",
+            "client_authorizer": "Synthetic client CISO",
+            "authorization_signed_at": "2026-11-01T00:00:00Z",
             "starts_at": iso(datetime.now(UTC) - timedelta(hours=1)),
             "expires_at": iso(datetime.now(UTC) + timedelta(days=1)),
             "targets": list(SCOPE_TARGETS),

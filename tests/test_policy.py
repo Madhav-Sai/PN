@@ -374,6 +374,8 @@ def test_scope_snapshot_round_trip_and_broad_ranges():
         {
             "authorization_reference": "SYNTHETIC",
             "emergency_contact": "Synthetic lead",
+            "client_authorizer": "Synthetic client CISO",
+            "authorization_signed_at": "2026-11-01T00:00:00Z",
             "starts_at": "2099-01-01T00:00:00Z",
             "expires_at": "2099-01-02T00:00:00Z",
             "targets": ["192.0.2.0/24", "10.0.0.0/8", "2001:db8::/32"],

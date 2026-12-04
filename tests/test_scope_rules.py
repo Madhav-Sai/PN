@@ -6,6 +6,8 @@ from packages.domain.scope import RulesOfEngagement
 VALID_RULES = {
     "authorization_reference": "SYNTHETIC-FIXTURE-ONLY",
     "emergency_contact": "Synthetic lead",
+    "client_authorizer": "Synthetic client CISO",
+    "authorization_signed_at": "2026-11-01T00:00:00Z",
     "starts_at": "2027-01-01T00:00:00Z",
     "expires_at": "2027-01-02T00:00:00Z",
     "targets": ["Review.Example.Test.", "192.0.2.0/24"],
@@ -50,3 +52,30 @@ def test_scope_digest_uses_canonical_identifiers_order_and_utc():
 def test_scope_rules_reject_invalid_input(change):
     with pytest.raises(ValidationError):
         RulesOfEngagement.model_validate({**VALID_RULES, **change})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"client_authorizer": " "},
+        {"authorization_signed_at": "2027-01-02T00:00:00Z"},
+        {"authorization_signed_at": "2026-11-01T00:00:00"},
+        {"authorization_document_sha256": "AB" * 32},
+        {"ai_processing": "cloud"},
+    ],
+)
+def test_the_signed_authorization_record_is_validated(change):
+    with pytest.raises(ValidationError):
+        RulesOfEngagement.model_validate({**VALID_RULES, **change})
+
+
+def test_the_signed_authorization_record_defaults_to_local_ai_only():
+    rules = RulesOfEngagement.model_validate(
+        {**VALID_RULES, "authorization_document_sha256": "ab" * 32}
+    )
+    assert rules.ai_processing == "local_only"
+    assert rules.authorization_signed_at.tzinfo is not None
+    missing = dict(VALID_RULES)
+    del missing["client_authorizer"]
+    with pytest.raises(ValidationError):
+        RulesOfEngagement.model_validate(missing)

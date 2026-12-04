@@ -83,6 +83,8 @@ def render_markdown(
         "",
         f"- Scope revision: {scope['revision']} (approved {md(scope['approved_at'])})",
         f"- Authorization reference: {md(scope['authorization_reference'])}",
+        f"- Authorized by: {md(scope.get('client_authorizer') or 'not recorded')}"
+        f" (signed {md(scope.get('authorization_signed_at') or 'not recorded')})",
         f"- Authorized window: {md(scope['starts_at'])} to {md(scope['expires_at'])}",
         f"- Targets: {', '.join(md(t) for t in scope['targets']) or 'none'}",
         f"- Exclusions: {', '.join(md(t) for t in scope['exclusions']) or 'none'}",

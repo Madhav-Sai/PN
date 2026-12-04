@@ -20,7 +20,7 @@ const LEAD_PERMISSIONS = ["read_organization", "create_engagement_draft", "read_
   "create_scope_draft", "read_scope_draft", "decide_scope", "read_findings", "read_checks"];
 
 const rules = (reference) => ({
-  authorization_reference: reference, emergency_contact: "Synthetic lead",
+  authorization_reference: reference, emergency_contact: "Synthetic lead", client_authorizer: "Synthetic client CISO", authorization_signed_at: "2026-11-01T00:00:00Z",
   starts_at: "2026-12-01T00:00:00Z", expires_at: "2027-01-01T00:00:00Z",
   targets: ["192.0.2.0/28"], exclusions: [], allowed_activities: ["evidence_import", "local_analysis"],
   classification: "confidential", retention_days: 90,
@@ -146,6 +146,8 @@ try {
   await page.getByLabel("Exclusions (one per line)").fill("192.0.2.11");
   await page.getByLabel("Authorization reference (contract or letter ID)").fill("SOW-2026-17");
   await page.getByLabel("Emergency contact").fill("Synthetic lead, +00 0000");
+  await page.getByLabel("Signed by (client name and role)").fill("Synthetic client CISO");
+  await page.getByLabel("AI processing the client allows").selectOption("none");
   await page.getByRole("button", { name: "Save scope draft" }).click();
   await page.getByRole("heading", { name: "Scope draft awaiting approval" }).waitFor();
   check(page.url().includes(`/engagements/${NEW}?org=${ORG}`), `wizard did not land on the engagement: ${page.url()}`);
@@ -157,6 +159,9 @@ try {
   check(JSON.stringify(saved?.body.targets) === JSON.stringify(["192.0.2.0/28", "2001:db8::20"]), "targets not split");
   check(saved?.body.exclusions?.[0] === "192.0.2.11", "exclusions not sent");
   check(/Z$/.test(saved?.body.starts_at ?? "") && /Z$/.test(saved?.body.expires_at ?? ""), "window not sent as UTC");
+  check(saved?.body.client_authorizer === "Synthetic client CISO", "signatory not sent");
+  check(/Z$/.test(saved?.body.authorization_signed_at ?? ""), "signing time not sent as UTC");
+  check(saved?.body.ai_processing === "none", "AI processing choice not sent");
   check(!posts.some((p) => p.path.endsWith("/approval")), "saving the draft approved it");
   check(await page.getByText("Nothing is authorized for this engagement.").isVisible(), "draft shown as authorized");
 

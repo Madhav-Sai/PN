@@ -146,11 +146,21 @@ def check_release(
     snapshot: dict[str, Any],
     narrative: dict[str, Any] | None = None,
     revoked: frozenset[str] = frozenset(),
+    scope_revoked: bool = False,
 ) -> QaResult:
     """`revoked`: artifact IDs revoked since the snapshot was taken (H-09). The
-    snapshot itself stays as it was; citing revoked evidence blocks its release."""
+    snapshot itself stays as it was; citing revoked evidence blocks its release.
+    `scope_revoked`: the authorization the snapshot rests on was revoked since
+    (P-01). A snapshot without a signed authorization record cannot be released."""
     blockers: list[Issue] = []
     warnings: list[Issue] = []
+    scope = content["scope"]
+    if not scope.get("client_authorizer") or not scope.get("authorization_signed_at"):
+        blockers.append(
+            Issue("authorization", "scope", "no signed authorization record")
+        )
+    if scope_revoked:
+        blockers.append(Issue("authorization", "scope", "authorization was revoked"))
     texts = {name: render(name, content, snapshot) for name in EXPORTS}
     if narrative is not None:
         texts["narrative"] = "\n\n".join(

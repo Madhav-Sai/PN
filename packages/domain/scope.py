@@ -42,10 +42,24 @@ class Classification(StrEnum):
     RESTRICTED = "restricted"
 
 
+class AiProcessing(StrEnum):
+    """What the client allows a model to do with their data (P-01)."""
+
+    NONE = "none"
+    LOCAL_ONLY = "local_only"
+
+
+type Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
 class RulesOfEngagement(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     authorization_reference: Text
+    # The signed record (P-01): who on the client side signed, and when.
+    client_authorizer: Text
+    authorization_signed_at: AwareDatetime
+    authorization_document_sha256: Sha256Hex | None = None
     emergency_contact: Text
     starts_at: AwareDatetime
     expires_at: AwareDatetime
@@ -55,6 +69,7 @@ class RulesOfEngagement(BaseModel):
     )
     allowed_activities: Annotated[list[Activity], Field(min_length=1, max_length=4)]
     classification: Classification = Classification.CONFIDENTIAL
+    ai_processing: AiProcessing = AiProcessing.LOCAL_ONLY
     retention_days: Annotated[int, Field(strict=True, ge=1, le=3650)]
 
     @field_validator("targets", "exclusions")
@@ -82,8 +97,11 @@ class RulesOfEngagement(BaseModel):
     def chronological_window(self) -> Self:
         self.starts_at = self.starts_at.astimezone(UTC)
         self.expires_at = self.expires_at.astimezone(UTC)
+        self.authorization_signed_at = self.authorization_signed_at.astimezone(UTC)
         if self.expires_at <= self.starts_at:
             raise ValueError("expiry must be later than the start time")
+        if self.authorization_signed_at >= self.expires_at:
+            raise ValueError("the authorization must be signed before the window ends")
         return self
 
     def snapshot(self) -> dict[str, object]:

@@ -97,6 +97,9 @@ export type ScopeRevision = {
   revision: number;
   rules: {
     authorization_reference?: string;
+    client_authorizer?: string;
+    authorization_signed_at?: string;
+    ai_processing?: "none" | "local_only";
     emergency_contact?: string;
     starts_at?: string;
     expires_at?: string;

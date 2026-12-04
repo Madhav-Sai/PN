@@ -41,6 +41,7 @@ from packages.database.report_snapshots import (
     create_snapshot,
     get_snapshot_record,
     list_snapshots,
+    scope_revoked,
     snapshot_content,
 )
 from packages.database.usage import record_usage
@@ -313,6 +314,16 @@ def reports_router(
         except SnapshotRefused as error:
             raise refused(error) from None
         content = json.loads(text)
+        if content["scope"].get("ai_processing") == "none":
+            # P-01: the client did not allow any model to see this engagement's data.
+            raise HTTPException(
+                409,
+                {
+                    "detail": "the client did not allow AI processing",
+                    "code": "ai_not_permitted",
+                },
+                headers=PRIVATE_HEADERS,
+            )
         if not content["findings"]:
             raise HTTPException(
                 409,
@@ -419,14 +430,17 @@ def reports_router(
                     ):
                         raise SnapshotRefused("narrative_unavailable")
                     draft = json.loads(narrative_content(connection, narrative))
-                revoked = revoked_among(connection, cited_artifacts(json.loads(text)))
+                content = json.loads(text)
+                revoked = revoked_among(connection, cited_artifacts(content))
+                withdrawn = scope_revoked(connection, snapshot_id)
         except SnapshotRefused as error:
             raise refused(error) from None
         result = check_release(
-            json.loads(text),
+            content,
             {"revision": record.revision, "content_sha256": digest},
             draft,
             revoked,
+            scope_revoked=withdrawn,
         )
         return QaOut(
             snapshot_id=snapshot_id,
@@ -466,11 +480,13 @@ def reports_router(
                     ):
                         raise ReleaseRefused("narrative_mismatch")
                     draft = json.loads(narrative_content(connection, body.narrative_id))
+                content = json.loads(text)
                 result = check_release(
-                    json.loads(text),
+                    content,
                     {"revision": record.revision, "content_sha256": digest},
                     draft,
-                    revoked_among(connection, cited_artifacts(json.loads(text))),
+                    revoked_among(connection, cited_artifacts(content)),
+                    scope_revoked=scope_revoked(connection, snapshot_id),
                 )
                 if not result.passed:
                     blocked = JSONResponse(

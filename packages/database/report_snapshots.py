@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
@@ -30,7 +30,7 @@ from packages.database.models import (
     ReportSnapshot,
     ScopeRevision,
 )
-from packages.domain.identity import OrganizationId, UserId
+from packages.domain.identity import OrganizationId, ScopeRevisionStatus, UserId
 from packages.domain.methodology import LoadedCatalog
 
 SCHEMA = "pn.report-snapshot.v1"
@@ -227,6 +227,11 @@ def build_content(
             "rules_hash": scope.rules_hash,
             "approved_at": _iso(scope.approved_at),
             "authorization_reference": rules.get("authorization_reference"),
+            # P-01: the signed authorization record, frozen with the report.
+            "client_authorizer": rules.get("client_authorizer"),
+            "authorization_signed_at": rules.get("authorization_signed_at"),
+            "authorization_document_sha256": rules.get("authorization_document_sha256"),
+            "ai_processing": rules.get("ai_processing"),
             "starts_at": rules.get("starts_at"),
             "expires_at": rules.get("expires_at"),
             "targets": rules.get("targets", []),
@@ -348,3 +353,15 @@ def snapshot_content(connection: Connection, snapshot_id: UUID) -> tuple[str, st
     if hashlib.sha256(row.content.encode("utf-8")).hexdigest() != row.content_sha256:
         raise SnapshotRefused("snapshot_integrity_failure")
     return row.content, row.content_sha256
+
+
+def scope_revoked(connection: Connection, snapshot_id: UUID) -> bool:
+    """Whether the scope revision a snapshot rests on is no longer approved (P-01).
+
+    Fails closed: a status the caller cannot establish counts as withdrawn.
+    """
+    status = connection.execute(
+        text("SELECT sentinel.snapshot_scope_status(:snapshot)"),
+        {"snapshot": snapshot_id},
+    ).scalar_one_or_none()
+    return status != ScopeRevisionStatus.APPROVED

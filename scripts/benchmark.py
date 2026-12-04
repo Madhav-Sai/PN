@@ -136,6 +136,8 @@ def main() -> None:
             {
                 "authorization_reference": "SOW-BENCH-1",
                 "emergency_contact": "Benchmark lead",
+                "client_authorizer": "Synthetic client CISO",
+                "authorization_signed_at": "2026-11-01T00:00:00Z",
                 "starts_at": (now - timedelta(hours=1)).isoformat(),
                 "expires_at": (now + timedelta(days=1)).isoformat(),
                 "targets": ["192.0.2.0/24"],

@@ -50,11 +50,14 @@ export default function NewEngagement() {
     targets: "",
     exclusions: "",
     authorization_reference: "",
+    client_authorizer: "",
+    authorization_signed_at: localInput(now),
     emergency_contact: "",
     starts_at: localInput(now),
     expires_at: localInput(new Date(now.getTime() + 14 * 86_400_000)),
     activities: ["evidence_import", "local_analysis"] as string[],
     classification: "confidential",
+    ai_processing: "local_only",
     retention_days: 90,
   });
 
@@ -96,6 +99,8 @@ export default function NewEngagement() {
         method: "POST",
         body: {
           authorization_reference: form.authorization_reference,
+          client_authorizer: form.client_authorizer,
+          authorization_signed_at: new Date(form.authorization_signed_at).toISOString(),
           emergency_contact: form.emergency_contact,
           starts_at: new Date(form.starts_at).toISOString(),
           expires_at: new Date(form.expires_at).toISOString(),
@@ -103,6 +108,7 @@ export default function NewEngagement() {
           exclusions: lines(form.exclusions),
           allowed_activities: form.activities,
           classification: form.classification,
+          ai_processing: form.ai_processing,
           retention_days: Number(form.retention_days),
         },
         idempotencyKey: `scope-${key}`,
@@ -155,6 +161,14 @@ export default function NewEngagement() {
               <input id="authorization_reference" required maxLength={500} value={form.authorization_reference} onChange={set("authorization_reference")} />
             </div>
             <div className="field">
+              <label htmlFor="client_authorizer">Signed by (client name and role)</label>
+              <input id="client_authorizer" required maxLength={500} value={form.client_authorizer} onChange={set("client_authorizer")} />
+            </div>
+            <div className="field">
+              <label htmlFor="authorization_signed_at">Signed on (your local time)</label>
+              <input id="authorization_signed_at" type="datetime-local" required value={form.authorization_signed_at} onChange={set("authorization_signed_at")} />
+            </div>
+            <div className="field">
               <label htmlFor="emergency_contact">Emergency contact</label>
               <input id="emergency_contact" required maxLength={500} value={form.emergency_contact} onChange={set("emergency_contact")} />
             </div>
@@ -196,6 +210,13 @@ export default function NewEngagement() {
                 <option value="internal">Internal</option>
                 <option value="confidential">Confidential</option>
                 <option value="restricted">Restricted</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="ai_processing">AI processing the client allows</label>
+              <select id="ai_processing" value={form.ai_processing} onChange={set("ai_processing")}>
+                <option value="local_only">Local model on our own hardware only</option>
+                <option value="none">None: no AI on this client&apos;s data</option>
               </select>
             </div>
             <div className="field">

@@ -62,7 +62,7 @@ const engagement = await call(lead, "POST", "/v1/engagements", { name: "Staging 
 check(engagement.status === 201, `engagement: ${engagement.status}`);
 const now = Date.now();
 const scope = await call(lead, "POST", `/v1/engagements/${engagement.body.id}/scope-revisions`, {
-  authorization_reference: "SOW-STAGING-1", emergency_contact: "Staging lead",
+  authorization_reference: "SOW-STAGING-1", emergency_contact: "Staging lead", client_authorizer: "Synthetic client CISO", authorization_signed_at: "2026-11-01T00:00:00Z",
   starts_at: new Date(now - 3600e3).toISOString(), expires_at: new Date(now + 86400e3).toISOString(),
   targets: ["192.0.2.0/28"], allowed_activities: ["evidence_import", "local_analysis"], retention_days: 30,
 }, org);

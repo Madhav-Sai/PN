@@ -80,3 +80,19 @@ def test_the_engagement_name_is_scanned_raw():
     content = copy.deepcopy(CONTENT)
     content["engagement"]["name"] = "api_key: Qw7rKzP2x"
     assert "secret" in checks(check_release(content, SNAPSHOT))
+
+
+def test_a_snapshot_without_a_signed_authorization_cannot_be_released():
+    content = copy.deepcopy(CONTENT)
+    del content["scope"]["client_authorizer"]
+    assert checks(check_release(content, SNAPSHOT)) == ["authorization"]
+    content = copy.deepcopy(CONTENT)
+    content["scope"]["authorization_signed_at"] = None
+    assert checks(check_release(content, SNAPSHOT)) == ["authorization"]
+
+
+def test_a_revoked_authorization_blocks_release():
+    result = check_release(CONTENT, SNAPSHOT, scope_revoked=True)
+    assert [(i.check, i.detail) for i in result.blockers] == [
+        ("authorization", "authorization was revoked")
+    ]
