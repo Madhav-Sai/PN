@@ -628,6 +628,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-05 — Test stop and revocation concurrency**
   - Dependency: H-04
   - Acceptance: Queued stale approvals rejected
+  - Status: Verified, awaiting review
 
 - [ ] **H-06 — Add atomic model budget reservations**
   - Dependency: H-05

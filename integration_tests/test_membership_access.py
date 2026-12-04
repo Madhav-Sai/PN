@@ -13153,3 +13153,62 @@ def test_h02_each_reconcile_guard_holds_on_its_own(organizations, workers):
     # Control: queued, current, no lease, old dispatch: re-offered.
     force("UPDATE sentinel.tasks SET state = 'queued' WHERE id = :t")
     assert reconcile() == 1
+
+
+# --- H-05 stale approvals of queued work ----------------------------------------
+
+
+def test_h05_a_queued_task_whose_approval_expired_is_not_leased(
+    organizations, workers, report_needs_approval
+):
+    engagement = plain_engagement(organizations, "h05-approval")
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="h05",
+        )
+        tasks = {
+            key: propose(
+                connection, organizations, engagement, run, {"k": key}, "draft_report"
+            )
+            for key in ("fresh", "stale")
+        }
+        for task in tasks.values():
+            assert (
+                policy(connection, organizations, task).state
+                is TaskState.AWAITING_APPROVAL
+            )
+        approvals = {key: approval_of(connection, task) for key, task in tasks.items()}
+    for approval in approvals.values():
+        assert decide_as(organizations, "reviewer", approval, True) is not None
+    with as_member(organizations, "lead") as (connection, _):
+        for task in tasks.values():
+            assert resume(connection, organizations, task).state is TaskState.QUEUED
+    # The stale task's approval runs out while it waits in the queue (superuser,
+    # test only: approvals are otherwise immutable).
+    with organizations.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(
+            text(
+                "UPDATE sentinel.approvals SET requested_at = now() - interval '3 hours',"
+                " decided_at = now() - interval '2 hours',"
+                " consumed_at = now() - interval '90 minutes',"
+                " expires_at = now() - interval '1 minute' WHERE id = :a"
+            ),
+            {"a": approvals["stale"]},
+        )
+    alpha = workers["alpha"]
+    with alpha.begin() as connection:
+        assert leases.acquire(connection, tasks["stale"], ttl=60) is None
+        fresh = leases.acquire(connection, tasks["fresh"], ttl=60)
+    assert fresh is not None
+    with organizations.admin.connect() as connection:
+        state, reason = connection.execute(
+            select(Task.state, Task.state_reason).where(Task.id == tasks["stale"])
+        ).one()
+    assert (state, reason) == ("blocked", "approval_expired_after_queue")
+    with alpha.begin() as connection:
+        leases.finish(connection, fresh, "failed_final", "done")

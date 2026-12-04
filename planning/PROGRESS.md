@@ -3114,3 +3114,20 @@ M7-08, M7-09, M7-11, M7-12, H-01 and H-02 are now **Done**.
 **Commands:**
 - `scripts/check.sh`: exit 0, 1015 passed.
 - `scripts/check-db.sh -q`: 217 passed.
+
+## 2026-12-04 — H-05 Stop and revocation concurrency (Verified, awaiting review)
+**Already covered by tests:**
+- an engagement or global stop waits for in-flight authorized writes;
+- stops and cancellation reach leases already held;
+- a scope change or revocation after queueing blocks the lease;
+- a task insert racing a halt is refused;
+- a slow model never delays a stop;
+- an approval can be used only once, even concurrently.
+
+**Gap closed:** an approval-gated task consumes its approval when it is queued, but nothing rechecked the approval's expiry before a worker leased it. Migration 0062 makes `acquire_lease` park such a task as `blocked` (`approval_expired_after_queue`), as it already does after a scope change; requeueing it asks for a new approval.
+
+**Test:** the new test fails without the migration and passes with it.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 1015 passed.
+- `scripts/check-db.sh -q`: 218 passed.
