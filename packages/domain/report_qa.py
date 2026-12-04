@@ -8,6 +8,7 @@ the matched text, so a found secret is not repeated in the QA report.
 import re
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -207,6 +208,21 @@ def check_release(
             blockers.append(Issue("missing_reference", where, "no supporting evidence"))
         if any(str(e.get("artifact_id")) in revoked for e in finding["evidence"]):
             blockers.append(Issue("evidence_revoked", where, "cites revoked evidence"))
+        # P-05: drift recorded after the review sends the finding back to review;
+        # old or undated evidence is a warning. Older snapshots carry no facts.
+        facts = finding.get("freshness") or {}
+        reviewed = (finding.get("review") or {}).get("reviewed_at")
+        if any(
+            reviewed is None
+            or datetime.fromisoformat(d["recorded_at"])
+            > datetime.fromisoformat(reviewed)
+            for d in facts.get("drift", [])
+        ):
+            blockers.append(
+                Issue("evidence_drift", where, "newer evidence disagrees; review again")
+            )
+        if facts.get("stale") or facts.get("undated"):
+            warnings.append(Issue("stale_evidence", where, "old or undated evidence"))
         if not finding["affected"]:
             blockers.append(Issue("missing_reference", where, "no affected asset"))
         if not _score_matches(finding):

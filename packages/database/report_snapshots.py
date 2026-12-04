@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from packages.database.audit import record_event
 from packages.database.coverage_report import coverage_report
+from packages.database.freshness import freshness
 from packages.database.models import (
     AdvisoryMatch,
     Artifact,
@@ -32,6 +33,7 @@ from packages.database.models import (
     ReportSnapshot,
     ScopeRevision,
 )
+from packages.domain.freshness import MAX_AGE_DAYS
 from packages.domain.identity import OrganizationId, ScopeRevisionStatus, UserId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.provenance import (
@@ -82,7 +84,9 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def _findings(connection: Connection, engagement_id: UUID) -> list[dict[str, Any]]:
+def _findings(
+    connection: Connection, engagement_id: UUID, taken_at: datetime
+) -> list[dict[str, Any]]:
     rows = (
         connection.execute(
             select(*Finding.__table__.columns)
@@ -196,6 +200,12 @@ def _findings(connection: Connection, engagement_id: UUID) -> list[dict[str, Any
                     }
                     for e in evidence
                 ],
+                # P-05: undated, stale and drifted evidence, as of taken_at.
+                "freshness": freshness(
+                    connection,
+                    ((e.id, e.observation_id) for e in evidence),
+                    taken_at,
+                ),
                 "vendor_references": [
                     {
                         "advisory_id": v.advisory_id,
@@ -237,7 +247,8 @@ def build_content(
     ).one_or_none()
     if scope is None:
         raise SnapshotRefused("scope_never_approved")
-    findings = _findings(connection, engagement_id)
+    taken_at: datetime = connection.execute(select(func.now())).scalar_one()
+    findings = _findings(connection, engagement_id, taken_at)
     excluded = Counter(
         dict(
             connection.execute(
@@ -255,7 +266,9 @@ def build_content(
     rules = scope.rules
     return {
         "schema": SCHEMA,
-        "taken_at": _iso(connection.scalar(select(func.now()))),
+        "taken_at": _iso(taken_at),
+        # P-05: the rule the freshness facts below were computed with.
+        "freshness_policy": {"max_age_days": MAX_AGE_DAYS},
         "engagement": {
             "id": str(engagement.id),
             "name": engagement.name,

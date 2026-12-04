@@ -691,6 +691,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **P-05 — Evidence freshness and drift**
   - Dependency: P-04
   - Acceptance: Stale or conflicting evidence triggers review; report snapshot pins observation times and reference versions.
+  - Status: Verified, awaiting review
 
 - [ ] **P-06 — Vendor applicability and patch ambiguity**
   - Dependency: P-05

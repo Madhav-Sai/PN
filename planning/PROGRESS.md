@@ -3343,3 +3343,25 @@ Recorded in `docs/operations/backup-restore.md`.
   - `scripts/check-db.sh -q`: 225 passed (new `test_p04_outcomes_are_distinct_and_nothing_unknown_is_a_pass`).
   - `scripts/check-web-ui.sh`: 11 PASS (the coverage page shows "Not assessed" and "Inconclusive").
 - Next: P-05.
+
+## 2026-12-04 — P-05 Evidence freshness and drift (Verified, awaiting review)
+
+- Rule (`packages/domain/freshness.py`, deterministic). For each cited observation:
+  - **undated**: it states no time;
+  - **stale**: it was observed more than 90 days before the snapshot;
+  - **drift**: a newer observation of the same service, visible to the caller (so revoked evidence never counts), disagrees on state, product or version. A "newer" scan that states an earlier time is ignored.
+- Each snapshot records `freshness_policy` and per-finding `freshness` facts. It already pins each observation's stated time, received time and parser, and the advisory IDs and versions (P-02).
+- Review is triggered at release:
+  - Drift recorded after the finding's review blocks release (`evidence_drift`) until a reviewer decides again.
+  - Stale or undated evidence is a warning (`stale_evidence`), and report.md states it under the finding.
+  - Conflicting evidence that an analyst linked as "contradicts" was already a warning.
+- Tests:
+  - `tests/test_freshness.py`: the rules, the QA blocker and its clearing by re-review, and the report wording.
+  - `test_p05_newer_conflicting_evidence_sends_a_finding_back_to_review`: a later scan of the cited HTTPS service with another product blocks release.
+  - `scripts/check.sh`: 1043 passed.
+  - `scripts/check-db.sh -q`: 226 passed.
+- Limitations:
+  - The finding page does not show freshness yet; it appears in QA and in the report.
+  - The 90-day limit is a fixed default, not configurable per engagement.
+  - Observed times are as stated in the file (P-02 review).
+- Next: P-06.

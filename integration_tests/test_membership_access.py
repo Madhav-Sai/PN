@@ -13710,3 +13710,57 @@ def test_p04_outcomes_are_distinct_and_nothing_unknown_is_a_pass(
     assert report["checks"]["by_status"]["pending"] == len(checks) - 1
     open_items = {(i["id"], i["status"]) for i in report["limits"]}
     assert (first["id"], "inconclusive") in open_items
+
+
+LATER_443 = b"""<?xml version="1.0"?>
+<nmaprun scanner="nmap" version="7.95" start="1769000000">
+<host><status state="up"/><address addr="192.0.2.10" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="443"><state state="open"/>
+<service name="https" product="Other Proxy" version="1.9" method="probed" conf="10"/>
+</port></ports></host>
+</nmaprun>"""
+
+
+def test_p05_newer_conflicting_evidence_sends_a_finding_back_to_review(
+    upload_client, organizations, artifact_store
+):
+    """P-05: snapshots pin observation times and the freshness rule; a newer scan
+    that disagrees after the review blocks release; old evidence is a warning."""
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "p05-drift"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    decided = review(
+        client, organizations, made, "confirm", "Export reviewed", made["revision"]
+    )
+    assert decided.status_code == 200, decided.text
+
+    def snapshot():
+        taken = client.post(
+            f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+        ).json()
+        content = client.get(
+            f"/v1/report-snapshots/{taken['id']}", headers=plain
+        ).json()["content"]
+        qa = client.get(f"/v1/report-snapshots/{taken['id']}/qa", headers=plain)
+        return content, qa.json()
+
+    content, qa = snapshot()
+    finding = content["findings"][0]
+    assert content["freshness_policy"] == {"max_age_days": 90}
+    assert finding["evidence"][0]["observed_at"]  # The scan's own time, pinned.
+    assert finding["freshness"]["drift"] == []
+    assert "evidence_drift" not in {b["check"] for b in qa["blockers"]}
+
+    later = uploaded(client, plain, engagement, LATER_443, "application/xml")
+    assert run_import(client, plain, later, "nmap_xml").status_code == 200
+    content, qa = snapshot()
+    drift = content["findings"][0]["freshness"]["drift"]
+    assert len(drift) == 1
+    assert drift[0]["now"][1:] == ["Other Proxy", "1.9"]
+    assert "evidence_drift" in {b["check"] for b in qa["blockers"]}

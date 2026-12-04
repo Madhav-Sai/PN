@@ -212,6 +212,16 @@ def render_markdown(
                 for e in finding["evidence"]
             ),
         )
+        facts = finding.get("freshness") or {}
+        notes = []
+        if facts.get("stale"):
+            notes.append(f"{len(facts['stale'])} item(s) observed over the age limit")
+        if facts.get("undated"):
+            notes.append(f"{len(facts['undated'])} item(s) with no stated time")
+        if facts.get("drift"):
+            notes.append(f"{len(facts['drift'])} item(s) contradicted by newer scans")
+        if notes:
+            lines += ["", f"Evidence freshness: {'; '.join(notes)}."]
         references = finding.get("vendor_references") or []
         if references:
             lines += ["", "Vendor references (matched to observed versions):", ""]
