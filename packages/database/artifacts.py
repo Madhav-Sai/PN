@@ -35,6 +35,19 @@ class ArtifactUnavailable(Exception):
     """No artifact with this ID is visible to the caller's tenant and engagement."""
 
 
+class ArtifactRevoked(ArtifactUnavailable):
+    """The artifact was revoked (H-09): its content is no longer served to anyone.
+
+    A subclass, so any handler that only knows ArtifactUnavailable still refuses."""
+
+
+def usable(record: "ArtifactRecord") -> "ArtifactRecord":
+    """The record, unless it was revoked."""
+    if record.state is ArtifactState.REVOKED:
+        raise ArtifactRevoked
+    return record
+
+
 class EngagementNotWritable(Exception):
     """The engagement is missing, stopped or closed, or the global stop is active."""
 
@@ -169,8 +182,11 @@ def get_artifact(connection: Connection, artifact_id: ArtifactId) -> ArtifactRec
 def read_artifact(
     connection: Connection, store: ObjectStore, artifact_id: ArtifactId
 ) -> tuple[ArtifactRecord, bytes]:
-    """Return verified bytes. Authorization is the metadata row being visible under RLS."""
-    record = get_artifact(connection, artifact_id)
+    """Return verified bytes. Authorization is the metadata row being visible under RLS.
+
+    Revoked content is never returned (H-09): previews, redactions, downloads,
+    derivatives and imports all read through here."""
+    record = usable(get_artifact(connection, artifact_id))
     data = b"".join(
         store.read_verified(
             record.object_key, sha256=record.sha256, size=record.size_bytes

@@ -13451,3 +13451,65 @@ def test_h09_revoked_evidence_flags_findings_blocks_release_and_keeps_snapshots(
             )
     actions = [e["action"] for e in audit_page(client, organizations)]
     assert "artifact.revoked" in actions
+
+
+def test_h09_revoked_content_is_not_served_and_leaves_the_inventory(
+    upload_client, organizations, artifact_store
+):
+    """Review of H-09 (Major): after revocation, nothing serves the content, and what
+    was imported from it no longer feeds the inventory."""
+    client = upload_client
+    engagement, plain, host_id, _, observation = finding_setup(
+        client, organizations, "h09-inventory"
+    )
+    artifact = observation["artifact_id"]
+    csrf = {**plain}
+    assert (
+        client.post(f"/v1/artifacts/{artifact}/redactions", headers=csrf).status_code
+        == 200
+    )
+    assert (
+        client.get(f"/v1/artifacts/{artifact}/preview", headers=plain).status_code
+        == 200
+    )
+    granted = client.post(f"/v1/artifacts/{artifact}/download-grants", headers=csrf)
+    assert granted.status_code == 201, granted.text
+    pending_download = granted.json()["url"]
+
+    def seen(asset):
+        detail = client.get(f"/v1/assets/{asset}", headers=plain).json()
+        return {o["artifact_id"] for s in detail["services"] for o in s["observations"]}
+
+    assert artifact in seen(host_id)
+    revoked = client.post(
+        f"/v1/artifacts/{artifact}/revocation",
+        json={"reason": "Client withdrew consent for this scan file"},
+        headers=csrf,
+    )
+    assert revoked.status_code == 200, revoked.text
+
+    def refused(response):
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["code"] == "evidence_revoked"
+
+    refused(client.get(f"/v1/artifacts/{artifact}/preview", headers=plain))
+    refused(client.post(f"/v1/artifacts/{artifact}/redactions", headers=csrf))
+    refused(client.post(f"/v1/artifacts/{artifact}/download-grants", headers=csrf))
+    refused(client.get(pending_download, headers=plain))
+    # The inventory no longer shows or uses its observations...
+    assert artifact not in seen(host_id)
+    with as_member(organizations, "lead") as (connection, _):
+        visible = connection.scalar(
+            select(func.count())
+            .select_from(ObservationRow)
+            .where(ObservationRow.artifact_id == UUID(artifact))
+        )
+    assert visible == 0
+    # ...but they are kept for retention, not deleted.
+    with organizations.admin.connect() as connection:
+        kept = connection.scalar(
+            select(func.count())
+            .select_from(ObservationRow)
+            .where(ObservationRow.artifact_id == UUID(artifact))
+        )
+    assert kept > 0

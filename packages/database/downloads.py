@@ -9,7 +9,12 @@ from uuid import UUID
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.engine import Connection
 
-from packages.database.artifacts import ArtifactRecord, get_artifact, read_artifact
+from packages.database.artifacts import (
+    ArtifactRecord,
+    get_artifact,
+    read_artifact,
+    usable,
+)
 from packages.database.audit import record_event
 from packages.database.models import DownloadGrant
 from packages.domain.identity import (
@@ -54,7 +59,8 @@ def create_grant(
 ) -> tuple[str, ArtifactRecord]:
     if not timedelta(0) < lifetime <= timedelta(minutes=15):
         raise ValueError("grant lifetime must be positive and at most 15 minutes")
-    artifact = get_artifact(connection, artifact_id)  # Raises if not visible.
+    # Raises if not visible, or revoked (H-09).
+    artifact = usable(get_artifact(connection, artifact_id))
     secret = secrets.token_urlsafe(32)
     connection.execute(
         insert(DownloadGrant).values(

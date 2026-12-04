@@ -18,6 +18,7 @@ from apps.api.engagements import OrgHeader
 from packages.auth.store import AuthStore
 from packages.database.artifacts import (
     ArtifactRecord,
+    ArtifactRevoked,
     ArtifactUnavailable,
     EngagementNotWritable,
     get_artifact,
@@ -526,6 +527,12 @@ def artifacts_router(
                 outcome = create_redaction(
                     connection, objects, artifact_id, principal.id
                 )
+        except ArtifactRevoked:
+            raise HTTPException(
+                409,
+                {"detail": "the evidence was revoked", "code": "evidence_revoked"},
+                headers=PRIVATE_HEADERS,
+            ) from None
         except ArtifactUnavailable:
             raise HTTPException(
                 404, "artifact unavailable", headers=PRIVATE_HEADERS
@@ -552,6 +559,12 @@ def artifacts_router(
                 request, store, engine, org_id, Permission.READ_ARTIFACT
             ) as (connection, _, _):
                 result = restricted_preview(connection, objects, artifact_id)
+        except ArtifactRevoked:
+            raise HTTPException(
+                409,
+                {"detail": "the evidence was revoked", "code": "evidence_revoked"},
+                headers=PRIVATE_HEADERS,
+            ) from None
         except ArtifactUnavailable:
             raise HTTPException(
                 404, "artifact unavailable", headers=PRIVATE_HEADERS
@@ -591,6 +604,12 @@ def artifacts_router(
                     artifact_id=artifact_id,
                     user=principal.id,
                 )
+        except ArtifactRevoked:
+            raise HTTPException(
+                409,
+                {"detail": "the evidence was revoked", "code": "evidence_revoked"},
+                headers=PRIVATE_HEADERS,
+            ) from None
         except ArtifactUnavailable:
             raise HTTPException(
                 404, "artifact unavailable", headers=PRIVATE_HEADERS
@@ -617,6 +636,12 @@ def artifacts_router(
             raise HTTPException(
                 404 if rejected.reason == "grant_invalid" else 410,
                 {"detail": "download unavailable", "code": rejected.reason},
+                headers=PRIVATE_HEADERS,
+            ) from None
+        except ArtifactRevoked:
+            raise HTTPException(
+                409,
+                {"detail": "the evidence was revoked", "code": "evidence_revoked"},
                 headers=PRIVATE_HEADERS,
             ) from None
         except ArtifactUnavailable:

@@ -14,6 +14,7 @@ from packages.database.artifacts import (
     get_artifact,
     read_artifact,
     store_derivative,
+    usable,
 )
 from packages.database.audit import Outcome, record_event
 from packages.database.models import Artifact, ArtifactDerivative
@@ -54,7 +55,7 @@ def create_redaction(
     connection: Connection, store: ObjectStore, artifact_id: ArtifactId, actor: UserId
 ) -> RedactionOutcome:
     """Idempotent per redactor version. Unsupported content gets a report and no copy."""
-    original = get_artifact(connection, artifact_id)
+    original = usable(get_artifact(connection, artifact_id))
     if original.source is ArtifactSource.DERIVED:
         raise ArtifactUnavailable  # Redact originals; derivatives are already outputs.
     existing = _existing(connection, artifact_id)
@@ -138,7 +139,8 @@ def restricted_preview(
 
     The original is never returned here. Returns None if no redaction exists yet.
     """
-    get_artifact(connection, artifact_id)  # Visibility check on the original.
+    # Visibility check on the original, which must not be revoked (H-09).
+    usable(get_artifact(connection, artifact_id))
     existing = _existing(connection, artifact_id)
     if existing is None:
         return None

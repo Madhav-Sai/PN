@@ -3269,3 +3269,12 @@ Recorded in `docs/operations/backup-restore.md`.
 - Web: the wizard asks who signed, when, and which AI processing is allowed; the engagement page shows them.
 - Tests: `scripts/check.sh` 1033 passed; `scripts/check-db.sh -q` 222 passed (new: revoked authorization blocks a reviewer's release; no model call when AI is refused); `scripts/check-web-ui.sh` 11 PASS (wizard sends the new fields).
 - Next: H-09 fixes, then P-02.
+
+## 2026-12-04 — H-09 review fixes (Verified, awaiting re-review)
+
+- **Content.** `read_artifact`, the one path for previews, redactions, derivatives, imports and downloads, refuses a revoked artifact (`ArtifactRevoked`, a subclass of `ArtifactUnavailable`, so any handler that misses it still refuses). Download grants check it at issue time, and redeeming an earlier grant is refused too. The API answers 409 `evidence_revoked`.
+- **Inventory (migration 0065).** A restrictive SELECT policy on `observations` and `relationships` hides rows whose artifact is revoked from every non-superuser reader. This covers the asset pages, check planning, suggestions and the worker's `leased_evidence` definer. The rows stay stored until retention removes them. BEFORE INSERT triggers refuse new rows from a revoked artifact, which stops an import already running at revocation.
+- **Race (Minor).** `refuse_revoked_evidence` takes `FOR SHARE` on the artifact row, so a citation waits for an in-progress revocation and then sees it.
+- **Not covered (Minor, carried):** task inputs and outbox payloads that name an artifact. Workers read evidence only through `leased_evidence`, which the policy now filters.
+- **Tests.** New `test_h09_revoked_content_is_not_served_and_leaves_the_inventory` is the reviewer's probe as a regression test. Mutation: the policy as `USING (true)` fails at "artifact not in seen(host)". `scripts/check-db.sh -q` 223 passed; `scripts/check.sh` 1033 passed.
+- **Limitation.** The policy adds an anti-join to every observation read. The H-12 benchmark should be re-run on the real server (M7-04).
