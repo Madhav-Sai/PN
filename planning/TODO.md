@@ -619,6 +619,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-02 — Add durable lease fencing and outbox reconciliation**
   - Dependency: H-01
   - Acceptance: Crash and stale worker tests pass
+  - Status: Verified, awaiting review
 
 - [ ] **H-03 — Enforce model output and citation validation**
   - Dependency: H-02

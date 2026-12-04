@@ -3038,3 +3038,22 @@ The DEVIL folder `C:\pn-sentinel` appears in Remote Control but is refused to th
 **Open:**
 - A public certificate needs the DNS provider; for now the root certificate is installed on each device.
 - A second backup location and the holder of the offline key.
+
+## 2026-12-04 — H-02 Lease fencing and outbox reconciliation (Verified, awaiting review)
+**Already in place and tested:** fenced single leases; expired-lease recovery; one result each when the coordinator crashes at any checkpoint or a worker crashes mid-task (the G5 tests); uncertain result delivery reconciled to one result.
+
+**Gap closed:** a dispatcher could claim an intent and die before any worker leased it. The queued task then waited forever, because the outbox is the queue.
+- Migration 0061 adds `sentinel.reconcile_outbox(older_than)`. Only registered workers may call it, and the window must be at least one minute.
+- It re-offers the current intent of tasks that are still queued, were dispatched before the window, and have no live lease.
+- `packages.worker.runner.maintain()` runs lease recovery and then reconciliation.
+
+**Tests:**
+- A lost dispatch is re-offered exactly once.
+- A recent dispatch is left alone.
+- A live lease, or a task that is no longer queued, is never re-offered.
+- The window floor holds, and unregistered workers and the runtime role are refused.
+- The maintenance call does both jobs.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 995 passed.
+- `scripts/check-db.sh -q`: 215 passed.

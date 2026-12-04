@@ -62,6 +62,15 @@ def finish(
     )
 
 
+def reconcile_outbox(connection: Connection, older_than_seconds: int = 300) -> int:
+    """Re-offer queued tasks whose dispatch was lost (H-02). Workers only."""
+    count: int = connection.execute(
+        text("SELECT sentinel.reconcile_outbox(make_interval(secs => :age))"),
+        {"age": older_than_seconds},
+    ).scalar_one()
+    return count
+
+
 def recover_expired(connection: Connection) -> int:
     count: int = connection.execute(
         text("SELECT sentinel.recover_expired_leases()")

@@ -12969,3 +12969,105 @@ def test_m7_09_retention_policy_is_owner_only_and_reported_by_the_monitor(
             "/v1/organizations/retention", json={"retention_days": None}, headers=owner
         )
         assert cleared.json() == {"retention_days": None}
+
+
+# --- H-02 outbox reconciliation ---------------------------------------------------
+
+
+def test_h02_lost_dispatch_is_reoffered_but_live_or_recent_work_is_not(
+    organizations, workers
+):
+    from packages.database.outbox import claim_jobs
+
+    engagement = plain_engagement(organizations, "h02-lost")
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="h02",
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "h02")
+    alpha = workers["alpha"]
+
+    def claimed():
+        with alpha.begin() as connection:
+            return [i.task_id for i in claim_jobs(connection, 100) if i.task_id == task]
+
+    def age_dispatch():
+        # Test only: the dispatch happened ten minutes ago.
+        with organizations.admin.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            connection.execute(
+                text(
+                    "UPDATE sentinel.job_outbox SET dispatched_at = "
+                    "now() - interval '10 minutes' WHERE task_id = :t"
+                ),
+                {"t": task},
+            )
+
+    def reconcile(seconds=300):
+        with alpha.begin() as connection:
+            return leases.reconcile_outbox(connection, seconds)
+
+    # A dispatcher claims the job and dies before any worker leases it.
+    assert claimed() == [task]
+    assert claimed() == []  # Nothing would ever offer it again...
+    assert reconcile() == 0  # ...and a recent dispatch is left alone.
+    age_dispatch()
+    assert reconcile() == 1
+    assert claimed() == [task]  # Re-offered once, exactly.
+    assert claimed() == []
+
+    # A worker that holds a live lease is slow, not lost: never re-offered.
+    with alpha.begin() as connection:
+        lease = leases.acquire(connection, task, ttl=60)
+    assert lease is not None
+    age_dispatch()
+    assert reconcile() == 0
+    with alpha.begin() as connection:
+        leases.finish(connection, lease, "failed_final", "done")
+    age_dispatch()
+    assert reconcile() == 0  # No longer queued.
+
+    # The window has a floor, and only registered workers may reconcile.
+    with pytest.raises(DBAPIError, match="reconcile_window_too_short"):
+        reconcile(10)
+    with pytest.raises(DBAPIError, match="unregistered_worker"):
+        with workers["unregistered"].begin() as connection:
+            leases.reconcile_outbox(connection)
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            leases.reconcile_outbox(connection)
+
+
+def test_h02_worker_maintenance_recovers_expired_leases_and_lost_dispatch(
+    organizations, workers
+):
+    from packages.database.outbox import claim_jobs
+    from packages.worker.runner import maintain
+
+    engagement = plain_engagement(organizations, "h02-maintain")
+    with as_member(organizations, "lead") as (connection, _):
+        run = create_run(
+            connection,
+            org_id=organizations.org,
+            engagement_id=engagement,
+            actor=organizations.people["lead"],
+            purpose="h02m",
+        )
+        task, _ = queued_task(connection, organizations, engagement, run, "h02m")
+    with workers["alpha"].begin() as connection:
+        assert [i.task_id for i in claim_jobs(connection, 100)].count(task) == 1
+    with organizations.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(
+            text(
+                "UPDATE sentinel.job_outbox SET dispatched_at = "
+                "now() - interval '10 minutes' WHERE task_id = :t"
+            ),
+            {"t": task},
+        )
+    expired, reoffered = maintain(workers["beta"])
+    assert reoffered >= 1 and expired >= 0

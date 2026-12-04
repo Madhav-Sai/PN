@@ -96,6 +96,16 @@ def _sqlstate(error: DBAPIError) -> str | None:
     return getattr(error.orig, "sqlstate", None)
 
 
+def maintain(engine: Engine, lost_after_seconds: int = 300) -> tuple[int, int]:
+    """Housekeeping a worker runs between drains (H-02): reclaim expired leases,
+    then re-offer queued work whose dispatcher was lost. Returns both counts."""
+    with engine.begin() as connection:
+        expired = leases.recover_expired(connection)
+    with engine.begin() as connection:
+        reoffered = leases.reconcile_outbox(connection, lost_after_seconds)
+    return expired, reoffered
+
+
 def drain(engine: Engine, limit: int = 10) -> dict[UUID, Processed]:
     """Claim up to `limit` dispatched job intents and process each task once."""
     with engine.begin() as connection:
