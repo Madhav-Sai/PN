@@ -117,6 +117,12 @@ DATABASE_METRICS = {
         JOIN sentinel.org_budgets b USING (org_id)""",
     "global_stop_active": """
         SELECT coalesce(bool_or(stopped), true)::int FROM sentinel.global_controls""",
+    # Closed longer than the organization's retention, with no executed deletion.
+    "engagements_past_retention": """
+        SELECT count(*) FROM sentinel.engagements AS e
+        JOIN sentinel.organizations AS o ON o.id = e.org_id
+        WHERE e.status = 'closed' AND o.retention_days IS NOT NULL
+          AND e.closed_at < now() - make_interval(days => o.retention_days)""",
     "artifacts_quarantined": """
         SELECT count(*) FROM sentinel.artifacts WHERE state = 'quarantined'""",
 }
@@ -208,6 +214,13 @@ def evaluate(metrics: Mapping[str, float], limits: Thresholds) -> list[Alert]:
         fire("unauthorized_attempts", "warning", "many denied actions in 24 hours")
     if metrics.get("import_failures_24h", 0) > limits.import_failures_24h:
         fire("import_failures", "warning", "many failed imports in 24 hours")
+    if metrics.get("engagements_past_retention", 0) > 0:
+        fire(
+            "retention_due",
+            "warning",
+            "closed engagements are past their retention period; ask the lead to "
+            "request deletion, or record a legal hold",
+        )
     if metrics.get("export_conflicts", 0) > 0:
         fire("export_conflicts", "warning", "report exports need reconciliation")
     return alerts

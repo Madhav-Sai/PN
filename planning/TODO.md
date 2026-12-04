@@ -478,6 +478,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-09 — Implement retention/deletion jobs**
   - Dependency: M7-08
   - Acceptance: Derived data and embeddings removed with policy approval.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-10 — Run security regression and independent review**
   - Dependency: M7-09

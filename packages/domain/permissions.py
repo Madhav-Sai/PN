@@ -38,6 +38,11 @@ class Permission(StrEnum):
     READ_REPORTS = "read_reports"
     RELEASE_REPORT = "release_report"
     EXPORT_REPORT = "export_report"
+    REQUEST_DELETION = "request_deletion"
+    READ_DELETION_REQUESTS = "read_deletion_requests"
+    DECIDE_DELETION = "decide_deletion"
+    MANAGE_LEGAL_HOLDS = "manage_legal_holds"
+    SET_RETENTION = "set_retention"
 
 
 ROLE_PERMISSIONS = {
@@ -47,6 +52,10 @@ ROLE_PERMISSIONS = {
             Permission.LIST_MEMBERS,
             Permission.READ_AUDIT,
             Permission.READ_AI_STATUS,
+            Permission.READ_DELETION_REQUESTS,
+            Permission.DECIDE_DELETION,
+            Permission.MANAGE_LEGAL_HOLDS,
+            Permission.SET_RETENTION,
         }
     ),
     MembershipRole.LEAD: frozenset(
@@ -77,6 +86,8 @@ ROLE_PERMISSIONS = {
             Permission.CREATE_REPORT_SNAPSHOT,
             Permission.READ_REPORTS,
             Permission.EXPORT_REPORT,
+            Permission.REQUEST_DELETION,
+            Permission.READ_DELETION_REQUESTS,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),

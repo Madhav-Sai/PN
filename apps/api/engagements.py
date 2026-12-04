@@ -47,6 +47,7 @@ DRAFT_FIELDS = (
     Engagement.created_at,
     Engagement.stopped_at,
     Engagement.stop_reason,
+    Engagement.closed_at,
 )
 
 
@@ -68,6 +69,7 @@ class EngagementSummary(BaseModel):
     created_at: datetime
     stopped_at: datetime | None = None
     stop_reason: str | None = None
+    closed_at: datetime | None = None
 
 
 class ScopeState(BaseModel):
@@ -327,6 +329,54 @@ def engagements_router(store: AuthStore, engine: Engine, origin: str) -> APIRout
                 org_id=access.org_id,
                 actor=principal.id,
                 action="engagement.stopped",
+                object_type="engagement",
+                object_id=engagement_id,
+                object_revision=row["version"],
+                reason=body.reason,
+            )
+            return EngagementSummary.model_validate(row)
+
+    @router.post("/{engagement_id}/close")
+    def close(
+        request: Request,
+        response: Response,
+        engagement_id: EngagementId,
+        body: ControlInput,
+        org_id: OrgHeader,
+    ) -> EngagementSummary:
+        """End the engagement for good: no further work, and the retention clock and
+        deletion requests (M7-09) start from here. Closed is terminal."""
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request,
+            store,
+            engine,
+            org_id,
+            Permission.CONTROL_ENGAGEMENT,
+            csrf_origin=origin,
+        ) as (connection, access, principal):
+            current = locked_engagement(connection, engagement_id)
+            if current["status"] == EngagementStatus.CLOSED:
+                return EngagementSummary.model_validate(current)
+            # Every other status (draft, active, stopped) may close.
+            row = (
+                connection.execute(
+                    update(Engagement)
+                    .where(Engagement.id == engagement_id)
+                    .values(
+                        status=EngagementStatus.CLOSED,
+                        version=Engagement.version + 1,
+                    )
+                    .returning(*DRAFT_FIELDS)
+                )
+                .mappings()
+                .one()
+            )
+            record_event(
+                connection,
+                org_id=access.org_id,
+                actor=principal.id,
+                action="engagement.closed",
                 object_type="engagement",
                 object_id=engagement_id,
                 object_revision=row["version"],

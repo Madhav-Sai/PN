@@ -190,6 +190,7 @@ def test_integrity_budget_and_abuse_alerts():
             "policy_denials_24h": 21,
             "import_failures_24h": 11,
             "export_conflicts": 1,
+            "engagements_past_retention": 2,
         },
         monitor.Thresholds(),
     )
@@ -199,6 +200,7 @@ def test_integrity_budget_and_abuse_alerts():
         ("unauthorized_attempts", "warning"),
         ("import_failures", "warning"),
         ("export_conflicts", "warning"),
+        ("retention_due", "warning"),
     }
     exhausted = monitor.evaluate({"budget_used_ratio_max": 1.0}, monitor.Thresholds())
     assert names(exhausted) == {("budget_exhausted", "critical")}

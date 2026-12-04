@@ -84,6 +84,8 @@ class Organization(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # Days a closed engagement is kept; None keeps it until deleted on request (0060).
+    retention_days: Mapped[int | None] = mapped_column(Integer())
 
 
 class User(Base):
@@ -186,6 +188,7 @@ class Engagement(Base):
     )
     stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     stop_reason: Mapped[str | None] = mapped_column(String(500))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ScopeRevision(Base):
@@ -1740,3 +1743,91 @@ class ExportClaim(Base):
     finding_id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
     project_ref: Mapped[str] = mapped_column(String(128), primary_key=True)
     claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LegalHold(Base):
+    """An owner's hold on an engagement; while active, deletion is refused (0060)."""
+
+    __tablename__ = "legal_holds"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "engagement_id"],
+            ["sentinel.engagements.org_id", "sentinel.engagements.id"],
+        ),
+        Index(
+            "uq_legal_hold_active",
+            "engagement_id",
+            unique=True,
+            postgresql_where=text("released_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    placed_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    reason: Mapped[str] = mapped_column(String(500))
+    placed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    released_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    release_reason: Mapped[str | None] = mapped_column(String(500))
+
+
+class DeletionRequest(Base):
+    """A lead's request to delete a closed engagement, decided by an owner (0060).
+
+    Outlives the engagement: after the purge it holds the tombstone."""
+
+    __tablename__ = "deletion_requests"
+    __table_args__ = (
+        Index(
+            "uq_deletion_open",
+            "engagement_id",
+            unique=True,
+            postgresql_where=text("decision IS NULL OR decision = 'approved'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    engagement_id: Mapped[UUID] = mapped_column(Uuid())
+    requested_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    reason: Mapped[str] = mapped_column(String(500))
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    decision: Mapped[str | None] = mapped_column(String(9))
+    decided_by: Mapped[UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_reason: Mapped[str | None] = mapped_column(String(500))
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tombstone: Mapped[dict[str, object] | None] = mapped_column(JSONB())
+
+
+class PurgedObject(Base):
+    """A stored evidence object whose file the purge job must remove (0060)."""
+
+    __tablename__ = "purged_objects"
+
+    request_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.deletion_requests.id"), primary_key=True
+    )
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    object_key: Mapped[str] = mapped_column(String(101), primary_key=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

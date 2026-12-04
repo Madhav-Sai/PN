@@ -2847,3 +2847,40 @@ All three tasks are now **Done**. The out-of-order start of M8-01, M7-06 and M7-
 - `scripts/check-db.sh -q`: 210 passed.
 
 **Limit:** alerts are delivered by exit code, cron mail or a local Prometheus. Choosing a paging channel is an owner decision.
+
+## 2026-12-04 — M7-09 Retention and deletion (Verified, awaiting review)
+**Finding while building:** engagements had no "close" action, and nothing ever moves one to `active`. An engagement with an approved scope stays `draft`, which explains the "Status: draft" seen in the staging rehearsal. Closing is now allowed from draft, active or stopped. **The missing activation step is a separate open item.**
+
+**Built (migration 0060):**
+- **Close:** a lead can close their own engagement; closed is terminal.
+- **Retention:** an owner sets the organization's retention days.
+- **Legal holds:** an owner places and releases them.
+- **Deletion requests, two people:** the lead requests deletion of a closed engagement, and an owner decides; the database refuses the requester as approver. Either the requester or an owner can cancel before execution.
+- **Owners see requests and holds by engagement ID, never engagement content.**
+- **`sentinel.purge_engagement`:** owner login only, after a cooling-off period, and refused by any active hold.
+  - Finds every engagement-scoped table from the catalog.
+  - Breaks the two reference cycles (services ↔ observations, tasks ↔ approvals) by clearing nullable links.
+  - Deletes children before parents by retrying, then deletes the engagement, and verifies nothing remains.
+  - Writes a tombstone (counts and an evidence-hash digest, no content) and an audit event.
+  - Lifts the append-only guards and forced row security only inside its own transaction, and restores them before commit.
+- **`python -m packages.database.retention purge|status`:** runs the purge, then deletes evidence files after commit; a failed file deletion is retried on the next run.
+- **Monitor:** new `retention_due` alert.
+- **Docs:** `docs/operations/retention.md`.
+
+**Tests (integration):** a populated engagement with imports, a finding and a snapshot goes through close, request, hold, approve, cooling-off and purge.
+- Every row and every file is gone, and a second engagement is unchanged.
+- Holds block approval; the lead, reviewer and analyst cannot approve; the runtime login cannot purge.
+- Triggers and forced row security are restored, and the audit chain is intact.
+- Every step appears in the audit log, and the purge cannot run twice.
+- Retention is owner-only, and the monitor flags an engagement past retention.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 982 passed.
+- `scripts/check-db.sh -q`: 212 passed.
+
+**Not covered:**
+- **Knowledge-base embeddings:** organization knowledge, not engagement data; retiring a document is a separate flow.
+- **Web UI** for close, requests and holds; API only for now.
+- **Data in backups** until they expire (documented).
+
+**Noted for H review:** seven tables have row security enabled but not forced (`memberships`, `audit_chain_heads`, `finding_revisions`, `workers`, `job_outbox`, `task_leases`, `lifecycle_events`). This looks deliberate for definer access, but should be confirmed.

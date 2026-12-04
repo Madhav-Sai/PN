@@ -10,6 +10,12 @@ EXPECTED = {
         "list_members",
         "read_audit",
         "read_ai_status",
+        # M7-09: retention policy, legal holds, deciding deletion requests (by ID;
+        # the owner still cannot read engagements).
+        "read_deletion_requests",
+        "decide_deletion",
+        "manage_legal_holds",
+        "set_retention",
     },
     MembershipRole.LEAD: {
         "read_organization",
@@ -40,6 +46,9 @@ EXPECTED = {
         "read_reports",
         # M6-16: the lead sends a released report's drafts to the reporting tool.
         "export_report",
+        # M7-09: the lead asks to delete their own closed engagement.
+        "request_deletion",
+        "read_deletion_requests",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {

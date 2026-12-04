@@ -99,6 +99,7 @@ from packages.database.models import (
     AssetAlias,
     AuditEvent,
     BudgetReservation,
+    DeletionRequest,
     DownloadGrant,
     EmbeddingVersion,
     Engagement,
@@ -3447,7 +3448,7 @@ def test_redaction_masks_known_secrets_flags_ambiguity_and_keeps_original(
     plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
 
     early = upload_client.get(route + "/preview", headers=plain)
-    assert early.status_code == 409
+    assert early.status_code == 409, early.text
     assert early.json()["detail"]["code"] == "redaction_required"
 
     response = upload_client.post(route + "/redactions", headers=plain)
@@ -12566,3 +12567,249 @@ def test_m7_08_monitor_reads_every_metric_and_alerts_on_a_stuck_job(
     with organizations.admin.connect() as connection:
         after = monitor.database_metrics(connection)
     assert after["leases_expired_unreleased"] == 0
+
+
+# --- M7-09 retention, legal holds and two-person deletion ----------------------
+
+
+def engagement_rows(organizations, engagement):
+    """Rows in every engagement-scoped table, counted as the superuser."""
+    with organizations.admin.connect() as connection:
+        tables = (
+            connection.execute(
+                text("""
+                SELECT c.relname FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'sentinel' AND c.relkind = 'r'
+                  AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid
+                              AND a.attname = 'engagement_id' AND NOT a.attisdropped)
+            """)
+            )
+            .scalars()
+            .all()
+        )
+        counts = {
+            table: connection.execute(
+                text(f"SELECT count(*) FROM sentinel.{table} WHERE engagement_id = :e"),
+                {"e": engagement},
+            ).scalar_one()
+            for table in tables
+        }
+        counts["engagements"] = connection.execute(
+            text("SELECT count(*) FROM sentinel.engagements WHERE id = :e"),
+            {"e": engagement},
+        ).scalar_one()
+    return {table: n for table, n in counts.items() if n}
+
+
+UNFORCED = """
+    SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'sentinel' AND c.relkind = 'r'
+      AND c.relrowsecurity AND NOT c.relforcerowsecurity ORDER BY 1
+"""
+
+
+def test_m7_09_two_person_deletion_purges_every_row_and_file_and_keeps_a_tombstone(
+    upload_client, organizations, artifact_store
+):
+    from packages.database import retention
+
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "purge-me"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    )
+    assert made.status_code == 201, made.text
+    clean_snapshot(organizations, engagement, 2, "Legacy TLS")
+    # A second engagement must not lose a single row.
+    other, other_plain, *_ = finding_setup(client, organizations, "keep-me")
+    plain = other_plain  # The same lead, in the newer session it just signed in.
+    other_before = engagement_rows(organizations, other)
+    before = engagement_rows(organizations, engagement)
+    assert {"artifacts", "observations", "findings", "report_snapshots"} <= set(before)
+    with organizations.admin.connect() as connection:
+        keys = (
+            connection.execute(
+                select(Artifact.object_key).where(Artifact.engagement_id == engagement)
+            )
+            .scalars()
+            .all()
+        )
+    assert keys and all(artifact_store._path(k).exists() for k in keys)
+    with organizations.admin.connect() as connection:
+        unforced_before = connection.execute(text(UNFORCED)).scalars().all()
+
+    reason = {"reason": "Contract retention period ended"}
+    # Only a closed engagement can be deleted.
+    early = client.post(
+        f"/v1/engagements/{engagement}/deletion-requests", json=reason, headers=plain
+    )
+    assert early.status_code == 409, early.text
+    assert early.json()["detail"]["code"] == "engagement_not_closed"
+    closed = client.post(
+        f"/v1/engagements/{engagement}/close", json=reason, headers=plain
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["status"] == "closed" and closed.json()["closed_at"]
+    # Closed is terminal: no more evidence.
+    assert (
+        client.post(
+            f"/v1/engagements/{engagement}/stop", json=reason, headers=plain
+        ).status_code
+        == 409
+    )
+    requested = client.post(
+        f"/v1/engagements/{engagement}/deletion-requests", json=reason, headers=plain
+    )
+    assert requested.status_code == 201, requested.text
+    request_id = requested.json()["id"]
+    again = client.post(
+        f"/v1/engagements/{engagement}/deletion-requests", json=reason, headers=plain
+    )
+    assert again.json()["detail"]["code"] == "deletion_already_requested"
+    # The lead cannot approve their own request; reviewers and analysts cannot either.
+    decision = {"decision": "approve", "reason": "Confirmed with the client"}
+    route = f"/v1/deletion-requests/{request_id}/decision"
+    assert client.post(route, json=decision, headers=plain).status_code == 403
+    for role in ("reviewer", "analyst"):
+        with other_session(client, organizations, role) as someone:
+            assert client.post(route, json=decision, headers=someone).status_code == 403
+
+    with other_session(client, organizations, "owner") as owner:
+        # The owner sees the request, not the engagement.
+        listed = client.get("/v1/deletion-requests", headers=owner).json()
+        assert request_id in {r["id"] for r in listed}
+        assert client.get(
+            f"/v1/engagements/{engagement}", headers=owner
+        ).status_code in (
+            403,
+            404,
+        )
+        # A legal hold blocks approval.
+        hold = client.post(
+            "/v1/legal-holds",
+            json={"engagement_id": str(engagement), "reason": "Litigation notice"},
+            headers=owner,
+        )
+        assert hold.status_code == 201, hold.text
+        held = client.post(route, json=decision, headers=owner)
+        assert held.json()["detail"]["code"] == "legal_hold_active"
+        released = client.post(
+            f"/v1/legal-holds/{hold.json()['id']}/release",
+            json={"reason": "Matter settled"},
+            headers=owner,
+        )
+        assert released.status_code == 200 and released.json()["released_at"]
+        approved = client.post(route, json=decision, headers=owner)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["decision"] == "approved"
+
+    # The runtime login cannot purge, whatever it is.
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(
+                text("SELECT sentinel.purge_engagement(:r, interval '0')"),
+                {"r": request_id},
+            )
+    # Cooling off: a request approved moments ago is not purged.
+    outcomes, _ = retention.purge_all(
+        organizations.admin, artifact_store, timedelta(hours=24)
+    )
+    assert [(str(o.request_id), o.purged) for o in outcomes] == [(request_id, False)]
+    assert "deletion_cooling_off" in outcomes[0].detail
+    waiting = engagement_rows(organizations, engagement)
+    assert waiting == {**before, "deletion_requests": 1, "legal_holds": 1}
+
+    outcomes, removed = retention.purge_all(
+        organizations.admin, artifact_store, timedelta(0)
+    )
+    assert [(str(o.request_id), o.purged) for o in outcomes] == [(request_id, True)], (
+        outcomes
+    )
+    assert removed == len(keys)
+    # Only the request (with its tombstone) outlives the engagement.
+    assert engagement_rows(organizations, engagement) == {"deletion_requests": 1}
+    assert not any(artifact_store._path(k).exists() for k in keys)
+    assert engagement_rows(organizations, other) == other_before
+    with organizations.admin.connect() as connection:
+        request = connection.execute(
+            select(DeletionRequest).where(DeletionRequest.id == request_id)
+        ).one()
+        # Guards and forced row security are back on.
+        restored = connection.execute(
+            text("""
+                SELECT count(*) FILTER (WHERE NOT t.tgenabled = 'O')
+                FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'sentinel' AND NOT t.tgisinternal
+            """)
+        ).scalar_one()
+        unforced = connection.execute(text(UNFORCED)).scalars().all()
+        chain = verify_chain(connection, organizations.org)
+    assert restored == 0 and unforced == unforced_before
+    assert chain.intact
+    tombstone = request.tombstone
+    assert tombstone["objects"] == len(keys)
+    assert tombstone["rows_deleted"]["observations"] == before["observations"]
+    assert "name" not in json.dumps(tombstone).lower()
+    actions = [e["action"] for e in audit_page(client, organizations)]
+    for action in (
+        "engagement.closed",
+        "engagement.deletion_requested",
+        "engagement.legal_hold_placed",
+        "engagement.legal_hold_released",
+        "engagement.deletion_approved",
+        "engagement.purged",
+    ):
+        assert action in actions, action
+    # Executed requests are final.
+    rerun, _ = retention.purge_all(organizations.admin, artifact_store, timedelta(0))
+    assert rerun == []
+
+
+def test_m7_09_retention_policy_is_owner_only_and_reported_by_the_monitor(
+    client, organizations
+):
+    from packages.observability import monitor
+
+    lead = draft_session(client, organizations, "lead")
+    days = {"retention_days": 30}
+    assert (
+        client.put("/v1/organizations/retention", json=days, headers=lead).status_code
+        == 403
+    )
+    with other_session(client, organizations, "owner") as owner:
+        set_ = client.put("/v1/organizations/retention", json=days, headers=owner)
+        assert set_.status_code == 200 and set_.json() == days
+        bad = client.put(
+            "/v1/organizations/retention", json={"retention_days": 0}, headers=owner
+        )
+        assert bad.status_code == 422
+    engagement = plain_engagement(organizations, "retention-due")
+    with organizations.admin.begin() as connection:
+        connection.execute(
+            text("SET LOCAL session_replication_role = replica")
+        )  # Test only: an engagement closed 40 days ago.
+        connection.execute(
+            text(
+                "UPDATE sentinel.engagements SET status = 'closed', "
+                "closed_at = now() - interval '40 days' "
+                "WHERE id = :e"
+            ),
+            {"e": engagement},
+        )
+    with organizations.admin.connect() as connection:
+        metrics = monitor.database_metrics(connection)
+    assert metrics["engagements_past_retention"] >= 1
+    assert "retention_due" in {
+        a.name for a in monitor.evaluate(metrics, monitor.Thresholds())
+    }
+    with other_session(client, organizations, "owner") as owner:
+        cleared = client.put(
+            "/v1/organizations/retention", json={"retention_days": None}, headers=owner
+        )
+        assert cleared.json() == {"retention_days": None}

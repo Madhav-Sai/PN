@@ -22,6 +22,7 @@ from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
 from apps.api.reports import reports_router
 from apps.api.request_log import RequestLogMiddleware
+from apps.api.retention import retention_router
 from apps.api.retests import retests_router
 from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
@@ -149,6 +150,9 @@ def create_app(
                 engagements_router(
                     auth_store, tenant_engine, oidc.settings.public_origin
                 )
+            )
+            app.include_router(
+                retention_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
     return app
 
