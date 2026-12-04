@@ -457,6 +457,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-04 — Deploy private staging on selected host**
   - Dependency: M7-03
   - Acceptance: Health checks and synthetic demo run on actual hardware.
+  - Status: In progress: kit verified; awaiting install on the owner's server
 
 - [ ] **M7-05 — Set up secrets and TLS**
   - Dependency: M7-04

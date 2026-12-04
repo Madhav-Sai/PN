@@ -5,13 +5,23 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const BASE = "https://sentinel.localhost:8443";
-const state = new URL("../../../local-data/staging/", import.meta.url);
+// PN_SMOKE_TARGET=home checks a home-server deployment (scripts/deploy-home.sh) at
+// https://$PN_DOMAIN, resolved to this machine, with its own accounts.
+const HOME = process.env.PN_SMOKE_TARGET === "home";
+const DOMAIN = process.env.PN_DOMAIN || "ai.pentestnotes.tech";
+const BASE = HOME ? `https://${DOMAIN}` : "https://sentinel.localhost:8443";
+const state = new URL(`../../../local-data/${HOME ? "home" : "staging"}/`, import.meta.url);
+const EMAIL = (role) => (HOME ? `${role}@${DOMAIN}` : `${role}@pn.localhost`);
+const LEAD_NAME = HOME ? "Lead" : "Lena Lead";
 const password = (name) => readFileSync(new URL(`${name}-password`, state), "utf8").trim();
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(
+  HOME
+    ? { args: [`--host-resolver-rules=MAP ${DOMAIN} 127.0.0.1`, "--no-proxy-server"] }
+    : {},
+);
 async function signIn(email, secret) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
@@ -40,9 +50,9 @@ async function call(page, method, path, body, org) {
   }, { method, path, body, org });
 }
 
-const lead = await signIn("lead@pn.localhost", password("lead"));
+const lead = await signIn(EMAIL("lead"), password("lead"));
 const me = await call(lead, "GET", "/v1/me");
-check(me.status === 200 && me.body.display_name === "Lena Lead", `sign-in failed: ${JSON.stringify(me)}`);
+check(me.status === 200 && me.body.display_name === LEAD_NAME, `sign-in failed: ${JSON.stringify(me)}`);
 const orgs = await call(lead, "GET", "/v1/organizations");
 const org = orgs.body?.[0]?.id;
 check(orgs.body?.[0]?.role === "lead", "lead membership missing");
@@ -94,7 +104,7 @@ await lead.getByRole("heading", { name: "Evidence", exact: true }).waitFor().cat
 check((await lead.locator("tr[data-artifact]").count()) === 2, "evidence rows missing in the page");
 
 // A reviewer signs in separately and sees the approvals and evidence, not lead powers.
-const reviewer = await signIn("reviewer@pn.localhost", password("reviewer"));
+const reviewer = await signIn(EMAIL("reviewer"), password("reviewer"));
 const asReviewer = await call(reviewer, "POST", "/v1/engagements", { name: "Not allowed" }, org);
 check(asReviewer.status === 403, `reviewer could create an engagement: ${asReviewer.status}`);
 const seen = await call(reviewer, "GET", `/v1/artifacts/${note.body.id}/preview`, null, org);

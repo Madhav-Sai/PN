@@ -3011,3 +3011,30 @@ The database suite and the rebuilt staging smoke test on 3.13 were still running
 - `scripts/check-db.sh -q`: 213 passed.
 - Staging rebuilt: the API reports Python 3.13.18, and `staging-smoke.mjs` PASS, including sign-in through Dex and an evidence import through the parser container.
 - **S-1 is closed.**
+
+## 2026-12-04 — Home-server deployment kit (M7-04, in progress)
+**Owner's machines:**
+- Home server "DEVIL" (Windows) will run the app.
+- An Acer Predator (GPU) can run the model later.
+
+The DEVIL folder `C:\pn-sentinel` appears in Remote Control but is refused to this cloud session (`not_available`, no reason given). So the install runs in a Claude Code session on DEVIL itself, following the guide.
+
+**Kit:**
+- `scripts/deploy-home.sh up|down|check`: production mode; refuses a non-private bind address.
+- `infra/home/compose.yaml` and `Caddyfile`: one name for the app, with sign-in under `/dex`, and restart policies.
+- `docs/deploy/HOME-SERVER.md`:
+  - WSL2 with Docker Desktop, the checkout kept inside Linux;
+  - Tailscale serve forwarding TCP 443 to the tailnet only, never Funnel, and no firewall or router changes;
+  - a DNS A record pointing to the Tailscale IP;
+  - the root certificate installed on each device;
+  - the opening message for the session on DEVIL;
+  - backups and monitoring through Task Scheduler.
+
+**Verified here, under the real name, in production mode:**
+- `scripts/deploy-home.sh up` printed `PASS: production configuration`.
+- `staging-smoke.mjs`, now parameterized with `PN_SMOKE_TARGET=home`, PASSED: Dex sign-in at `/dex`, engagement and scope, an evidence import through the parser container, the redacted preview, and the reviewer refused lead actions.
+- The test stack and its secrets were removed afterwards.
+
+**Open:**
+- A public certificate needs the DNS provider; for now the root certificate is installed on each device.
+- A second backup location and the holder of the offline key.

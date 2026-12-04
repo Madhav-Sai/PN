@@ -1,0 +1,22 @@
+# Home server (private ingress only). One name serves the app and, under /dex, the
+# sign-in provider. TLS from Caddy's own CA: install its root certificate on each
+# device once (docs/deploy/HOME-SERVER.md). Switch to a public CA with a DNS
+# challenge once the domain's DNS provider is chosen.
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://{$PN_DOMAIN} {
+	tls internal
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	handle /dex/* {
+		reverse_proxy dex:5556
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

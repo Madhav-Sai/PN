@@ -1,0 +1,81 @@
+# Home server deployment (M7-04/05): production mode, private ingress only.
+# Start it with scripts/deploy-home.sh; secrets live under local-data/home (git-ignored).
+# PN_BIND is the address port 443 listens on: the server's VPN (Tailscale) address,
+# or 127.0.0.1 (the default) for the machine itself only. Never a public address
+# before the independent security review (design/docs/10).
+services:
+  caddy:
+    image: caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
+    environment:
+      PN_DOMAIN: ${PN_DOMAIN:?set PN_DOMAIN}
+    ports:
+      - "${PN_BIND:-127.0.0.1}:443:443"
+    volumes:
+      - ./infra/home/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /config
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      ingress: {}
+      # The API reaches the sign-in provider through the proxy by its public name.
+      frontend:
+        aliases:
+          - ${PN_DOMAIN}
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.41.1@sha256:bc7cfce7c17f52864e2bb2a4dc1d2f86a41e3019f6d42e81d92a301fad0c8a1d
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes:
+      - ./local-data/home/dex.yaml:/etc/dex/config.yaml:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - frontend
+
+  db:
+    restart: unless-stopped
+  parser:
+    restart: unless-stopped
+  web:
+    restart: unless-stopped
+
+  api:
+    restart: unless-stopped
+    environment:
+      PN_ENV: production
+      OIDC_ISSUER: https://${PN_DOMAIN}/dex
+      OIDC_AUTHORIZATION_ENDPOINT: https://${PN_DOMAIN}/dex/auth
+      OIDC_TOKEN_ENDPOINT: https://${PN_DOMAIN}/dex/token
+      OIDC_JWKS_URI: https://${PN_DOMAIN}/dex/keys
+      OIDC_CLIENT_ID: pn-sentinel
+      OIDC_CLIENT_SECRET_FILE: /run/home/oidc-client-secret
+      OIDC_CA_FILE: /run/home/caddy-root.crt
+      PUBLIC_BASE_URL: https://${PN_DOMAIN}
+      DATABASE_URL_FILE: /run/home/runtime-url
+      AUTH_DATABASE_URL_FILE: /run/home/auth-url
+      ARTIFACT_ROOT: /artifacts/store
+    volumes:
+      - ./local-data/home/api:/run/home:ro
+      - artifacts:/artifacts
+    depends_on:
+      - caddy
+      - dex
+
+volumes:
+  caddy-data:
+  artifacts:
