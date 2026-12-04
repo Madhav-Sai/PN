@@ -248,7 +248,8 @@ def test_report_shows_each_evidence_source_and_its_original_time():
         }
     ]
     text = render("report.md", content, SNAPSHOT)
-    assert "| scanner \\(nmap\\_xml\\) |" in text
+    assert "| parsed import by nmap\\_xml |" in text
+    assert "Observed (as stated in the file)" in text
     assert "2026-11-30T08:00:00\\+00:00" in text
     assert "PN-ADV-0001" in text
     # Older snapshots without provenance still render, plainly.

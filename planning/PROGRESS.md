@@ -3311,3 +3311,20 @@ Recorded in `docs/operations/backup-restore.md`.
   - `scripts/check.sh`: 1038 passed (new parser case).
   - `scripts/check-db.sh -q`: 224 passed.
 - Next: P-04.
+
+## 2026-12-04 — Review of H-09 fix, P-01, P-02 (reviewer at 7e2b03e): Done
+
+- **Verdicts.** All three: Accept with notes. The H-09 Major is fixed: the reviewer's probe now gets 409 for preview, re-redaction, a new grant and redeeming an earlier grant, and 0 visible observations as both lead and reviewer.
+- **Suites (reviewer).** check-db 223 and web-ui 11 passed. check: 1036 passed, plus `test_redaction.py::test_no_single_rule_is_slow_on_hostile_shapes[psexec a:x@]` at 1.018 s against its 1.0 s limit, while check-db ran in parallel. Run alone, it passed 10/10 three times. It is a timing flake. The limit stays, because it guards against ReDoS; run the two suites one after the other.
+- **Notes fixed in this follow-up:**
+  - **H-09.** A service whose current observation came from revoked evidence kept pointing at a hidden row, which also hid its older valid facts from check planning. `revoke()` now recomputes `current_observation_id`, under the caller's row-level security, from the newest remaining observation, or sets it to none. The asset API gains `usable_evidence: false` for services that only revoked evidence supported. The extended H-09 test proves the fallback to an older scan and the none case. The mutation that disables the recompute is caught.
+  - **P-01.**
+    - The release-QA message now says the scope revision is no longer approved ("revoked, or reset by a stop; take a new snapshot under the current scope"). Resuming after a stop revokes the approved scopes, so older snapshots are blocked even though the client withdrew nothing.
+    - A signature dated more than 5 minutes in the future is refused.
+  - **P-02.** "scanner_supplied" is shown as "parsed import by <adapter>", because the system does not know which tool made the file. Observed times read "as stated in the file", in both report.md and the review page.
+- **Notes carried, not fixed:**
+  - Assets and ports learned only from revoked evidence are still listed. Services are flagged; assets are not hidden.
+  - The AI permission check exists only in the narrative endpoint. triage, suggest and plan_with_model have no API or worker caller today. Any new model caller must check `ai_processing`, ideally in a shared layer.
+  - A role that reads observations but not artifacts would bypass 0065. No such role exists today.
+  - Task inputs and outbox payloads that name an artifact.
+- **Suites (writer).** check 1039, check-db 224, web-ui 11.

@@ -94,7 +94,10 @@ def test_a_snapshot_without_a_signed_authorization_cannot_be_released():
 def test_a_revoked_authorization_blocks_release():
     result = check_release(CONTENT, SNAPSHOT, scope_revoked=True)
     assert [(i.check, i.detail) for i in result.blockers] == [
-        ("authorization", "authorization was revoked")
+        (
+            "authorization",
+            "the scope revision is no longer approved (revoked, or reset by a stop); take a new snapshot under the current scope",
+        )
     ]
 
 

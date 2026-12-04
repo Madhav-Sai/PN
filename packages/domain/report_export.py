@@ -180,7 +180,13 @@ def render_markdown(
         ] or ["- none recorded"]
         lines += ["", "Evidence:", ""]
         lines += _table(
-            ["Relation", "Source", "Observed", "Artifact SHA-256", "Locator"],
+            [
+                "Relation",
+                "Source",
+                "Observed (as stated in the file)",
+                "Artifact SHA-256",
+                "Locator",
+            ],
             (
                 [
                     md(e["relation"]),
@@ -204,7 +210,7 @@ def render_markdown(
 
 
 SOURCE_LABELS = {
-    "scanner_supplied": "scanner",
+    "scanner_supplied": "parsed import",
     "analyst_supplied": "analyst",
     "vendor_reference": "vendor reference",
     "ai_inference": "AI inference",
@@ -214,10 +220,11 @@ SOURCE_LABELS = {
 
 
 def _source(evidence: dict[str, Any]) -> str:
-    """Plain words for an evidence item's provenance (P-02)."""
+    """Plain words for an evidence item's provenance (P-02). "Parsed import" means an
+    import adapter read the file; it does not prove which tool produced the file."""
     label = SOURCE_LABELS.get(evidence.get("provenance") or "", "not recorded")
     parser = evidence.get("parser")
-    return f"{label} ({parser})" if parser else label
+    return f"{label} by {parser}" if parser else label
 
 
 def _csv(header: list[str], rows: Iterable[list[object]]) -> str:

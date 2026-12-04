@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from ipaddress import ip_network
 from typing import Annotated, Self
@@ -102,6 +102,8 @@ class RulesOfEngagement(BaseModel):
             raise ValueError("expiry must be later than the start time")
         if self.authorization_signed_at >= self.expires_at:
             raise ValueError("the authorization must be signed before the window ends")
+        if self.authorization_signed_at > datetime.now(UTC) + timedelta(minutes=5):
+            raise ValueError("the authorization cannot be signed in the future")
         return self
 
     def snapshot(self) -> dict[str, object]:

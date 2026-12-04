@@ -74,6 +74,9 @@ class ServiceOut(BaseModel):
     current_observation_id: UUID | None
     labels: list[LabelOut]
     observations: list[ObservationOut]
+    # False when every observation of this service came from revoked evidence
+    # (H-09): the port is still listed, but nothing usable supports it.
+    usable_evidence: bool = True
 
 
 class AliasOut(BaseModel):
@@ -221,6 +224,7 @@ def inventory_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter
                         Observation.observed_at.desc().nulls_last(), Observation.id
                     )
                 ).mappings()
+                seen = [ObservationOut.model_validate(o) for o in observations]
                 services.append(
                     ServiceOut(
                         id=row.id,
@@ -236,9 +240,8 @@ def inventory_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter
                             )
                             for label in service_labels(connection, row.id)
                         ],
-                        observations=[
-                            ObservationOut.model_validate(o) for o in observations
-                        ],
+                        observations=seen,
+                        usable_evidence=bool(seen),
                     )
                 )
             aliases = connection.execute(

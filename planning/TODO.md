@@ -639,10 +639,9 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: H-07
   - Acceptance: Mock remote commit timeout does not duplicate export
 
-- [ ] **H-09 — Test evidence revocation and report snapshots**
+- [x] **H-09 — Test evidence revocation and report snapshots**
   - Dependency: H-08
   - Acceptance: Dependent drafts flagged; frozen snapshot preserved
-  - Status: Verified, awaiting review
 
 - [ ] **H-10 — Benchmark local models and offline fallback**
   - Dependency: H-09
@@ -671,15 +670,13 @@ CSV is canonical. Update both via generation; record actual test evidence before
 
 ## P
 
-- [ ] **P-01 — Engagement authorization and client acceptance**
+- [x] **P-01 — Engagement authorization and client acceptance**
   - Dependency: H-15
   - Acceptance: Require signed scope record, owner, expiry, permitted data handling and emergency contacts; expired or missing approval blocks release.
-  - Status: Verified, awaiting review
 
-- [ ] **P-02 — Evidence provenance and source trust**
+- [x] **P-02 — Evidence provenance and source trust**
   - Dependency: P-01
   - Acceptance: Distinguish analyst supplied, scanner supplied, vendor reference and AI inference; reject orphaned evidence and retain original timestamps.
-  - Status: Verified, awaiting review
 
 - [ ] **P-03 — Asset identity reconciliation**
   - Dependency: P-02

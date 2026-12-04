@@ -160,7 +160,13 @@ def check_release(
             Issue("authorization", "scope", "no signed authorization record")
         )
     if scope_revoked:
-        blockers.append(Issue("authorization", "scope", "authorization was revoked"))
+        blockers.append(
+            Issue(
+                "authorization",
+                "scope",
+                "the scope revision is no longer approved (revoked, or reset by a stop); take a new snapshot under the current scope",
+            )
+        )
     # P-02: every cited item resolves to a stored artifact (supporting evidence
     # itself is the missing_reference check below).
     for finding in content["findings"]:

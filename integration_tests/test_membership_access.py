@@ -6991,7 +6991,10 @@ def test_a_revoked_authorization_blocks_release_of_an_earlier_snapshot(
     assert revoked.status_code == 200, revoked.text
     qa = upload_client.get(f"/v1/report-snapshots/{snapshot}/qa", headers=plain).json()
     assert [(b["check"], b["detail"]) for b in qa["blockers"]] == [
-        ("authorization", "authorization was revoked")
+        (
+            "authorization",
+            "the scope revision is no longer approved (revoked, or reset by a stop); take a new snapshot under the current scope",
+        )
     ]
     with other_session(upload_client, organizations, "reviewer") as reviewer:
         blocked = upload_client.post(
@@ -13465,6 +13468,15 @@ def test_h09_revoked_evidence_flags_findings_blocks_release_and_keeps_snapshots(
     assert "artifact.revoked" in actions
 
 
+EARLIER_443 = b"""<?xml version="1.0"?>
+<nmaprun scanner="nmap" version="7.95" start="1767000000">
+<host><status state="up"/><address addr="192.0.2.10" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="443"><state state="open"/>
+<service name="https" product="Example Gateway" version="0.9" method="probed" conf="10"/>
+</port></ports></host>
+</nmaprun>"""
+
+
 def test_h09_revoked_content_is_not_served_and_leaves_the_inventory(
     upload_client, organizations, artifact_store
 ):
@@ -13475,6 +13487,10 @@ def test_h09_revoked_content_is_not_served_and_leaves_the_inventory(
         client, organizations, "h09-inventory"
     )
     artifact = observation["artifact_id"]
+    # An older, separate scan of the same HTTPS service: it must become current
+    # again once the newer evidence is revoked.
+    older = uploaded(client, plain, engagement, EARLIER_443, "application/xml")
+    assert run_import(client, plain, older, "nmap_xml").status_code == 200
     csrf = {**plain}
     assert (
         client.post(f"/v1/artifacts/{artifact}/redactions", headers=csrf).status_code
@@ -13510,6 +13526,17 @@ def test_h09_revoked_content_is_not_served_and_leaves_the_inventory(
     refused(client.get(pending_download, headers=plain))
     # The inventory no longer shows or uses its observations...
     assert artifact not in seen(host_id)
+    services = {
+        s["port"]: s
+        for s in client.get(f"/v1/assets/{host_id}", headers=plain).json()["services"]
+    }
+    https = services[443]
+    assert https["usable_evidence"]
+    assert [o["artifact_id"] for o in https["observations"]] == [older]
+    assert https["current_observation_id"] == https["observations"][0]["id"]
+    only_revoked = services[22]
+    assert not only_revoked["usable_evidence"]
+    assert only_revoked["current_observation_id"] is None
     with as_member(organizations, "lead") as (connection, _):
         visible = connection.scalar(
             select(func.count())

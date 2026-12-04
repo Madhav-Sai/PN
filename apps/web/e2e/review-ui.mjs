@@ -108,7 +108,7 @@ try {
   check((await page.locator("tr[data-relation]").count()) === 2, "evidence rows missing");
   check((await page.locator("tr[data-relation=contradicts]").count()) === 1, "contradiction row missing");
   const sources = await page.getByTestId("provenance").allInnerTexts();
-  check(sources[0]?.startsWith("Scanner (parsed), observed") && sources[1] === "Analyst",
+  check(sources[0]?.startsWith("Parsed import, observed") && sources[0]?.includes("as stated in the file") && sources[1] === "Analyst",
     `evidence sources not shown: ${JSON.stringify(sources)}`);
   const history = await page.getByTestId("history").innerText();
   check(/r1: candidate[\s\S]*r2: confirmed[\s\S]*Configuration export reviewed[\s\S]*r3: candidate/.test(history), `status history wrong: ${history}`);

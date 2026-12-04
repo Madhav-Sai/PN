@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from pydantic import ValidationError
 
@@ -79,3 +81,15 @@ def test_the_signed_authorization_record_defaults_to_local_ai_only():
     del missing["client_authorizer"]
     with pytest.raises(ValidationError):
         RulesOfEngagement.model_validate(missing)
+
+
+def test_an_authorization_cannot_be_signed_in_the_future():
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    rules = {
+        **VALID_RULES,
+        "authorization_signed_at": tomorrow.isoformat(),
+        "starts_at": tomorrow.isoformat(),
+        "expires_at": (tomorrow + timedelta(days=2)).isoformat(),
+    }
+    with pytest.raises(ValidationError, match="signed in the future"):
+        RulesOfEngagement.model_validate(rules)

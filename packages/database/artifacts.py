@@ -260,6 +260,25 @@ def revoke(connection: Connection, artifact_id: UUID, reason: str) -> int:
         text("SELECT sentinel.revoke_artifact(:artifact, :reason)"),
         {"artifact": artifact_id, "reason": reason},
     ).scalar_one()
+    # Observations of revoked artifacts are now hidden (0065). A service whose
+    # current observation came from one falls back to its newest remaining one,
+    # or to none, so older valid facts are used again (H-09 review).
+    connection.execute(
+        text("""
+            UPDATE sentinel.services AS s
+            SET current_observation_id = (
+                SELECT o.id FROM sentinel.observations AS o
+                WHERE o.service_id = s.id
+                ORDER BY o.observed_at DESC NULLS LAST, o.created_at DESC, o.id
+                LIMIT 1)
+            WHERE s.engagement_id = (
+                    SELECT engagement_id FROM sentinel.artifacts WHERE id = :artifact)
+              AND s.current_observation_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM sentinel.observations AS v
+                              WHERE v.id = s.current_observation_id)
+        """),
+        {"artifact": artifact_id},
+    )
     return count
 
 
