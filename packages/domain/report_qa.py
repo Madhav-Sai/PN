@@ -161,6 +161,15 @@ def check_release(
         )
     if scope_revoked:
         blockers.append(Issue("authorization", "scope", "authorization was revoked"))
+    # P-02: every cited item resolves to a stored artifact (supporting evidence
+    # itself is the missing_reference check below).
+    for finding in content["findings"]:
+        where = f"finding {finding['id']}"
+        items = finding["evidence"]
+        if any(not e.get("artifact_sha256") or not e.get("artifact_id") for e in items):
+            blockers.append(
+                Issue("orphaned_evidence", where, "evidence without a stored artifact")
+            )
     texts = {name: render(name, content, snapshot) for name in EXPORTS}
     if narrative is not None:
         texts["narrative"] = "\n\n".join(

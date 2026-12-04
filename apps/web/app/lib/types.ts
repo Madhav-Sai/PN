@@ -5,6 +5,10 @@ export type Evidence = {
   locator: string;
   relation: "supports" | "contradicts" | "context";
   note: string | null;
+  // P-02: computed by the server from stored facts.
+  provenance?: "scanner_supplied" | "analyst_supplied" | "synthetic_fixture";
+  observed_at?: string | null;
+  received_at?: string | null;
 };
 
 export type Finding = {
@@ -15,6 +19,7 @@ export type Finding = {
   summary: string;
   cwe: string | null;
   origin: string;
+  provenance?: "analyst_supplied" | "deterministic_rule" | "ai_inference";
   status: string;
   uncertainty: string;
   reviewed_by: string | null;

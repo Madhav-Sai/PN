@@ -1,3 +1,4 @@
+import copy
 import csv
 import io
 
@@ -229,3 +230,26 @@ def test_the_report_says_whether_it_is_released():
     released = render_markdown(CONTENT, SNAPSHOT, release)
     assert "DRAFT" not in released
     assert "release `rel-2`" in released and "amending release `rel-1`" in released
+
+
+def test_report_shows_each_evidence_source_and_its_original_time():
+    content = copy.deepcopy(CONTENT)
+    content["findings"][0]["evidence"][0].update(
+        provenance="scanner_supplied",
+        parser="nmap_xml",
+        observed_at="2026-11-30T08:00:00+00:00",
+    )
+    content["findings"][0]["vendor_references"] = [
+        {
+            "advisory_id": "PN-ADV-0001",
+            "advisory_version": "1",
+            "basis": "version",
+            "provenance": "vendor_reference",
+        }
+    ]
+    text = render("report.md", content, SNAPSHOT)
+    assert "| scanner \\(nmap\\_xml\\) |" in text
+    assert "2026-11-30T08:00:00\\+00:00" in text
+    assert "PN-ADV-0001" in text
+    # Older snapshots without provenance still render, plainly.
+    assert "not recorded" in render("report.md", CONTENT, SNAPSHOT)

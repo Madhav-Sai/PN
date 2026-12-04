@@ -24,6 +24,7 @@ from packages.database.models import (
 from packages.domain.advisories import Advisory, Basis, assess
 from packages.domain.cvss import CALCULATOR, base_score
 from packages.domain.identity import EngagementId, OrganizationId, UserId
+from packages.domain.provenance import evidence_provenance, finding_provenance
 
 
 @dataclass(frozen=True)
@@ -159,8 +160,32 @@ def finding_detail(
             )
         )
     }
+    # P-02: each item's source and original times, computed from stored facts.
+    facts = {
+        row.id: row
+        for row in connection.execute(
+            select(Artifact.id, Artifact.source, Artifact.received_at).where(
+                Artifact.id.in_([row["artifact_id"] for row in evidence_rows])
+            )
+        )
+    }
+    observed = dict(
+        connection.execute(
+            select(Observation.id, Observation.observed_at).where(
+                Observation.id.in_(
+                    [r["observation_id"] for r in evidence_rows if r["observation_id"]]
+                )
+            )
+        ).all()
+    )
     for row in evidence_rows:
         row["revoked"] = row["artifact_id"] in revoked
+        fact = facts.get(row["artifact_id"])
+        row["provenance"] = evidence_provenance(
+            fact.source if fact else "upload", row["observation_id"]
+        ).value
+        row["received_at"] = fact.received_at if fact else None
+        row["observed_at"] = observed.get(row["observation_id"])
     instance_rows = [dict(row) for row in instances]
     relations = Counter(row["relation"] for row in evidence_rows)
     # Every service label disagreement on an affected service is shown as well.
@@ -195,6 +220,7 @@ def finding_detail(
     )
     return {
         **dict(finding),
+        "provenance": finding_provenance(finding["origin"]).value,
         "instances": instance_rows,
         "evidence": evidence_rows,
         "evidence_revoked": bool(revoked),

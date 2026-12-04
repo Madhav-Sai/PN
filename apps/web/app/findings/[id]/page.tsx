@@ -12,6 +12,12 @@ import { Notice, Status, When, withOrg } from "../../lib/ui";
 
 const CLOSED = new Set(["duplicate", "rejected"]);
 const DECIDED = new Set(["confirmed", "rejected", "duplicate"]);
+const PROVENANCE: Record<string, string> = {
+  scanner_supplied: "Scanner (parsed)",
+  analyst_supplied: "Analyst",
+  synthetic_fixture: "Synthetic fixture",
+};
+
 const RELATIONS: Record<string, string> = {
   supports: "Supports",
   contradicts: "Contradicts",
@@ -499,6 +505,7 @@ export default function FindingPage() {
             <tr>
               <th scope="col">Relation</th>
               <th scope="col">Locator</th>
+              <th scope="col">Provided by</th>
               <th scope="col">Source</th>
             </tr>
           </thead>
@@ -509,6 +516,10 @@ export default function FindingPage() {
                 <td>
                   <code>{item.locator}</code>
                   {item.note ? ` — ${item.note}` : ""}
+                </td>
+                <td data-testid="provenance">
+                  {PROVENANCE[item.provenance ?? ""] ?? "Not recorded"}
+                  {item.observed_at ? <>, observed <When value={item.observed_at} /></> : null}
                 </td>
                 <td>
                   <Link href={withOrg(`/artifacts/${item.artifact_id}`, org.id)}>Inspect source artifact</Link>

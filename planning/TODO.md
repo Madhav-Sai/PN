@@ -679,6 +679,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **P-02 — Evidence provenance and source trust**
   - Dependency: P-01
   - Acceptance: Distinguish analyst supplied, scanner supplied, vendor reference and AI inference; reject orphaned evidence and retain original timestamps.
+  - Status: Verified, awaiting review
 
 - [ ] **P-03 — Asset identity reconciliation**
   - Dependency: P-02

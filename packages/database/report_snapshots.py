@@ -21,17 +21,24 @@ from sqlalchemy.exc import IntegrityError
 from packages.database.audit import record_event
 from packages.database.coverage_report import coverage_report
 from packages.database.models import (
+    AdvisoryMatch,
     Artifact,
     Asset,
     Engagement,
     EvidenceLink,
     Finding,
     FindingInstance,
+    Observation,
     ReportSnapshot,
     ScopeRevision,
 )
 from packages.domain.identity import OrganizationId, ScopeRevisionStatus, UserId
 from packages.domain.methodology import LoadedCatalog
+from packages.domain.provenance import (
+    Provenance,
+    evidence_provenance,
+    finding_provenance,
+)
 
 SCHEMA = "pn.report-snapshot.v1"
 SEVERITIES = ("critical", "high", "medium", "low", "none", "unscored")
@@ -111,10 +118,25 @@ def _findings(connection: Connection, engagement_id: UUID) -> list[dict[str, Any
                 EvidenceLink.relation,
                 EvidenceLink.note,
                 Artifact.sha256,
+                Artifact.source,
+                Artifact.received_at,
+                Observation.parser,
+                Observation.observed_at,
             )
             .join(Artifact, Artifact.id == EvidenceLink.artifact_id)
+            .outerjoin(Observation, Observation.id == EvidenceLink.observation_id)
             .where(EvidenceLink.finding_id == row["id"])
             .order_by(EvidenceLink.created_at, EvidenceLink.id)
+        ).all()
+        vendor = connection.execute(
+            select(
+                AdvisoryMatch.advisory_id,
+                AdvisoryMatch.advisory_version,
+                AdvisoryMatch.basis,
+            )
+            .where(AdvisoryMatch.finding_id == row["id"])
+            .distinct()
+            .order_by(AdvisoryMatch.advisory_id, AdvisoryMatch.advisory_version)
         ).all()
         findings.append(
             {
@@ -125,6 +147,7 @@ def _findings(connection: Connection, engagement_id: UUID) -> list[dict[str, Any
                 "summary": row["summary"],
                 "cwe": row["cwe"],
                 "origin": row["origin"],
+                "provenance": finding_provenance(row["origin"]).value,
                 "uncertainty": row["uncertainty"],
                 "severity": {
                     "cvss_version": row["cvss_version"],
@@ -163,8 +186,24 @@ def _findings(connection: Connection, engagement_id: UUID) -> list[dict[str, Any
                         "locator": e.locator,
                         "relation": e.relation,
                         "note": e.note,
+                        # P-02: the source, and the original times, never import time.
+                        "provenance": evidence_provenance(
+                            e.source, e.observation_id
+                        ).value,
+                        "parser": e.parser,
+                        "observed_at": _iso(e.observed_at),
+                        "received_at": _iso(e.received_at),
                     }
                     for e in evidence
+                ],
+                "vendor_references": [
+                    {
+                        "advisory_id": v.advisory_id,
+                        "advisory_version": v.advisory_version,
+                        "basis": v.basis,
+                        "provenance": Provenance.VENDOR.value,
+                    }
+                    for v in vendor
                 ],
             }
         )

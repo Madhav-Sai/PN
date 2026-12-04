@@ -96,3 +96,9 @@ def test_a_revoked_authorization_blocks_release():
     assert [(i.check, i.detail) for i in result.blockers] == [
         ("authorization", "authorization was revoked")
     ]
+
+
+def test_evidence_that_resolves_to_no_stored_artifact_blocks_release():
+    content = copy.deepcopy(CONTENT)
+    content["findings"][0]["evidence"][0]["artifact_sha256"] = None
+    assert checks(check_release(content, SNAPSHOT)) == ["orphaned_evidence"]

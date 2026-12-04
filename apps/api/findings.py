@@ -86,6 +86,8 @@ class FindingOut(BaseModel):
     cwe: str | None
     check_id: UUID | None
     origin: str
+    # P-02: analyst_supplied, deterministic_rule or ai_inference (detail only).
+    provenance: str | None = None
     status: str
     reviewed_by: UUID | None
     review_reason: str | None

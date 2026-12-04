@@ -25,8 +25,10 @@ const finding = {
   cvss_score: "5.9", cvss_severity: "medium",
   instances: [{ id: "i1", asset_id: "asset-1", service_id: "service-1", instance_status: "unknown" }],
   evidence: [
-    { id: "e1", artifact_id: ARTIFACT, observation_id: "o1", locator: "/observations/0", relation: "supports", note: null },
-    { id: "e2", artifact_id: ARTIFACT, observation_id: "o2", locator: "/observations/3", relation: "contradicts", note: null },
+    { id: "e1", artifact_id: ARTIFACT, observation_id: "o1", locator: "/observations/0", relation: "supports", note: null,
+      provenance: "scanner_supplied", observed_at: "2026-11-30T08:00:00Z" },
+    { id: "e2", artifact_id: ARTIFACT, observation_id: "o2", locator: "/observations/3", relation: "contradicts", note: null,
+      provenance: "analyst_supplied", observed_at: null },
   ],
   conflicts: { supporting: 1, contradicting: 1, has_conflicts: true,
     service_label_conflicts: [{ service_id: "service-1", labels: [{ name: "https" }, { name: "http" }] }],
@@ -105,6 +107,9 @@ try {
   check(await page.getByRole("alert").filter({ hasText: "Conflicting evidence" }).isVisible(), "conflicts not shown");
   check((await page.locator("tr[data-relation]").count()) === 2, "evidence rows missing");
   check((await page.locator("tr[data-relation=contradicts]").count()) === 1, "contradiction row missing");
+  const sources = await page.getByTestId("provenance").allInnerTexts();
+  check(sources[0]?.startsWith("Scanner (parsed), observed") && sources[1] === "Analyst",
+    `evidence sources not shown: ${JSON.stringify(sources)}`);
   const history = await page.getByTestId("history").innerText();
   check(/r1: candidate[\s\S]*r2: confirmed[\s\S]*Configuration export reviewed[\s\S]*r3: candidate/.test(history), `status history wrong: ${history}`);
   for (const problem of await audit(page, "finding")) failures.push(problem);

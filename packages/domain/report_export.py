@@ -180,14 +180,44 @@ def render_markdown(
         ] or ["- none recorded"]
         lines += ["", "Evidence:", ""]
         lines += _table(
-            ["Relation", "Artifact SHA-256", "Locator"],
+            ["Relation", "Source", "Observed", "Artifact SHA-256", "Locator"],
             (
-                [md(e["relation"]), f"`{e['artifact_sha256']}`", md(e["locator"])]
+                [
+                    md(e["relation"]),
+                    md(_source(e)),
+                    md(e.get("observed_at") or "not recorded"),
+                    f"`{e['artifact_sha256']}`",
+                    md(e["locator"]),
+                ]
                 for e in finding["evidence"]
             ),
         )
+        references = finding.get("vendor_references") or []
+        if references:
+            lines += ["", "Vendor references (matched to observed versions):", ""]
+            lines += [
+                f"- {md(v['advisory_id'])} {md(v['advisory_version'])} ({md(v['basis'])})"
+                for v in references
+            ]
         lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
+
+
+SOURCE_LABELS = {
+    "scanner_supplied": "scanner",
+    "analyst_supplied": "analyst",
+    "vendor_reference": "vendor reference",
+    "ai_inference": "AI inference",
+    "deterministic_rule": "rule",
+    "synthetic_fixture": "synthetic fixture",
+}
+
+
+def _source(evidence: dict[str, Any]) -> str:
+    """Plain words for an evidence item's provenance (P-02)."""
+    label = SOURCE_LABELS.get(evidence.get("provenance") or "", "not recorded")
+    parser = evidence.get("parser")
+    return f"{label} ({parser})" if parser else label
 
 
 def _csv(header: list[str], rows: Iterable[list[object]]) -> str:

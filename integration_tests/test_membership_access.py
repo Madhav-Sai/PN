@@ -7033,6 +7033,18 @@ def test_no_model_sees_an_engagement_whose_client_refused_ai(
         ).json()["content"]
         assert content["scope"]["ai_processing"] == "none"
         assert content["scope"]["client_authorizer"] == "Synthetic client CISO"
+        # P-02: the source of each item and its original time are frozen too.
+        cited = content["findings"][0]
+        assert cited["provenance"] == "analyst_supplied"
+        assert cited["evidence"][0]["provenance"] == "scanner_supplied"
+        assert cited["evidence"][0]["parser"]
+        assert cited["evidence"][0]["received_at"]
+        assert "observed_at" in cited["evidence"][0]
+        assert cited["vendor_references"] == []
+        detail = client.get(f"/v1/findings/{made['id']}", headers=plain).json()
+        assert detail["provenance"] == "analyst_supplied"
+        assert detail["evidence"][0]["provenance"] == "scanner_supplied"
+        assert detail["evidence"][0]["received_at"]
         refused = client.post(
             f"/v1/report-snapshots/{snapshot['id']}/narratives", headers=plain
         )

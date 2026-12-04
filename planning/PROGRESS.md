@@ -3278,3 +3278,20 @@ Recorded in `docs/operations/backup-restore.md`.
 - **Not covered (Minor, carried):** task inputs and outbox payloads that name an artifact. Workers read evidence only through `leased_evidence`, which the policy now filters.
 - **Tests.** New `test_h09_revoked_content_is_not_served_and_leaves_the_inventory` is the reviewer's probe as a regression test. Mutation: the policy as `USING (true)` fails at "artifact not in seen(host)". `scripts/check-db.sh -q` 223 passed; `scripts/check.sh` 1033 passed.
 - **Limitation.** The policy adds an anti-join to every observation read. The H-12 benchmark should be re-run on the real server (M7-04).
+
+## 2026-12-04 — P-02 Evidence provenance and source trust (Verified, awaiting review)
+
+- `packages/domain/provenance.py` computes provenance from stored facts, never from the request:
+  - Evidence: `scanner_supplied` when a parser observation is cited; `analyst_supplied` for a file, note or redacted copy cited by locator; `synthetic_fixture` for fixtures. Models cannot create artifacts, so evidence is never AI inference.
+  - Findings: `analyst_supplied`, `deterministic_rule` or `ai_inference`, from `origin`.
+  - Advisory matches: `vendor_reference`.
+- Original timestamps are kept and shown. Finding detail and snapshots carry each item's provenance, its parser, the scanner's `observed_at` and the artifact's `received_at`. Snapshots also list `vendor_references` (advisory ID, version, basis). `report.md` adds "Source" and "Observed" columns and a vendor-reference list. Older snapshots render "not recorded".
+- Orphaned evidence:
+  - The existing database guards (0021 policy, 0028 policy, 0058 trigger) already refuse an observation that is not from the cited artifact, and composite foreign keys bind each artifact to its engagement.
+  - Release QA adds `orphaned_evidence` for any cited item without a stored artifact or hash. Empty supporting evidence stays `missing_reference`.
+- The web finding page shows "Provided by" for each item (scanner, analyst or fixture, with the observed time).
+- Tests:
+  - `scripts/check.sh`: 1037 passed (new `tests/test_provenance.py`, plus QA and report cases).
+  - `scripts/check-db.sh -q`: 223 passed. The P-01 integration test also asserts provenance and times in the snapshot and in finding detail.
+  - `scripts/check-web-ui.sh`: 11 PASS. The review screen shows the sources.
+- Next: P-03.
