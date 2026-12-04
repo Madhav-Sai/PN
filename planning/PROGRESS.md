@@ -2955,3 +2955,19 @@ All three tasks are now **Done**. The out-of-order start of M8-01, M7-06 and M7-
 The temporary worktree, rollback images and keys were removed afterwards.
 
 **Rollback caveat found:** downgrading 0060 drops legal holds and deletion requests. The runbook forbids that downgrade while a hold or pending request exists, and lists downgrades that drop data.
+
+## 2026-12-04 — M7-13 G7 checklist and release candidate notes (Verified, awaiting review)
+`docs/release/G7-CHECKLIST.md` and `RELEASE-NOTES.md` cover MVP candidate 0.7.0-rc.1. It is untagged; it gets a tag only after the owner approves the gate.
+
+**G7: NOT PASSED.**
+
+| Criterion | Status |
+|---|---|
+| Private deployment | Missing: M7-04/05 need the owner |
+| Open High issues | S-1 (Python 3.12 CVE) and S-3 (no human security review) |
+| Performance | Measured on the development container only |
+| Isolation, backup and restore, security tests, documentation, rollback drill | Evidenced |
+
+The known limitations are published.
+
+**Milestone gate:** stop here for the independent G7 review, as the rules require. The review of the M7-08/09 fixes and of M7-10..13 was requested together.

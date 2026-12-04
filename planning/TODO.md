@@ -498,6 +498,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-13 — Create versioned MVP release and G7 checklist**
   - Dependency: M7-12
   - Acceptance: All required gate evidence attached; known limitations published.
+  - Status: Verified, awaiting review
 
 ## M8
 
