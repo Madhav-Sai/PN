@@ -3221,7 +3221,8 @@ def test_m8_01_unfinished_scanner_report_imports_as_incomplete(
     response = run_import(upload_client, headers, artifact, "greenbone_xml")
     assert response.status_code == 200, response.text
     assert response.json()["complete"] is False
-    # A Nessus file offered to the Greenbone adapter is refused, never guessed at.
+    # A Nessus file offered to the Greenbone adapter is refused, never guessed at;
+    # it stays quarantined so the right adapter can still import it (P-09).
     wrong = uploaded(
         upload_client,
         headers,
@@ -3230,8 +3231,8 @@ def test_m8_01_unfinished_scanner_report_imports_as_incomplete(
         "application/xml",
     )
     refused = run_import(upload_client, headers, wrong, "greenbone_xml")
-    assert refused.json()["state"] == "rejected"
-    assert refused.json()["reason"] == "invalid_input: not_greenbone_xml"
+    assert refused.json()["state"] == "quarantined"
+    assert refused.json()["reason"] == "unsupported: not_greenbone_xml"
 
 
 CROSS_CHECK = [
@@ -13996,3 +13997,90 @@ def test_p08_business_priority_is_separate_from_cvss_and_unknown_by_default(
         headers=plain,
     )
     assert refused.status_code == 422
+
+
+def nmap_scan(version: str) -> bytes:
+    return f"""<?xml version="1.0"?>
+<nmaprun scanner="nmap" version="{version}" start="1768471200">
+<host><status state="up"/><address addr="192.0.2.1" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="22"><state state="open"/>
+<service name="ssh" method="probed" conf="10"/></port></ports></host>
+</nmaprun>""".encode()
+
+
+def test_p09_import_compatibility_matrix(upload_client, organizations, artifact_store):
+    """P-09: tested and untested versions import; out-of-range versions and other
+    tools' formats stay quarantined; malformed and truncated files are rejected;
+    duplicate exports add no new inventory; oversized uploads are refused."""
+    client = upload_client
+    engagement, _, headers = approved_scope(client, organizations, "p09-matrix")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+
+    def attempt(data, adapter="nmap_xml", media="application/xml"):
+        artifact = uploaded(client, plain, engagement, data, media)
+        response = run_import(client, plain, artifact, adapter)
+        assert response.status_code == 200, response.text
+        return artifact, response.json()
+
+    def last_attempt(artifact):
+        with organizations.admin.connect() as connection:
+            return connection.execute(
+                select(ImportAttempt.outcome, ImportAttempt.detail)
+                .where(ImportAttempt.artifact_id == UUID(artifact))
+                .order_by(ImportAttempt.created_at.desc())
+                .limit(1)
+            ).one()
+
+    tested, result = attempt(nmap_scan("7.95"))
+    assert result["state"] == "accepted"
+    assert "untested" not in (last_attempt(tested).detail or "")
+
+    untested, result = attempt(nmap_scan("7.94"))
+    assert result["state"] == "accepted"
+    assert "untested: version 7.94" in last_attempt(untested).detail
+
+    too_old, result = attempt(nmap_scan("6.40"))
+    assert result["state"] == "quarantined"
+    assert result["reason"].startswith("unsupported: version 6.40")
+    assert last_attempt(too_old).outcome == "unsupported"
+
+    # Another tool's export sent to the wrong adapter stays quarantined, and the
+    # right adapter can still import it.
+    nessus = (ROOT_DIR / "fixtures/nessus/v1/imports/nessus-scan.nessus").read_bytes()
+    wrong, result = attempt(nessus)
+    assert result["state"] == "quarantined"
+    assert last_attempt(wrong).outcome == "unsupported"
+    retried = run_import(client, plain, wrong, "nessus_v2")
+    assert retried.status_code == 200 and retried.json()["state"] == "accepted"
+    assert "untested" in last_attempt(wrong).detail  # Nessus states no version.
+
+    # Broken files are rejected, never half-imported.
+    malformed, result = attempt(b"<nmaprun scanner='nmap' version='7.95'><host>")
+    assert result["state"] == "rejected"
+    truncated, result = attempt(nmap_scan("7.95")[:-40])
+    assert result["state"] == "rejected"
+
+    # A duplicate export adds evidence, never new assets or services.
+    def inventory_size():
+        with organizations.admin.connect() as connection:
+            return (
+                connection.scalar(
+                    select(func.count())
+                    .select_from(Asset)
+                    .where(Asset.engagement_id == engagement)
+                ),
+                connection.scalar(
+                    select(func.count())
+                    .select_from(Service)
+                    .where(Service.engagement_id == engagement)
+                ),
+            )
+
+    before = inventory_size()
+    duplicate, result = attempt(nmap_scan("7.95") + b"\n")
+    assert result["state"] == "accepted"
+    assert inventory_size() == before
+
+    # Oversized uploads never reach a parser.
+    huge = upload(client, plain, engagement, b"x" * (4096 + 1), "application/xml")
+    assert huge.status_code == 413

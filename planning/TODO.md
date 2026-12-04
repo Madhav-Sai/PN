@@ -694,19 +694,18 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: P-05
   - Acceptance: Test backported patches, ambiguous versions and disabled features; version-only observations cannot become confirmed findings.
 
-- [ ] **P-07 — Manual validation workflow**
+- [x] **P-07 — Manual validation workflow**
   - Dependency: P-06
   - Acceptance: Analyst records independently collected evidence, reviewer identity and limitations; model cannot approve its own finding.
-  - Status: Verified, awaiting review
 
-- [ ] **P-08 — Severity and business context**
+- [x] **P-08 — Severity and business context**
   - Dependency: P-07
   - Acceptance: Deterministic CVSS calculation with versioned vectors; business priority separate; missing context visibly unknown.
-  - Status: Verified, awaiting review
 
 - [ ] **P-09 — Import compatibility matrix**
   - Dependency: P-08
   - Acceptance: Test supported tool versions and malformed, truncated, oversized and duplicate exports; quarantine unsupported formats.
+  - Status: Verified, awaiting review
 
 - [ ] **P-10 — Client confidentiality controls**
   - Dependency: P-09

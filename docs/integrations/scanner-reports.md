@@ -27,3 +27,28 @@ The import never changes the approved scope. Each address is classified by the d
 ## Safety limits (parser runs in the isolated, network-less worker)
 
 Any DOCTYPE is refused (neither format uses one), so no entities, external DTDs or notations. Depth at most 32, at most 2,000,000 elements, attributes at most 1,024 characters, collected text at most 4,096 characters per element (only the fields listed above are collected, so long certificates or banners in other host details are skipped, not refused), at most 65,536 hosts, 1,000,000 results and 64 CVEs per result. Errors name the rule and the element path, never the input text.
+
+## Compatibility matrix (P-09)
+
+Defined in `packages/domain/compatibility.py` and checked on every import against the version the file itself states.
+
+| Adapter | Tested (fixtures) | Accepted, untested | Refused as unsupported |
+|---|---|---|---|
+| `nmap_xml` | Nmap 7.95 | other 7.x | any other version, or none stated |
+| `scanrunner` | ScanRunner 1.7.3 with Nmap 7.95 | Nmap 7.x inside | any other Nmap version inside |
+| `nessus_v2` | none: a `.nessus` export states no Nessus version | every export | none |
+| `greenbone_xml` | GVM 22.4 | other 22.x, or no version stated | any other version |
+| `synthetic_network_v1` | schema v1 | none | other schema versions (contract) |
+
+What happens to a file:
+
+| Case | Result |
+|---|---|
+| Tested version | Imported |
+| Untested version in the accepted range | Imported. The import attempt and the audit event say `UNTESTED`, so a reviewer knows the parser has not been checked against that version |
+| Version outside the range, or another tool's format (for example a Nessus file sent to the Nmap adapter) | Nothing is imported. The evidence **stays quarantined** (attempt outcome `unsupported`), so it can be imported with the right adapter |
+| Malformed or truncated file | Rejected. Nothing is half-imported |
+| Duplicate export | Imported as separate evidence. Assets and services are reused, never duplicated |
+| Oversized upload | Refused at upload (413). It never reaches a parser |
+
+To support a new version, add a sanitized fixture for it and list the version as tested.

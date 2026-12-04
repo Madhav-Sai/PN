@@ -35,6 +35,7 @@ from packages.database.models import (
     Service,
 )
 from packages.database.models import Observation as ObservationRow
+from packages.domain.compatibility import classify, is_format_mismatch
 from packages.domain.identity import ArtifactId, ArtifactState, EngagementStatus, UserId
 from packages.domain.imports import (
     Adapter,
@@ -141,6 +142,46 @@ def record_attempt(
     )
 
 
+def _unsupported(
+    connection: Connection,
+    artifact: ArtifactRecord,
+    actor: UserId,
+    adapter: Adapter,
+    detail: str,
+    version: str | None = None,
+) -> ImportSummary:
+    """P-09: another tool's format, or a version outside the accepted range. Nothing
+    is imported and the evidence stays quarantined for another adapter."""
+    record_attempt(
+        connection,
+        artifact=artifact,
+        adapter=adapter,
+        outcome="unsupported",
+        actor=actor,
+        detail=detail,
+        version=version,
+    )
+    record_event(
+        connection,
+        org_id=artifact.org_id,
+        actor=actor,
+        action="artifact.import_unsupported",
+        object_type="artifact",
+        object_id=artifact.id,
+        outcome=Outcome.FAILED,
+        reason=f"{adapter.name}: {detail}"[:500],
+    )
+    return ImportSummary(
+        artifact.id,
+        ArtifactState.QUARANTINED,
+        adapter.name,
+        0,
+        0,
+        0,
+        f"unsupported: {detail}",
+    )
+
+
 def _reject(
     connection: Connection,
     artifact: ArtifactRecord,
@@ -243,6 +284,8 @@ def record_import(
                 0,
                 f"retryable {status}: {error}",
             )
+        if status == "invalid_input" and is_format_mismatch(error):
+            return _unsupported(connection, artifact, actor, adapter, error)
         record_attempt(
             connection,
             artifact=artifact,
@@ -277,6 +320,11 @@ def record_import(
             version=version,
         )
         return _reject(connection, artifact, actor, adapter, "input_hash_mismatch")
+    level, compatibility = classify(adapter.name, result.get("output") or {})
+    if level == "unsupported":
+        return _unsupported(
+            connection, artifact, actor, adapter, compatibility, version=version
+        )
 
     # Every address the import mentions becomes (or reuses) one stable asset.
     seen: dict[str, list[datetime]] = {}
@@ -483,7 +531,17 @@ def record_import(
         outcome="completed" if parsed.complete else "incomplete",
         actor=actor,
         version=version,
-        detail=None if parsed.complete else "source did not record a successful finish",
+        detail="; ".join(
+            part
+            for part in (
+                None
+                if parsed.complete
+                else "source did not record a successful finish",
+                f"untested: {compatibility}" if level == "untested" else None,
+            )
+            if part
+        )
+        or None,
     )
     record_event(
         connection,
@@ -498,6 +556,7 @@ def record_import(
             f"{len(aliases)} aliases, {relationships} relationships; "
             f"normalized output {derived.id}; "
             + ("complete" if parsed.complete else "INCOMPLETE source")
+            + (f"; UNTESTED {compatibility}" if level == "untested" else "")
         ),
     )
     return ImportSummary(

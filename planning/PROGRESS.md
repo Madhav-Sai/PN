@@ -3437,3 +3437,32 @@ Recorded in `docs/operations/backup-restore.md`.
 - **P-05 note.** Drift now considers every other observation of the service, up to the 200 most recently recorded, not just the one claiming the latest time. A far-future claim with the old values therefore cannot mask a real change. This is tested in `test_freshness.py`.
 - **P-06 note.** Distribution names without digits (Debian, Red Hat, RHEL, CentOS, Rocky, AlmaLinux, Oracle Linux, Alpine, Fedora, Amazon Linux) now mark a version as possibly backported, so it is unknown.
 - **Suites.** `scripts/check.sh`: 1076 passed. `scripts/check-db.sh -q`: 228 passed. One new harmless reflection warning comes from the `NOT VALID` constraint.
+
+## 2026-12-04 — Review of the P-07 fix, P-05/P-06 notes and P-08 (reviewer at e2bc296): Done
+
+- **Verdicts.** All accepted. The P-07 Major is fixed; the dropped `received_at` condition was caught as a mutation. P-08 was accepted with notes.
+- **Reviewer's suites.** check 1076, check-db 228, web-ui 11.
+- **P-07 Minor.** A byte-identical re-upload of the model's own scanner file, uploaded after the draft, still counted as independent evidence. Uploads are not deduplicated by hash.
+- **P-08 note.** The business rationale was not in release QA's raw-field secret scan.
+- Both are fixed in the follow-up below.
+
+## 2026-12-04 — P-09 Import compatibility matrix (Verified, awaiting review)
+
+- **The matrix.** `packages/domain/compatibility.py` lists each adapter's tested versions and accepted range:
+  - Nmap: 7.95 tested; any 7.x accepted.
+  - ScanRunner: checks the Nmap versions inside it.
+  - Nessus: the export states no version, so every file is untested.
+  - Greenbone: 22.4 tested; any 22.x accepted.
+  - Synthetic: versioned by its own schema.
+- **What happens to each file:**
+  - **Another tool's format, or a version outside the range:** nothing is imported, and the evidence stays quarantined (new attempt outcome `unsupported`, migration 0070). It can still be imported with the right adapter. Before this, such a file was rejected permanently.
+  - **Untested version in the range:** imported, with UNTESTED on the attempt and on the audit event.
+  - **Malformed or truncated:** still rejected.
+  - **Duplicate export:** reuses the existing assets and services.
+  - **Oversized:** refused at upload with 413.
+- **Tests:**
+  - `tests/test_compatibility.py`: 15 matrix cases; every adapter has a policy; format mismatch is told apart from a broken file.
+  - `test_p09_import_compatibility_matrix`: every case end to end, including a Nessus file sent to the Nmap adapter and then imported with the right one.
+  - The M8-01 test was updated: a wrong-format file is now quarantined, not rejected.
+- **Documentation.** The matrix is in `docs/integrations/scanner-reports.md`.
+- **Suites.** `scripts/check.sh` 1093 passed, `scripts/check-db.sh -q` 229 passed, `scripts/check-web-ui.sh` 11 PASS.
