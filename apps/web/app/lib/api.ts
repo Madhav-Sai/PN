@@ -49,15 +49,29 @@ export async function api<T>(
   return parse<T>(response);
 }
 
+/** Degraded states (H-01, H-07, H-09) in plain words: what happened and what to do. */
+export const DEGRADED: Record<string, string> = {
+  database_unavailable:
+    "The database is not reachable right now. Nothing was changed; try again in a minute.",
+  storage_full:
+    "Evidence storage is full. Nothing was stored; ask the operator to free disk space.",
+  retry: "Someone else changed this at the same moment. Nothing was lost; try again.",
+  model_unavailable:
+    "The local AI model is not available. Everything else works; write this part by hand.",
+  evidence_revoked: "That evidence was revoked and can no longer be used.",
+};
+
 async function parse<T>(response: Response): Promise<T> {
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     reportStatus(response.status);
     const detail = (data as { detail?: unknown } | null)?.detail;
     const code =
-      typeof detail === "object" && detail !== null ? (detail as { code?: string }).code : undefined;
+      (typeof detail === "object" && detail !== null ? (detail as { code?: string }).code : undefined) ??
+      (data as { code?: string } | null)?.code;
     const message =
-      typeof detail === "string" ? detail : code ?? `request failed (${response.status})`;
+      (code && DEGRADED[code]) ??
+      (typeof detail === "string" ? detail : code ?? `request failed (${response.status})`);
     throw new ApiError(response.status, code, message, data);
   }
   return data as T;

@@ -668,6 +668,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-13 — Review accessibility and degraded UI**
   - Dependency: H-12
   - Acceptance: Keyboard and failure-state E2E pass
+  - Status: Verified, awaiting review
 
 - [ ] **H-14 — Review dependency licenses and SBOM**
   - Dependency: H-13

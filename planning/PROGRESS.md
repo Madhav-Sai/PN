@@ -3223,3 +3223,16 @@ Staging was rebuilt on the current code and loaded twice with the benchmark fixt
 - **RTO** at this size is seconds of machine time. Human steps (fetching the key, following the runbook) dominate, so it must be measured on the real server.
 
 Recorded in `docs/operations/backup-restore.md`.
+
+## 2026-12-04 — H-13 Accessibility and degraded UI (Verified, awaiting review)
+**Already in place:** an axe-core WCAG audit runs in every browser test; the shell is tested for keyboard use and phone width.
+
+**New:**
+- **Plain-language messages** in `app/lib/api.ts` for degraded answers: database unavailable, storage full, retry, model unavailable, evidence revoked. Every page shows them as `role=alert` notices, never raw codes.
+- **`e2e/degraded-ui.mjs`:**
+  - With the database down, the evidence page shows a plain alert.
+  - Keyboard only: the first Tab reaches the visible skip link, and Enter jumps to the content.
+  - Tab reaches the Upload button, which has a visible focus outline, and Enter on it shows the storage-full alert.
+  - Both states pass the accessibility audit.
+
+**Commands:** `scripts/check-web-ui.sh`: 11 PASS.
