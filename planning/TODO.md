@@ -493,6 +493,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M7-12 — Document operational and rollback runbooks**
   - Dependency: M7-11
   - Acceptance: Staging upgrade and rollback drill recorded.
+  - Status: Verified, awaiting review
 
 - [ ] **M7-13 — Create versioned MVP release and G7 checklist**
   - Dependency: M7-12

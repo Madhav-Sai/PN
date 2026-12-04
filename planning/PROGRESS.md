@@ -2934,3 +2934,24 @@ All three tasks are now **Done**. The out-of-order start of M8-01, M7-06 and M7-
 **Commands:**
 - `scripts/check.sh`: exit 0, 990 passed.
 - `scripts/check-db.sh -q`: 212 passed.
+
+## 2026-12-04 — M7-12 Runbooks and upgrade/rollback drill (Verified, awaiting review)
+`docs/operations/runbooks.md` covers:
+- routine schedule;
+- emergency stop;
+- upgrade;
+- rollback by three paths: schema downgrade, restore, or fix forward;
+- incident response;
+- evidence-import failures;
+- secret rotation;
+- retention;
+- access changes.
+
+**Drill on local staging:**
+- **Upgrade.** The previous release (89b47da, schema 0059, with smoke data) was backed up (signed) and fingerprinted, then upgraded to the current release (0060) in 30 s. No table lost rows, the audit chain was intact, evidence was unchanged, and the new smoke test passed, including an import.
+- **Rollback.** The API, web and parser were stopped, `alembic downgrade 0059` was run with the new image, and the previous images were started: 21 s. No table lost rows, the audit chain was intact, and the previous release's smoke test passed.
+- **Re-upgrade.** PASS.
+
+The temporary worktree, rollback images and keys were removed afterwards.
+
+**Rollback caveat found:** downgrading 0060 drops legal holds and deletion requests. The runbook forbids that downgrade while a hold or pending request exists, and lists downgrades that drop data.
