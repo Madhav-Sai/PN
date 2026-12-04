@@ -246,6 +246,16 @@ def _send(
     except RemoteError as error:
         _record(transaction, record, detail=f"remote error: {str(error)[:200]}")
         return "pending"
+    except (TimeoutError, ConnectionError, OSError) as error:
+        # H-08: a transport failure leaves the outcome unknown (the remote may have
+        # committed). Record it as pending; the next attempt reconciles by the PN
+        # finding ID before creating anything, so it never duplicates.
+        _record(
+            transaction,
+            record,
+            detail=f"remote unreachable: {type(error).__name__}; outcome unknown",
+        )
+        return "pending"
 
 
 def _conflict(transaction: Transaction, record: UUID, remote_id: str, why: str) -> str:

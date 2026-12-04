@@ -3155,3 +3155,12 @@ M7-08, M7-09, M7-11, M7-12, H-01 and H-02 are now **Done**.
 **Commands:**
 - `scripts/check.sh`: exit 0, 1021 passed.
 - `scripts/check-db.sh -q`: 219 passed.
+
+## 2026-12-04 — H-08 Export reconciliation (Verified, awaiting review)
+**Already in place:** reconciliation by PN finding ID before any create, so a lost response is adopted rather than duplicated. Also covered: concurrent exports give one record, remote edits become conflicts, and vanished records become manual.
+
+**Gap closed:** a raw transport error after the remote committed (a timeout, connection error or `OSError`, which a real HTTP client can raise) escaped as a 500. It is now recorded as `pending` with the outcome unknown, and the retry adopts the committed copy: exactly one remote record. The test covers commit-then-timeout with the stand-in remote.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 1021 passed.
+- `scripts/check-db.sh -q`: 219 passed.

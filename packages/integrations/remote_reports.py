@@ -48,6 +48,9 @@ class MemoryRemote:
     projects: dict[str, dict[str, RemoteFinding]] = field(default_factory=dict)
     # Lose the response of the next N creates (the remote still creates them).
     lose_next_create: int = 0
+    # Time out the next N creates after committing them, as a raw transport error
+    # (TimeoutError) rather than RemoteError: what a real HTTP client may raise.
+    timeout_next_create: int = 0
     calls: list[str] = field(default_factory=list)
 
     def find_by_marker(self, project: str, finding_id: str) -> RemoteFinding | None:
@@ -65,6 +68,9 @@ class MemoryRemote:
         if self.lose_next_create:
             self.lose_next_create -= 1
             raise RemoteError("response lost")
+        if self.timeout_next_create:
+            self.timeout_next_create -= 1
+            raise TimeoutError("read timed out")
         return made
 
     def get(self, project: str, remote_id: str) -> RemoteFinding | None:

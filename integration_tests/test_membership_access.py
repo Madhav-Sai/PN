@@ -7168,6 +7168,14 @@ def test_export_retries_never_duplicate_and_remote_edits_are_not_overwritten(
         del remote.projects["p2"][copy_id]
         assert send(amendment["id"], "p2")["manual"] == 1
         assert remote.projects["p2"] == {}
+        # H-08: the remote commits, then the client times out with a raw transport
+        # error. The attempt is pending (outcome unknown); the retry adopts the
+        # committed copy by PN finding ID instead of creating a second one.
+        remote.timeout_next_create = 1
+        assert send(release["id"], "p3")["pending"] == 1
+        assert len(remote.projects["p3"]) == 1
+        assert send(release["id"], "p3")["unchanged"] == 1
+        assert len(remote.projects["p3"]) == 1
         records = client.get(
             f"/v1/report-releases/{amendment['id']}/exports", headers=plain
         ).json()
@@ -7175,7 +7183,7 @@ def test_export_retries_never_duplicate_and_remote_edits_are_not_overwritten(
             ("p1", "conflict"),
             ("p2", "manual"),
         }
-        assert remote.calls.count("create") == 2
+        assert remote.calls.count("create") == 3
     # With no reporting tool configured, nothing is sent.
     lead = {
         k: v

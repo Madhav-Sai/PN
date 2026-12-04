@@ -643,6 +643,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-08 — Implement export reconciliation**
   - Dependency: H-07
   - Acceptance: Mock remote commit timeout does not duplicate export
+  - Status: Verified, awaiting review
 
 - [ ] **H-09 — Test evidence revocation and report snapshots**
   - Dependency: H-08
