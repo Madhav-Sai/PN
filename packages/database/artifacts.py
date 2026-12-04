@@ -8,8 +8,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import BinaryIO
+from uuid import UUID
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.engine import Connection, RowMapping
 
 from packages.database.audit import record_event
@@ -234,3 +235,33 @@ def store_derivative(
         )
     )
     return get_artifact(connection, derived.id)
+
+
+def revoke(connection: Connection, artifact_id: UUID, reason: str) -> int:
+    """Revoke the artifact and the copies derived from it (H-09, migration 0063).
+    Only the engagement's lead; returns how many artifacts were revoked."""
+    count: int = connection.execute(
+        text("SELECT sentinel.revoke_artifact(:artifact, :reason)"),
+        {"artifact": artifact_id, "reason": reason},
+    ).scalar_one()
+    return count
+
+
+def revoked_among(connection: Connection, ids: Iterable[str]) -> frozenset[str]:
+    """Which of these artifact IDs are revoked now."""
+    wanted = []
+    for value in ids:
+        try:
+            wanted.append(UUID(value))
+        except ValueError:
+            continue  # Not an artifact ID this store issued: cannot be revoked here.
+    if not wanted:
+        return frozenset()
+    return frozenset(
+        str(value)
+        for value in connection.execute(
+            select(Artifact.id).where(
+                Artifact.id.in_(wanted), Artifact.state == ArtifactState.REVOKED
+            )
+        ).scalars()
+    )

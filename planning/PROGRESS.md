@@ -3164,3 +3164,27 @@ M7-08, M7-09, M7-11, M7-12, H-01 and H-02 are now **Done**.
 **Commands:**
 - `scripts/check.sh`: exit 0, 1021 passed.
 - `scripts/check-db.sh -q`: 219 passed.
+
+## 2026-12-04 — H-09 Evidence revocation and report snapshots (Verified, awaiting review)
+Revocation did not exist; it is built now (migration 0063).
+
+**What happens:**
+- The engagement's lead revokes an artifact with a reason. Its redacted copies are revoked with it. The stored bytes stay immutable, and revocation is final.
+- Database triggers refuse any new finding, check or retest evidence that cites it, and the API answers `409 evidence_revoked`.
+- A finding that cites it shows `evidence_revoked` and marks the evidence entry.
+- Release QA blocks any snapshot that cites revoked evidence.
+- Export preview and send mark those findings not exportable.
+- Snapshots already taken stay byte-for-byte unchanged.
+- The downgrade turns revoked artifacts into rejected ones, so they stay unusable.
+
+**Test** (the full review path, then revocation):
+- only the lead may revoke; revoking twice gives 409;
+- the finding is flagged;
+- a new snapshot fails QA and release;
+- the released snapshot's hash is unchanged, but it is no longer exportable;
+- the API and a direct insert are both refused;
+- the action is audited.
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 1021 passed.
+- `scripts/check-db.sh -q`: 220 passed.

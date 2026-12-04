@@ -49,6 +49,8 @@ EXPECTED = {
         # M7-09: the lead asks to delete their own closed engagement.
         "request_deletion",
         "read_deletion_requests",
+        # H-09: the lead revokes evidence of their own engagement.
+        "revoke_artifact",
     },
     MembershipRole.ANALYST: {"read_organization"},
     MembershipRole.REVIEWER: {

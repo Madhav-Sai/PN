@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
+from apps.api.errors import refuse_revoked
 from packages.auth.store import AuthStore
 from packages.database.findings import (
     EvidenceInput,
@@ -102,6 +103,8 @@ class FindingOut(BaseModel):
     cvss_calculator: str | None = None
     instances: list[dict[str, object]] = []
     evidence: list[dict[str, object]] = []
+    # True when any cited evidence was revoked after linking (H-09).
+    evidence_revoked: bool = False
     conflicts: dict[str, object] | None = None
 
 
@@ -266,7 +269,8 @@ def findings_router(
                     ],
                 )
                 detail = finding_detail(connection, finding_id)
-        except (IntegrityError, ProgrammingError):
+        except (IntegrityError, ProgrammingError) as error:
+            refuse_revoked(error)
             # References outside this engagement fail the composite keys or row security.
             raise HTTPException(
                 422,
@@ -500,7 +504,8 @@ def findings_router(
                 {"detail": "evidence refused", "code": rejected.reason},
                 headers=PRIVATE_HEADERS,
             ) from None
-        except (IntegrityError, ProgrammingError):
+        except (IntegrityError, ProgrammingError) as error:
+            refuse_revoked(error)
             raise HTTPException(
                 422,
                 {"detail": "invalid request", "code": "reference_outside_engagement"},
@@ -550,7 +555,8 @@ def findings_router(
                     advisory=item,
                     actor=principal.id,
                 )
-        except (IntegrityError, ProgrammingError):
+        except (IntegrityError, ProgrammingError) as error:
+            refuse_revoked(error)
             raise HTTPException(
                 422,
                 {"detail": "invalid request", "code": "reference_outside_engagement"},

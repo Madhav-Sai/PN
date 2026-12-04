@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
+from apps.api.errors import refuse_revoked
 from packages.auth.store import AuthStore
 from packages.database.checks import (
     CheckRejected,
@@ -240,7 +241,8 @@ def checks_router(
                 {"detail": "evidence refused", "code": rejected.reason},
                 headers=PRIVATE_HEADERS,
             ) from None
-        except (IntegrityError, ProgrammingError):
+        except (IntegrityError, ProgrammingError) as error:
+            refuse_revoked(error)
             raise HTTPException(
                 422,
                 {"detail": "invalid request", "code": "reference_outside_engagement"},

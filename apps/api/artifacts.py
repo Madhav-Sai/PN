@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DBAPIError
 from starlette.concurrency import run_in_threadpool
 
 from apps.api.access import organization_access
@@ -20,9 +21,10 @@ from packages.database.artifacts import (
     ArtifactUnavailable,
     EngagementNotWritable,
     get_artifact,
+    revoke,
     store_artifact,
 )
-from packages.database.audit import record_denial
+from packages.database.audit import record_denial, record_event
 from packages.database.downloads import (
     GrantRejected,
     create_grant,
@@ -57,6 +59,13 @@ from packages.storage.parse_jobs import ParseJobError
 
 API_SOURCES = {ArtifactSource.UPLOAD, ArtifactSource.MANUAL}
 MAX_NOTE_CHARACTERS = 100_000
+
+
+class RevocationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+    ]
 
 
 class NoteInput(BaseModel):
@@ -443,6 +452,59 @@ def artifacts_router(
                 headers=PRIVATE_HEADERS,
             ) from None
         return ImportResult.model_validate(summary, from_attributes=True)
+
+    @router.post("/v1/artifacts/{artifact_id}/revocation")
+    def revocation(
+        request: Request,
+        response: Response,
+        artifact_id: ArtifactId,
+        body: RevocationInput,
+        org_id: OrgHeader,
+    ) -> dict[str, object]:
+        """Revoke evidence (H-09): never usable again. Findings that cite it are
+        flagged, release QA blocks snapshots that cite it, and export skips them.
+        Snapshots already taken are unchanged. Lead of the engagement only."""
+        response.headers.update(PRIVATE_HEADERS)
+        try:
+            with organization_access(
+                request,
+                store,
+                engine,
+                org_id,
+                Permission.REVOKE_ARTIFACT,
+                csrf_origin=origin,
+            ) as (connection, access, principal):
+                try:
+                    with connection.begin_nested():
+                        count = revoke(connection, artifact_id, body.reason)
+                except DBAPIError as error:
+                    code = str(getattr(error, "orig", error)).split("\n")[0].strip()
+                    status = {
+                        "artifact_unavailable": 404,
+                        "artifact_already_revoked": 409,
+                        "artifact_rejected": 409,
+                    }.get(code)
+                    if status is None:
+                        raise
+                    raise HTTPException(
+                        status,
+                        {"detail": code.replace("_", " "), "code": code},
+                        headers=PRIVATE_HEADERS,
+                    ) from None
+                record_event(
+                    connection,
+                    org_id=access.org_id,
+                    actor=principal.id,
+                    action="artifact.revoked",
+                    object_type="artifact",
+                    object_id=artifact_id,
+                    reason=body.reason,
+                )
+        except ArtifactUnavailable:
+            raise HTTPException(
+                404, "artifact unavailable", headers=PRIVATE_HEADERS
+            ) from None
+        return {"artifact_id": str(artifact_id), "revoked": count}
 
     @router.post("/v1/artifacts/{artifact_id}/redactions")
     def redaction(

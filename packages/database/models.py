@@ -415,6 +415,10 @@ class Artifact(Base):
     created_by: Mapped[UserUUID] = mapped_column(
         Uuid(), ForeignKey("sentinel.users.id")
     )
+    revoked_by: Mapped[UserUUID | None] = mapped_column(
+        Uuid(), ForeignKey("sentinel.users.id")
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Asset(Base):

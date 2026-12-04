@@ -131,11 +131,24 @@ def _score_matches(finding: dict[str, Any]) -> bool:
         return False
 
 
+def cited_artifacts(content: dict[str, Any]) -> set[str]:
+    """Every artifact ID the snapshot's findings cite as evidence."""
+    return {
+        str(evidence["artifact_id"])
+        for finding in content["findings"]
+        for evidence in finding["evidence"]
+        if evidence.get("artifact_id")
+    }
+
+
 def check_release(
     content: dict[str, Any],
     snapshot: dict[str, Any],
     narrative: dict[str, Any] | None = None,
+    revoked: frozenset[str] = frozenset(),
 ) -> QaResult:
+    """`revoked`: artifact IDs revoked since the snapshot was taken (H-09). The
+    snapshot itself stays as it was; citing revoked evidence blocks its release."""
     blockers: list[Issue] = []
     warnings: list[Issue] = []
     texts = {name: render(name, content, snapshot) for name in EXPORTS}
@@ -167,6 +180,8 @@ def check_release(
         supporting = [e for e in finding["evidence"] if e["relation"] == "supports"]
         if not supporting:
             blockers.append(Issue("missing_reference", where, "no supporting evidence"))
+        if any(str(e.get("artifact_id")) in revoked for e in finding["evidence"]):
+            blockers.append(Issue("evidence_revoked", where, "cites revoked evidence"))
         if not finding["affected"]:
             blockers.append(Issue("missing_reference", where, "no affected asset"))
         if not _score_matches(finding):

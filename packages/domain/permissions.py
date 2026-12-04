@@ -43,6 +43,7 @@ class Permission(StrEnum):
     DECIDE_DELETION = "decide_deletion"
     MANAGE_LEGAL_HOLDS = "manage_legal_holds"
     SET_RETENTION = "set_retention"
+    REVOKE_ARTIFACT = "revoke_artifact"
 
 
 ROLE_PERMISSIONS = {
@@ -88,6 +89,7 @@ ROLE_PERMISSIONS = {
             Permission.EXPORT_REPORT,
             Permission.REQUEST_DELETION,
             Permission.READ_DELETION_REQUESTS,
+            Permission.REVOKE_ARTIFACT,
         }
     ),
     MembershipRole.ANALYST: frozenset({Permission.READ_ORGANIZATION}),

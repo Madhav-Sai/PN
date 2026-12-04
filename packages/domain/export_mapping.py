@@ -99,11 +99,18 @@ def map_finding(
     return payload, problems
 
 
-def dry_run(content: dict[str, Any], template: FieldTemplate) -> dict[str, Any]:
-    """What an export of this snapshot would send. Nothing is sent."""
+def dry_run(
+    content: dict[str, Any],
+    template: FieldTemplate,
+    revoked: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """What an export of this snapshot would send. Nothing is sent. A finding that
+    cites evidence revoked since the release is not exportable (H-09)."""
     findings = []
     for finding in sorted(content["findings"], key=lambda f: f["id"]):
         payload, problems = map_finding(finding, template)
+        if any(str(e.get("artifact_id")) in revoked for e in finding["evidence"]):
+            problems = [*problems, "evidence_revoked: cites revoked evidence"]
         findings.append(
             {"finding_id": finding["id"], "payload": payload, "problems": problems}
         )

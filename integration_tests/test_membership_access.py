@@ -13259,3 +13259,108 @@ def test_h07_full_storage_refuses_new_evidence_and_imports_without_partial_state
     monkeypatch.setattr(artifact_store, "used_percent", lambda: 50.0)
     assert run_import(upload_client, headers, queued, "nmap_xml").status_code == 200
     assert uploaded(upload_client, headers, engagement, NMAP_FIXTURE, "application/xml")
+
+
+# --- H-09 evidence revocation -----------------------------------------------------
+
+
+def test_h09_revoked_evidence_flags_findings_blocks_release_and_keeps_snapshots(
+    upload_client, organizations, artifact_store
+):
+    client = upload_client
+    engagement, plain, released_snapshot = review_path(client, organizations, "h09")
+    with organizations.admin.connect() as connection:
+        finding_id, artifact_id = connection.execute(
+            select(EvidenceLink.finding_id, EvidenceLink.artifact_id)
+            .join(Finding, Finding.id == EvidenceLink.finding_id)
+            .where(Finding.engagement_id == engagement)
+            .limit(1)
+        ).one()
+        release_id = connection.scalar(
+            select(ReportRelease.id).where(
+                ReportRelease.snapshot_id == UUID(released_snapshot["id"])
+            )
+        )
+    preview_before = client.get(
+        f"/v1/report-releases/{release_id}/export-preview", headers=plain
+    ).json()
+    assert preview_before["exportable"]
+    reason = {"reason": "Client withdrew consent for this scan file"}
+    route = f"/v1/artifacts/{artifact_id}/revocation"
+    with other_session(client, organizations, "reviewer") as reviewer:
+        assert client.post(route, json=reason, headers=reviewer).status_code == 403
+    revoked = client.post(route, json=reason, headers=plain)
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["revoked"] >= 1
+    again = client.post(route, json=reason, headers=plain)
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "artifact_already_revoked"
+
+    # The finding is flagged, and says which evidence.
+    detail = client.get(f"/v1/findings/{finding_id}", headers=plain).json()
+    assert detail["evidence_revoked"] is True
+    assert any(e["revoked"] for e in detail["evidence"])
+    # A new snapshot that cites it cannot be released.
+    snapshot = client.post(
+        f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+    ).json()
+    qa = client.get(f"/v1/report-snapshots/{snapshot['id']}/qa", headers=plain).json()
+    assert not qa["passed"]
+    assert "evidence_revoked" in {b["check"] for b in qa["blockers"]}
+    with other_session(client, organizations, "reviewer") as reviewer:
+        blocked = client.post(
+            f"/v1/report-snapshots/{snapshot['id']}/releases",
+            json={"reason": "Reviewed findings, evidence and checks"},
+            headers=reviewer,
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert "evidence_revoked" in {
+            b["check"] for b in blocked.json()["detail"]["blockers"]
+        }
+    # The released snapshot is frozen exactly as it was, but is no longer exportable.
+    frozen = client.get(
+        f"/v1/report-snapshots/{released_snapshot['id']}", headers=plain
+    ).json()
+    assert frozen["content_sha256"] == released_snapshot["content_sha256"]
+    preview = client.get(
+        f"/v1/report-releases/{release_id}/export-preview", headers=plain
+    ).json()
+    assert not preview["exportable"]
+    assert any(
+        "evidence_revoked" in problem
+        for item in preview["findings"]
+        for problem in item["problems"]
+    )
+    # Nothing new can cite it, whichever path tries: the API says why...
+    current = client.get(f"/v1/findings/{finding_id}", headers=plain).json()
+    cite = client.post(
+        f"/v1/findings/{finding_id}/evidence",
+        json={
+            "artifact_id": str(artifact_id),
+            "locator": "again",
+            "relation": "supports",
+            "revision": current["revision"],
+        },
+        headers=plain,
+    )
+    assert cite.status_code == 409, cite.text
+    assert cite.json()["detail"]["code"] == "evidence_revoked"
+    # ...and the database refuses a direct insert too.
+    with as_member(organizations, "lead") as (connection, _):
+        with (
+            pytest.raises(DBAPIError, match="evidence_revoked"),
+            connection.begin_nested(),
+        ):
+            connection.execute(
+                insert(EvidenceLink).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    finding_id=finding_id,
+                    artifact_id=artifact_id,
+                    locator="again",
+                    relation="supports",
+                    created_by=organizations.people["lead"],
+                )
+            )
+    actions = [e["action"] for e in audit_page(client, organizations)]
+    assert "artifact.revoked" in actions

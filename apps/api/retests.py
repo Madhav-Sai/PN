@@ -7,10 +7,12 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
+from apps.api.errors import refuse_revoked
 from packages.auth.store import AuthStore
 from packages.database.retests import (
     RetestRefused,
@@ -166,6 +168,9 @@ def retests_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
                 )
         except RetestRefused as error:
             raise refused(error) from None
+        except IntegrityError as error:
+            refuse_revoked(error)
+            raise
         return {"id": link}
 
     @router.post("/v1/retests/{retest_id}/decision")

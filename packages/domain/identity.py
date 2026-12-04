@@ -80,6 +80,7 @@ class ArtifactState(StrEnum):
     QUARANTINED = "quarantined"
     ACCEPTED = "accepted"
     REJECTED = "rejected"
+    REVOKED = "revoked"  # By the lead after the fact; never usable again (0063).
 
 
 class ArtifactSource(StrEnum):

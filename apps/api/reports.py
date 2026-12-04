@@ -19,6 +19,7 @@ from packages.ai.narrative import Outcome as NarrativeOutcome
 from packages.ai.narrative import draft_narrative
 from packages.ai.router import ModelRouter, Routed
 from packages.auth.store import AuthStore
+from packages.database.artifacts import revoked_among
 from packages.database.audit import Outcome, record_event
 from packages.database.exports import export_findings, export_records
 from packages.database.report_narratives import (
@@ -48,7 +49,7 @@ from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
 from packages.domain.report_export import EXPORTS, render
-from packages.domain.report_qa import check_release
+from packages.domain.report_qa import check_release, cited_artifacts
 from packages.integrations.remote_reports import RemoteReports
 
 REFUSED = {
@@ -418,12 +419,14 @@ def reports_router(
                     ):
                         raise SnapshotRefused("narrative_unavailable")
                     draft = json.loads(narrative_content(connection, narrative))
+                revoked = revoked_among(connection, cited_artifacts(json.loads(text)))
         except SnapshotRefused as error:
             raise refused(error) from None
         result = check_release(
             json.loads(text),
             {"revision": record.revision, "content_sha256": digest},
             draft,
+            revoked,
         )
         return QaOut(
             snapshot_id=snapshot_id,
@@ -467,6 +470,7 @@ def reports_router(
                     json.loads(text),
                     {"revision": record.revision, "content_sha256": digest},
                     draft,
+                    revoked_among(connection, cited_artifacts(json.loads(text))),
                 )
                 if not result.passed:
                     blocked = JSONResponse(
@@ -543,6 +547,7 @@ def reports_router(
             ) as (connection, _, _):
                 released = get_release(connection, release_id)
                 text, digest = snapshot_content(connection, released.snapshot_id)
+                revoked = revoked_among(connection, cited_artifacts(json.loads(text)))
         except SnapshotRefused as error:
             raise refused(error) from None
         except ReleaseRefused as error:
@@ -557,7 +562,10 @@ def reports_router(
                 {"detail": "snapshot changed", "code": "snapshot_changed"},
                 headers=PRIVATE_HEADERS,
             )
-        return {"release_id": str(release_id), **dry_run(json.loads(text), template)}
+        return {
+            "release_id": str(release_id),
+            **dry_run(json.loads(text), template, revoked),
+        }
 
     def released_content(
         connection: Any, release_id: UUID
@@ -592,13 +600,14 @@ def reports_router(
         try:
             with transaction() as (connection, _, _):
                 released, content = released_content(connection, release_id)
+                revoked = revoked_among(connection, cited_artifacts(content))
         except (SnapshotRefused, ReleaseRefused) as error:
             raise HTTPException(
                 404 if error.reason.endswith("unavailable") else 409,
                 {"detail": "export refused", "code": error.reason},
                 headers=PRIVATE_HEADERS,
             ) from None
-        preview = dry_run(content, template)
+        preview = dry_run(content, template, revoked)
         if not preview["exportable"]:
             raise HTTPException(
                 409,

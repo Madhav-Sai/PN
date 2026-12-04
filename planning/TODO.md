@@ -648,6 +648,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-09 — Test evidence revocation and report snapshots**
   - Dependency: H-08
   - Acceptance: Dependent drafts flagged; frozen snapshot preserved
+  - Status: Verified, awaiting review
 
 - [ ] **H-10 — Benchmark local models and offline fallback**
   - Dependency: H-09

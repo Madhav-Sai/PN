@@ -14,6 +14,7 @@ from packages.database.audit import record_event
 from packages.database.inventory import service_labels
 from packages.database.models import (
     AdvisoryMatch,
+    Artifact,
     EvidenceLink,
     Finding,
     FindingInstance,
@@ -148,6 +149,18 @@ def finding_detail(
         .order_by(EvidenceLink.created_at, EvidenceLink.id)
     ).mappings()
     evidence_rows = [dict(row) for row in evidence]
+    # H-09: evidence revoked since it was linked is flagged on the finding.
+    revoked = {
+        artifact
+        for (artifact,) in connection.execute(
+            select(Artifact.id).where(
+                Artifact.id.in_([row["artifact_id"] for row in evidence_rows]),
+                Artifact.state == "revoked",
+            )
+        )
+    }
+    for row in evidence_rows:
+        row["revoked"] = row["artifact_id"] in revoked
     instance_rows = [dict(row) for row in instances]
     relations = Counter(row["relation"] for row in evidence_rows)
     # Every service label disagreement on an affected service is shown as well.
@@ -184,6 +197,7 @@ def finding_detail(
         **dict(finding),
         "instances": instance_rows,
         "evidence": evidence_rows,
+        "evidence_revoked": bool(revoked),
         "conflicts": {
             "supporting": relations["supports"],
             "contradicting": relations["contradicts"],
