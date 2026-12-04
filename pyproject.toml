@@ -2,7 +2,7 @@
 name = "pn-sentinel"
 version = "0.1.0"
 description = "Local-first network assessment evidence review"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "alembic==1.20.1",
     "fastapi==0.165.0",
@@ -34,7 +34,7 @@ extend-exclude = ["design"]
 select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.13"
 strict = true
 files = ["apps/api", "apps/parser", "packages/auth", "packages/database", "packages/domain", "packages/storage", "packages/ai", "planning/generate_todo.py"]
 

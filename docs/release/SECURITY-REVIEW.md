@@ -52,9 +52,9 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 
 | ID | Severity | Issue | Status / owner |
 |---|---|---|---|
-| S-1 | **High** | `python:3.12` base image: CVE-2025-13836 (fix needs Python 3.13) | **Open. Blocks release.** Owner decision: move to 3.13 |
-| S-2 | High (accepted) | pgvector image: Go standard-library CVEs in `gosu`, which is present but never executed (the database runs as `user: postgres`) | Accepted risk, pending owner sign-off; recheck each release |
-| S-3 | **High** | No human independent security review yet | **Open. Blocks pilot.** Owner to arrange |
+| S-1 | High | `python:3.12` base image: CVE-2025-13836 | **Fixed 2026-12-04**: images moved to `python:3.13.18-alpine` (digest-pinned), owner decision |
+| S-2 | High (accepted) | pgvector image: Go standard-library CVEs in `gosu`, which is present but never executed (the database runs as `user: postgres`) | **Accepted by the owner 2026-12-04**; recheck each release |
+| S-3 | **High** | No human independent security review yet | **Open. Blocks pilot and client data.** Owner will arrange it once the whole app is ready |
 | S-4 | Medium | Web container can reach the internet through its published network | Open; the real reverse proxy as only ingress (M7-04/05) |
 | S-5 | Medium | Database connections do not require TLS (`sslmode`) | Open; M7-05 |
 | S-6 | Medium | Licenses LGPL, MPL and CC-BY need confirmation | Open; owner or legal |

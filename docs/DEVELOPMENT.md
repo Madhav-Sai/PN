@@ -1,6 +1,6 @@
 # Developer setup
 
-Use a POSIX shell on Linux, macOS or WSL with Docker Compose v2. The verified setup used Python 3.12.14, uv 0.13.9, Node 24.22.3, npm 11.19.1 and Docker Compose 2.40.3. The project records its runtime versions in `.python-version` and `.node-version` and resolves dependencies from the committed locks.
+Use a POSIX shell on Linux, macOS or WSL with Docker Compose v2. The verified setup used Python 3.13.18, uv 0.13.9, Node 24.22.3, npm 11.19.1 and Docker Compose 2.40.3. The project records its runtime versions in `.python-version` and `.node-version` and resolves dependencies from the committed locks.
 
 ## Clean checkout and checks
 

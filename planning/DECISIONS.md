@@ -42,6 +42,13 @@ The [product definition](../design/docs/01-product.md), [policy](../design/docs/
 
   Security constraints and independent review still apply to every task.
 
+- **2026-12-04, owner decisions:**
+  1. Deployment domain `ai.pentestnotes.tech`, on the owner's home server. Per design/docs/10 it stays on private ingress (VPN only) until the independent security review; public exposure is a separate owner decision after that review.
+  2. S-1: move the images to Python 3.13 ("fix it").
+  3. S-2: gosu CVEs in the pgvector image accepted ("Ok"); the binary is never executed. Recheck each release.
+  4. S-3: the human security review happens once the whole app is ready. It still blocks any client data and the pilot.
+  5. The home server hosts the deployment. Backups must also go to a second location off that server (open: which one), and the offline key holder is open.
+
 ## Data rules
 
 - **2026-12-04 (M7-09):** engagement content (evidence, findings, reports) is never ingested into the knowledge base or its embeddings. That store is organization reference material outside engagement retention; see docs/operations/retention.md.

@@ -2990,3 +2990,19 @@ Started while the G7 review is pending, on the owner's instruction "Work on othe
 **Commands:**
 - `scripts/check.sh`: exit 0, 995 passed.
 - `scripts/check-db.sh -q`: 213 passed.
+
+## 2026-12-04 — Owner decisions; S-1 fixed (Python 3.13)
+**Owner decisions** (recorded in DECISIONS.md):
+- Deployment on `ai.pentestnotes.tech`, on the owner's home server, with private VPN ingress until the security review.
+- S-1: fix it.
+- S-2: accepted.
+- S-3: the human review comes once the app is complete.
+- Backups need a second location off the home server; that location is still open.
+
+**S-1 fix.** The API and parser images moved to `python:3.13.18-alpine`, pinned by digest. Also updated: `requires-python >=3.13,<3.14`, mypy 3.13, `.python-version`, and `uv.lock` (markers only; no package versions changed).
+
+**Commands:**
+- `scripts/check.sh`: exit 0, 995 passed.
+- `scripts/check-supply-chain.sh`: exit 0; SBOMs match, pip-audit 0, npm audit 0.
+
+The database suite and the rebuilt staging smoke test on 3.13 were still running at commit time; their results are recorded in the next entry.
