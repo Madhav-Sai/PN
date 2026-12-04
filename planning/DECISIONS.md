@@ -49,6 +49,8 @@ The [product definition](../design/docs/01-product.md), [policy](../design/docs/
   4. S-3: the human security review happens once the whole app is ready. It still blocks any client data and the pilot.
   5. The home server hosts the deployment. Backups must also go to a second location off that server (open: which one), and the offline key holder is open.
 
+- **2026-12-04, owner:** install on the owner's PC (DEVIL) at the end, once every task that can be built here is complete. Until then: build and verify everything locally. Tasks that need the real machine wait for that install: M7-04/05, real-hardware benchmarks (H-10 and M4), and the pilot items.
+
 ## Data rules
 
 - **2026-12-04 (M7-09):** engagement content (evidence, findings, reports) is never ingested into the knowledge base or its embeddings. That store is organization reference material outside engagement retention; see docs/operations/retention.md.
