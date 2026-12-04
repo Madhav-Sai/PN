@@ -624,6 +624,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-03 — Enforce model output and citation validation**
   - Dependency: H-02
   - Acceptance: Malformed and unknown evidence fixtures rejected
+  - Status: Verified, awaiting review
 
 - [ ] **H-04 — Add loop detection and bounded retries**
   - Dependency: H-03

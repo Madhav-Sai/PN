@@ -3057,3 +3057,13 @@ The DEVIL folder `C:\pn-sentinel` appears in Remote Control but is refused to th
 **Commands:**
 - `scripts/check.sh`: exit 0, 995 passed.
 - `scripts/check-db.sh -q`: 215 passed.
+
+## 2026-12-04 — H-03 Model output and citation validation (Verified, awaiting review)
+**Triage and suggestions** were already covered by `fixtures/ai-eval/v1`: 15 labelled cases with a mutation test.
+
+**Narratives** get a new matrix, `tests/test_model_output_matrix.py`:
+- 9 malformed outputs are rejected after exactly one repair: not JSON, truncated, an array, extra fields, wrong types, empty, oversized, too many sections.
+- 7 kinds of hostile claim are flagged, and release QA turns each into an `unsupported_claim` blocker: an unknown finding, another tenant's ID, an unknown evidence link, no citation, an escalated rating, an invented asset, and an echoed injection.
+- An outage gives no draft and no retry.
+
+No product change was needed: the existing checks held in every case. 18 tests pass.
