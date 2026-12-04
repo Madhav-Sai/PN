@@ -1,6 +1,18 @@
 # Backup and restore (M7-06, M7-07)
 
-Targets for the pilot, from the design: **RPO 24 hours, RTO 4 hours**. These are targets until a restore drill (M7-07) measures them.
+Targets for the pilot, from the design: **RPO 24 hours, RTO 4 hours**.
+
+**Measured (H-12, 2026-12-04, development container, 512 assets, 2,283 observations, 3,692 checks, 16 MB database):**
+
+| Step | Time | Result |
+|---|---|---|
+| Signed, encrypted backup | 1.0 s (2.2 MB) | verified |
+| Restore into a fresh stack, with every check | 5.4 s | 55 tables, 20 artifacts and the audit chain identical |
+| Crash (SIGKILL mid-commit) | n/a | 300 commits acknowledged, 319 present, none lost |
+| Schema rollback 0063 → 0059, then back to head | 3.4 s down, 3.2 s up | no table lost rows, artifacts identical, smoke PASS |
+
+- **RPO.** It equals the backup interval. With daily backups, up to 24 hours of work can be lost. A backup takes about a second, so an hourly schedule is affordable on the real server; set the cron line accordingly.
+- **RTO.** Machine time is seconds at this size. The real bound is a person getting the offline key and following the steps, so practise once on the real server and record the total.
 
 ## What a backup contains
 

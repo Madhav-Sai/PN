@@ -3207,3 +3207,19 @@ Revocation did not exist; it is built now (migration 0063).
 Recorded in `docs/release/EVALUATION.md`.
 
 **Commands:** `scripts/check.sh`: exit 0.
+
+## 2026-12-04 — H-12 Backup, restore and migration rollback, measured (Verified, awaiting review)
+Staging was rebuilt on the current code and loaded twice with the benchmark fixture: 512 assets, 2,283 observations, 3,692 checks, a 16 MB database.
+
+| Drill | Result |
+|---|---|
+| Signed backup | 1.0 s, 2.2 MB |
+| Restore drill | 5.4 s, no problems (55 tables, 20 artifacts, audit chain identical) |
+| Crash drill | 300 commits acknowledged, 319 present, none lost |
+| Schema rollback | 0063 → 0059 in 3.4 s and back in 3.2 s; no table lost rows, artifacts identical, staging smoke PASS |
+
+**Recovery figures:**
+- **RPO** equals the backup interval: 24 hours by default; hourly backups are affordable.
+- **RTO** at this size is seconds of machine time. Human steps (fetching the key, following the runbook) dominate, so it must be measured on the real server.
+
+Recorded in `docs/operations/backup-restore.md`.

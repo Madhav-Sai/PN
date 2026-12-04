@@ -663,6 +663,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **H-12 — Test backup restore and migration rollback**
   - Dependency: H-11
   - Acceptance: Measured RPO/RTO and recovery evidence recorded
+  - Status: Verified, awaiting review
 
 - [ ] **H-13 — Review accessibility and degraded UI**
   - Dependency: H-12
