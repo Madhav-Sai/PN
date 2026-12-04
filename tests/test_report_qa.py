@@ -122,3 +122,26 @@ def test_a_model_finding_needs_a_manual_validation_to_be_released():
     ]
     result = check_release(content, SNAPSHOT)
     assert result.passed, result.blockers
+
+
+def test_business_rationale_and_validation_limits_are_scanned_for_secrets():
+    """Review note on P-08: free text the report prints is scanned unescaped."""
+    for field in ("business", "validations"):
+        content = copy.deepcopy(CONTENT)
+        if field == "business":
+            content["findings"][0]["business"] = {
+                "priority": "P1",
+                "criticality": "high",
+                "exposure": "internet",
+                "rationale": f"Admin token {GITHUB}",
+            }
+        else:
+            content["findings"][0]["validations"] = [
+                {
+                    "method": "manual_reproduction",
+                    "limitations": f"Used password {PASSWORD} only",
+                    "validated_at": "2026-12-02T10:00:00+00:00",
+                }
+            ]
+        result = check_release(content, SNAPSHOT)
+        assert "secret" in checks(result), field

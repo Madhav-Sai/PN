@@ -3466,3 +3466,9 @@ Recorded in `docs/operations/backup-restore.md`.
   - The M8-01 test was updated: a wrong-format file is now quarantined, not rejected.
 - **Documentation.** The matrix is in `docs/integrations/scanner-reports.md`.
 - **Suites.** `scripts/check.sh` 1093 passed, `scripts/check-db.sh -q` 229 passed, `scripts/check-web-ui.sh` 11 PASS.
+
+## 2026-12-04 — Follow-up to the P-07 and P-08 review notes
+
+- **P-07 (migration 0071).** Validation evidence must also differ in content (SHA-256) from every artifact of the engagement received at or before the draft. A byte-identical re-upload of the model's source is refused by the API (`independent_evidence_required`) and by the insert policy; the reviewer's probe is part of `test_p07`.
+- **P-08.** Release QA's raw secret scan now includes the business rationale and the validation limitations, both free text printed in report.md (`test_business_rationale_and_validation_limits_are_scanned_for_secrets`).
+- **Suites.** `scripts/check.sh` 1094 passed; `scripts/check-db.sh -q` 229 passed.

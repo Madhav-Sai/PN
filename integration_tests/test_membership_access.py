@@ -13864,6 +13864,50 @@ def test_p07_a_model_finding_needs_an_independent_manual_validation(
             )
     detail = client.get(route, headers=plain).json()
 
+    # Review probe: the same bytes uploaded again after the draft are a copy of
+    # the model's source, not independent evidence.
+    with organizations.admin.connect() as connection:
+        source_sha = connection.scalar(
+            select(Artifact.sha256).where(
+                Artifact.id == UUID(observation["artifact_id"])
+            )
+        )
+    copy_bytes = NMAP_FIXTURE
+    assert hashlib.sha256(copy_bytes).hexdigest() == source_sha
+    copy_id = uploaded(client, plain, engagement, copy_bytes, "application/xml")
+    copied = client.post(
+        route + "/evidence",
+        json={
+            "artifact_id": copy_id,
+            "locator": "re-upload",
+            "relation": "supports",
+            "revision": detail["revision"],
+        },
+        headers=plain,
+    ).json()
+    copy_link = next(e for e in copied["evidence"] if e["artifact_id"] == copy_id)
+    refused_copy = client.post(
+        route + "/validations",
+        json={**body, "evidence_link_id": copy_link["id"]},
+        headers=plain,
+    )
+    assert refused_copy.status_code == 422
+    assert refused_copy.json()["detail"]["code"] == "independent_evidence_required"
+    with as_member(organizations, "lead") as (connection, _):
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(
+                insert(FindingValidation).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    finding_id=finding_id,
+                    evidence_link_id=UUID(copy_link["id"]),
+                    method="manual_reproduction",
+                    limitations="A copy of the model source",
+                    created_by=organizations.people["lead"],
+                )
+            )
+    detail = client.get(route, headers=plain).json()
+
     # The analyst checks by hand and records a note as evidence.
     note = client.post(
         f"/v1/engagements/{engagement}/notes",

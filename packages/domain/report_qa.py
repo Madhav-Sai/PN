@@ -102,6 +102,12 @@ def _raw_texts(content: dict[str, Any]) -> dict[str, str]:
             finding["review"].get("reason") or "",
             *[item["asset"] for item in finding["affected"]],
             *[f"{e['locator']}\n{e.get('note') or ''}" for e in finding["evidence"]],
+            # Free text that report.md prints (P-07, P-08): scanned before escaping.
+            str((finding.get("business") or {}).get("rationale") or ""),
+            *[
+                str(v.get("limitations") or "")
+                for v in finding.get("validations") or []
+            ],
         ]
         texts[f"finding {finding['id']}"] = "\n".join(parts)
     return texts

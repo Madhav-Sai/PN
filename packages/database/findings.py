@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
 from packages.database.audit import record_event
 from packages.database.inventory import service_labels
@@ -810,6 +811,25 @@ def add_validation(
         raise ReviewRejected("independent_evidence_required")
     if link.state == "revoked":
         raise ReviewRejected("evidence_revoked")
+    # Not a copy (same bytes) of a file the engagement held when it was drafted.
+    earlier = aliased(Artifact)
+    cited = aliased(Artifact)
+    copied = connection.execute(
+        select(earlier.id)
+        .select_from(EvidenceLink)
+        .join(cited, cited.id == EvidenceLink.artifact_id)
+        .join(Finding, Finding.id == EvidenceLink.finding_id)
+        .join(
+            earlier,
+            (earlier.engagement_id == Finding.engagement_id)
+            & (earlier.sha256 == cited.sha256)
+            & (earlier.received_at <= Finding.created_at),
+        )
+        .where(EvidenceLink.id == evidence_link_id)
+        .limit(1)
+    ).first()
+    if copied is not None:
+        raise ReviewRejected("independent_evidence_required")
     validation_id = connection.execute(
         insert(FindingValidation)
         .values(
