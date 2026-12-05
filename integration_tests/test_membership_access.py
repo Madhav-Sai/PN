@@ -14285,3 +14285,68 @@ def test_p10_only_a_lead_can_send_a_report_out(
     with other_session(client, organizations, "lead") as headers:
         missing = client.post(route, json=body, headers=headers)
         assert missing.status_code in (404, 409, 422), missing.text
+
+
+def test_p11_report_traces_findings_and_states_what_it_cannot_cover(
+    upload_client, organizations, artifact_store
+):
+    """P-11: each confirmed finding resolves to stored evidence and its reviewer;
+    the report lists exclusions, inaccessible and unassessed assets and open checks."""
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "p11-trace"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    decided = review(
+        client, organizations, made, "confirm", "Export reviewed", made["revision"]
+    )
+    assert decided.status_code == 200, decided.text
+    client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    taken = client.post(
+        f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+    ).json()
+    content = client.get(f"/v1/report-snapshots/{taken['id']}", headers=plain).json()[
+        "content"
+    ]
+
+    # Traceability: stored evidence (hash) and an identified reviewer.
+    (finding,) = content["findings"]
+    assert finding["review"]["reviewed_by"] == str(organizations.people["reviewer"])
+    assert finding["review"]["reviewed_at"]
+    with organizations.admin.connect() as connection:
+        for item in finding["evidence"]:
+            stored = connection.scalar(
+                select(Artifact.sha256).where(Artifact.id == UUID(item["artifact_id"]))
+            )
+            assert stored == item["artifact_sha256"]
+
+    # What the report cannot speak for.
+    limits = content["limitations"]
+    assets = {
+        a["canonical_identifier"]: a
+        for a in client.get(
+            f"/v1/engagements/{engagement}/assets", headers=plain
+        ).json()["items"]
+    }
+    in_scope = {name for name, a in assets.items() if a["scope_status"] == "in_scope"}
+    assert (
+        set(limits["unassessed_assets"]) == in_scope
+    )  # No check passed or failed yet.
+    assert "192.0.2.10" not in limits["inaccessible_assets"]  # 443 open.
+    assert set(limits["inaccessible_assets"]) <= in_scope
+    assert content["scope"]["exclusions"]
+    # Coverage gaps: unstarted checks are counted as not assessed in coverage.
+    assert content["coverage"]["checks"]["by_status"]["pending"] > 0
+
+    report = client.get(
+        f"/v1/report-snapshots/{taken['id']}/exports/report.md", headers=plain
+    ).text
+    assert "In scope with no check passed or failed" in report
+    assert "not assessed" in report and "Exclusions: 192.0.2.11" in report
+    assert "Reviewed by " + str(organizations.people["reviewer"]) in report
+    qa = client.get(f"/v1/report-snapshots/{taken['id']}/qa", headers=plain).json()
+    assert "untraceable" not in {b["check"] for b in qa["blockers"]}

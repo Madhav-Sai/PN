@@ -161,6 +161,19 @@ def render_markdown(
         )
     if limits["open_checks_truncated"]:
         lines.append("- Further open checks are not listed in this snapshot.")
+    # P-11: in-scope assets this report cannot speak for.
+    for key, label in (
+        (
+            "inaccessible_assets",
+            "In scope but not reachable in any evidence (no open port seen)",
+        ),
+        ("unassessed_assets", "In scope with no check passed or failed"),
+    ):
+        if key not in limits:
+            continue  # Snapshots taken before P-11.
+        names = limits[key]
+        more = " and more not listed" if limits.get(f"{key}_truncated") else ""
+        lines.append(f"- {label}: {', '.join(md(n) for n in names) or 'none'}{more}.")
     lines += ["", "## Findings", ""]
     if not content["findings"]:
         lines.append("No confirmed findings.")
@@ -192,6 +205,13 @@ def render_markdown(
             f"{md(item['status'].replace('_', ' '))}"
             for item in finding["affected"]
         ] or ["- none recorded"]
+        review = finding.get("review") or {}
+        lines += [
+            "",
+            f"Reviewed by {md(review.get('reviewed_by') or 'nobody')} on "
+            f"{md(review.get('reviewed_at') or 'no date')}: "
+            f"{md(review.get('reason') or 'no reason recorded')}",
+        ]
         lines += ["", "Evidence:", ""]
         lines += _table(
             [

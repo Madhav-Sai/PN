@@ -3506,3 +3506,28 @@ Recorded in `docs/operations/backup-restore.md`.
   - `test_p09_…` checks the listing's `last_import`, and that a file no adapter accepts is quarantined four times, then rejected.
   - `evidence-ui.mjs` checks the plain-language reason.
 - **Suites.** `scripts/check.sh` 1097 passed, `scripts/check-db.sh -q` 231 passed, `scripts/check-web-ui.sh` 11 PASS.
+
+## 2026-12-05 — Review of P-10 and the P-09 follow-up (reviewer at c49b855)
+
+- **P-10: Accept with notes. Done.**
+  - The reviewer also checked tables without `org_id` and found no cross-tenant read.
+  - Nothing is sent outside by default.
+  - Minor: the AST guard can be bypassed by setting router attributes after construction, or by `**kwargs`. Being fixed.
+- **P-09 follow-up: Changes requested (Major).**
+  - Real `nmap -oX` output starts with `<!DOCTYPE nmaprun>`. The Greenbone and Nessus readers refuse any DOCTYPE before checking the root element. So an Nmap file sent to either of them was **rejected for good on the first try**, which also blocked the correct adapter.
+  - Minor: the cap counted repeats of the same adapter.
+  - Being fixed.
+
+## 2026-12-05 — P-11 Report traceability and limitations (Verified, awaiting review)
+
+- **Snapshots** add, under `limitations` (each list capped at 200, with a truncation flag):
+  - `inaccessible_assets`: in scope, but no visible observation of an open port. This covers a host that was down, fully filtered, or whose only evidence was revoked.
+  - `unassessed_assets`: in scope, but no check passed or failed.
+- **report.md**
+  - Lists both under "Limitations", next to the exclusions, the open checks and the coverage table, where unstarted checks show as "not assessed".
+  - Prints, for each finding: "Reviewed by <id> on <time>: <reason>".
+- **Release QA** blocks an `untraceable` finding, one with no reviewer or no review time. Evidence already resolves to stored artifacts by hash (P-02's `orphaned_evidence`). Reviewer IDs are known values to the secret scan.
+- **Tests:**
+  - `test_p11_report_traces_findings_and_states_what_it_cannot_cover` covers reviewer identity, the stored hash of each evidence item, the gap lists against the asset API, the report text and QA.
+  - New unit cases in `tests/test_report_qa.py`.
+- **Suites:** `scripts/check.sh` 1099 passed, `scripts/check-db.sh -q` 232 passed, `scripts/check-web-ui.sh` 11 PASS.

@@ -49,6 +49,7 @@ def _known_values(content: dict[str, Any], snapshot: dict[str, Any]) -> set[str]
     values.add(content["methodology"]["sha256"])
     for finding in content["findings"]:
         values.add(finding["id"])
+        values.add(str((finding.get("review") or {}).get("reviewed_by") or ""))
         for evidence in finding["evidence"]:
             values.update(
                 v
@@ -214,6 +215,14 @@ def check_release(
             blockers.append(Issue("missing_reference", where, "no supporting evidence"))
         if any(str(e.get("artifact_id")) in revoked for e in finding["evidence"]):
             blockers.append(Issue("evidence_revoked", where, "cites revoked evidence"))
+        # P-11: every reported finding names its reviewer and decision time.
+        review = finding.get("review") or {}
+        if (
+            not review.get("reviewed_by")
+            or review.get("reviewed_by") == "None"
+            or not (review.get("reviewed_at"))
+        ):
+            blockers.append(Issue("untraceable", where, "no reviewer or review time"))
         # P-07: a model's claim needs an independent manual check. The database
         # refuses to confirm one without it; this also covers older confirmations.
         if finding.get("origin") == "model" and not finding.get("validations"):

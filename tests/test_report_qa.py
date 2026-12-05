@@ -145,3 +145,31 @@ def test_business_rationale_and_validation_limits_are_scanned_for_secrets():
             ]
         result = check_release(content, SNAPSHOT)
         assert "secret" in checks(result), field
+
+
+def test_every_reported_finding_names_its_reviewer():
+    """P-11: a finding without a reviewer or review time is untraceable."""
+    content = copy.deepcopy(CONTENT)
+    content["findings"][0]["review"]["reviewed_by"] = "None"
+    assert "untraceable" in checks(check_release(content, SNAPSHOT))
+    content = copy.deepcopy(CONTENT)
+    content["findings"][0]["review"]["reviewed_at"] = None
+    assert "untraceable" in checks(check_release(content, SNAPSHOT))
+
+
+def test_the_report_lists_assets_it_cannot_speak_for():
+    from packages.domain.report_export import render
+
+    content = copy.deepcopy(CONTENT)
+    content["limitations"].update(
+        inaccessible_assets=["192.0.2.13"],
+        inaccessible_assets_truncated=False,
+        unassessed_assets=["192.0.2.13", "192.0.2.14"],
+        unassessed_assets_truncated=True,
+    )
+    text = render("report.md", content, SNAPSHOT)
+    assert "not reachable in any evidence (no open port seen): 192.0.2.13." in text
+    assert (
+        "no check passed or failed: 192.0.2.13, 192.0.2.14 and more not listed." in text
+    )
+    assert "Reviewed by " in text

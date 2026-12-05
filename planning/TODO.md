@@ -706,14 +706,14 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: P-08
   - Acceptance: Test supported tool versions and malformed, truncated, oversized and duplicate exports; quarantine unsupported formats.
 
-- [ ] **P-10 — Client confidentiality controls**
+- [x] **P-10 — Client confidentiality controls**
   - Dependency: P-09
   - Acceptance: Verify tenant isolation, redaction, retention, deletion, export permissions and no external model transmission by default.
-  - Status: Verified, awaiting review
 
 - [ ] **P-11 — Report traceability and limitations**
   - Dependency: P-10
   - Acceptance: Every confirmed finding resolves to immutable evidence and reviewer; report includes exclusions, inaccessible assets and coverage gaps.
+  - Status: Verified, awaiting review
 
 - [ ] **P-12 — Realistic evaluation dataset**
   - Dependency: P-11

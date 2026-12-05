@@ -19,6 +19,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
 from packages.database.audit import record_event
+from packages.database.checks import EFFECTIVE
 from packages.database.coverage_report import coverage_report
 from packages.database.findings import business_context
 from packages.database.freshness import freshness
@@ -31,6 +32,7 @@ from packages.database.models import (
     Finding,
     FindingInstance,
     FindingValidation,
+    MethodologyCheck,
     Observation,
     ReportSnapshot,
     ScopeRevision,
@@ -330,6 +332,8 @@ def build_content(
             "open_checks": coverage["limits"],
             "open_checks_truncated": coverage["limits_truncated"],
             "excluded_checks": coverage["excluded"],
+            # P-11: what the report cannot speak for.
+            **asset_gaps(connection, engagement_id),
         },
         "findings": findings,
         "severity_distribution": {s: distribution.get(s, 0) for s in SEVERITIES},
@@ -445,3 +449,58 @@ def scope_revoked(connection: Connection, snapshot_id: UUID) -> bool:
         {"snapshot": snapshot_id},
     ).scalar_one_or_none()
     return status != ScopeRevisionStatus.APPROVED
+
+
+ASSET_GAP_LIMIT = 200
+OPEN_STATES = ("open", "open|filtered")
+
+
+def asset_gaps(connection: Connection, engagement_id: UUID) -> dict[str, Any]:
+    """In-scope assets the report cannot speak for (P-11).
+
+    inaccessible: no visible observation of an open port (down, filtered, or its
+    only evidence revoked); unassessed: no check on it passed or failed."""
+    in_scope = (
+        select(Asset.id, Asset.canonical_identifier)
+        .where(Asset.engagement_id == engagement_id, EFFECTIVE == "in_scope")
+        .subquery()
+    )
+    reachable = (
+        select(Observation.asset_id)
+        .where(
+            Observation.engagement_id == engagement_id,
+            Observation.state.in_(OPEN_STATES),
+        )
+        .distinct()
+    )
+    assessed = (
+        select(MethodologyCheck.asset_id)
+        .where(
+            MethodologyCheck.engagement_id == engagement_id,
+            MethodologyCheck.status.in_(("pass", "fail")),
+            MethodologyCheck.asset_id.is_not(None),
+        )
+        .distinct()
+    )
+
+    def listed(excluding: Any) -> tuple[list[str], bool]:
+        rows = (
+            connection.execute(
+                select(in_scope.c.canonical_identifier)
+                .where(in_scope.c.id.not_in(excluding))
+                .order_by(in_scope.c.canonical_identifier)
+                .limit(ASSET_GAP_LIMIT + 1)
+            )
+            .scalars()
+            .all()
+        )
+        return list(rows[:ASSET_GAP_LIMIT]), len(rows) > ASSET_GAP_LIMIT
+
+    inaccessible, inaccessible_more = listed(reachable)
+    unassessed, unassessed_more = listed(assessed)
+    return {
+        "inaccessible_assets": inaccessible,
+        "inaccessible_assets_truncated": inaccessible_more,
+        "unassessed_assets": unassessed,
+        "unassessed_assets_truncated": unassessed_more,
+    }
