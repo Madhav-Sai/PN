@@ -91,17 +91,54 @@ const uploaded = await lead.evaluate(async ({ id, org, scan }) => {
   return { status: response.status, body: await response.json().catch(() => null) };
 }, { id: engagement.body.id, org, scan });
 check(uploaded.status === 201, `upload: ${uploaded.status}`);
-const imported = await call(lead, "POST", `/v1/artifacts/${uploaded.body?.id}/imports`, { adapter: "nmap_xml" }, org);
-check(imported.status === 200 && imported.body?.state === "accepted" && imported.body?.assets === 4,
-  `import through the parser container: ${imported.status} ${JSON.stringify(imported.body)}`);
-
 // The web pages render with real data.
 lead.on("response", (r) => { if (r.status() >= 400) console.error("HTTP", r.status(), r.url()); });
-await lead.goto(`${BASE}/engagements/${engagement.body.id}/evidence?org=${org}`);
+const E = engagement.body.id;
+await lead.goto(`${BASE}/engagements/${E}/evidence?org=${org}`);
 await lead.getByRole("heading", { name: "Evidence", exact: true }).waitFor().catch(async () => {
   failures.push("evidence page did not render: " + (await lead.locator("main").innerText()).slice(0, 200));
 });
 check((await lead.locator("tr[data-artifact]").count()) === 2, "evidence rows missing in the page");
+
+// Tier 1 screens against the real API: import through the button (and the parser
+// container), browse the inventory, plan checks and draft a finding.
+const row = lead.locator(`tr[data-artifact="${uploaded.body?.id}"]`);
+await row.getByLabel("Importer").selectOption("nmap_xml");
+await row.getByRole("button", { name: "Import" }).click();
+await row.getByTestId("import-result").waitFor({ timeout: 60000 });
+const importedText = await row.getByTestId("import-result").innerText();
+check(importedText.includes("Imported: 4 assets"), `import from the page: ${importedText}`);
+
+await lead.goto(`${BASE}/engagements/${E}/assets?org=${org}`);
+await lead.getByRole("heading", { name: "Assets" }).waitFor();
+await lead.locator("tr[data-asset]").first().waitFor().catch(() => {});
+const assetRows = await lead.locator("tr[data-asset]").count();
+check(assetRows === 4, `assets page lists ${assetRows} assets: ` + (await lead.locator("main").innerText()).slice(0, 200));
+await lead.getByRole("link", { name: "192.0.2.10" }).click();
+await lead.locator('tr[data-service="tcp/443"]').waitFor();
+
+await lead.goto(`${BASE}/engagements/${E}/checks?org=${org}`);
+await lead.getByRole("button", { name: "Plan checks from the methodology" }).click();
+await lead.getByText(/new check\(s\) planned/).waitFor();
+check((await lead.locator("li[data-check]").count()) > 0, "no checks listed after planning");
+check(!(await lead.locator("li.check").first().innerText()).includes("(NET-") ||
+  (await lead.locator("li.check").first().innerText()).length > 20, "check titles missing");
+
+await lead.goto(`${BASE}/engagements/${E}/findings/new?org=${org}`);
+await lead.getByLabel("Title").fill("Legacy TLS accepted on the gateway");
+await lead.getByLabel("Category").selectOption("encryption");
+await lead.getByLabel("What was found, and why it matters").fill("The gateway accepts legacy TLS per the scan.");
+await lead.getByLabel("Asset", { exact: true }).selectOption({ label: "192.0.2.10" });
+await lead.getByRole("button", { name: "Add asset" }).click();
+await lead.locator('[data-instance="192.0.2.10"]').getByLabel("Service").selectOption({ label: "443/tcp" });
+await lead.getByLabel(/Cite scan result 443\/tcp/).first().check();
+await lead.getByRole("button", { name: "Save draft finding" }).click();
+await lead.waitForURL(/\/findings\/[0-9a-f-]{36}/, { timeout: 15000 }).catch(async () => {
+  failures.push("finding not created from the page: " + (await lead.locator("main").innerText()).slice(0, 300));
+});
+const findings = await call(lead, "GET", `/v1/engagements/${E}/findings`, null, org);
+check(findings.body?.length === 1 && findings.body[0].status === "candidate",
+  `drafted finding: ${JSON.stringify(findings.body?.map((f) => f.status))}`);
 
 // A reviewer signs in separately and sees the approvals and evidence, not lead powers.
 const reviewer = await signIn(EMAIL("reviewer"), password("reviewer"));
