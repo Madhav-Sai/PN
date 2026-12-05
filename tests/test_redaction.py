@@ -912,3 +912,26 @@ def test_a_domain_credential_after_a_label_is_still_masked():
     """The CVSS exclusion is the metric shape (/AV:), not every colon."""
     for line in (f"target:corp/admin:{PASSWORD}", f"target:corp/admin:'{PASSWORD}'"):
         assert PASSWORD not in redact_text(line + "\n").text, line
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("rpcclient -U admin:Secretpass more 10.0.0.1", "Secretpass"),
+        ("smbclient //h/s -U corp\\admin:Pa55word extra", "Pa55word"),
+        ("smbmap -H 10.0.0.1 -U svc:Winter2026 -d corp", "Winter2026"),
+        ("token bearer abcdefghijklmnopqrstuvwxyz used", "abcdefghijklmnopqrstuvwxyz"),
+    ],
+)
+def test_s12_known_misses_are_now_masked(text, secret):
+    """S-12: these values stayed in the redacted copy."""
+    result = redact_text(text)
+    assert secret not in (result.text or "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["the bearer bond matured", "psql -U admin dbname", "net user guest /active:no"],
+)
+def test_s12_rules_leave_ordinary_text(text):
+    assert redact_text(text).text == text

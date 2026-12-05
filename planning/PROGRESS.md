@@ -3672,3 +3672,24 @@ Recorded in `docs/operations/backup-restore.md`.
 - **Note addressed.** The self-declared `synthetic` flag waives `client_terms`, so the checker's output now always shows it.
 - **Known misses, recorded for whoever prepares the real dataset:** a one-character paraphrase is not treated as a duplicate; zero-padded IPv4 addresses and bare NetBIOS names are not detected.
 - **State.** Every task that does not need the owner's hardware, data, approval or sign-off is complete and independently reviewed.
+
+## 2026-12-05 — Pending items closed: S-12, S-13, security regression rerun
+
+- **S-12 (redaction misses).**
+  - Samba tools now have `user:pass` after `-U` masked, whatever follows on the line: smbclient, rpcclient, smbmap, smbcacls, smbget and net.
+  - A bare lowercase bearer token of 20 or more letters is masked.
+  - Ordinary text is untouched ("the bearer bond", `psql -U admin`, `net user guest /active:no`).
+  - Tests: `tests/test_redaction.py::test_s12_*`. All 302 redaction tests pass, including the timing guards.
+- **S-13 (monitor and backup signatures).**
+  - `monitor check --signer KEY.pub` now counts only backups whose signature verifies.
+  - A signed but unverifiable backup (tampered, forged or wrong key) raises `backup_unverified`, which is critical.
+  - Test: `test_s13_with_a_signer_only_verified_backups_count`, using real Ed25519 keys.
+  - `docs/operations/monitoring.md` shows `--signer`.
+- **M7-10 regression rerun.**
+  - Suites: check 1152, check-db 237, web-ui 11.
+  - gitleaks: 195 commits, no leaks; canary caught.
+  - pip-audit and npm audit 0; SBOMs and the license inventory are current.
+  - bandit: 48 findings, 0 real (triaged).
+  - `docs/release/SECURITY-REVIEW.md` is refreshed. Open: S-3 (human review, blocks the pilot), S-4/S-5 (fixed at install), S-6 (licenses, owner), S-8 (decide at H-15), S-9/S-10.
+- **M7-13.** The release notes' limitations are refreshed.
+- **Not changed.** M7-10 and M7-13 remain "Verified, awaiting review". The G7 decision and the human review belong to the owner.

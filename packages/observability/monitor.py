@@ -152,10 +152,17 @@ def disk_metrics(paths: Sequence[Path]) -> dict[str, float]:
     return metrics
 
 
-def backup_metrics(directory: Path, now: datetime) -> dict[str, float]:
-    """Age of the newest complete backup, and failed runs left behind."""
+def backup_metrics(
+    directory: Path, now: datetime, signer: Path | None = None
+) -> dict[str, float]:
+    """Age of the newest complete backup, and failed runs left behind.
+
+    With `signer` (the signing key's public half), a backup counts only if its
+    manifest signature verifies; one that does not is counted as unverified and
+    raises an alert (S-13). Without it, a signature file must merely exist."""
     newest = None
     failed = 0
+    unverified = 0
     for entry in directory.iterdir() if directory.is_dir() else ():
         name = entry.name
         if name.startswith(".partial-"):
@@ -170,9 +177,20 @@ def backup_metrics(directory: Path, now: datetime) -> dict[str, float]:
             moment = datetime.strptime(name[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
         except ValueError:
             continue
+        if signer is not None:
+            from apps.ops.backup import BackupError, check_signature
+
+            try:
+                check_signature(entry, signer)
+            except BackupError:
+                unverified += 1
+                continue
         newest = moment if newest is None or moment > newest else newest
     age = (now - newest).total_seconds() / 3600 if newest else -1.0
-    return {"backup_newest_age_hours": round(age, 2), "backup_partial_runs": failed}
+    metrics = {"backup_newest_age_hours": round(age, 2), "backup_partial_runs": failed}
+    if signer is not None:
+        metrics["backup_unverified"] = unverified
+    return metrics
 
 
 def evaluate(metrics: Mapping[str, float], limits: Thresholds) -> list[Alert]:
@@ -200,6 +218,13 @@ def evaluate(metrics: Mapping[str, float], limits: Thresholds) -> list[Alert]:
             fire("backup_stale", "critical", f"newest backup is {age:.1f} hours old")
         if metrics.get("backup_partial_runs", 0) > 0:
             fire("backup_failed", "warning", "a backup run failed and left a partial")
+        if metrics.get("backup_unverified", 0) > 0:
+            fire(
+                "backup_unverified",
+                "critical",
+                f"{int(metrics['backup_unverified'])} backup(s) whose signature does "
+                "not verify: possible tampering or a wrong key",
+            )
     for name, value in metrics.items():
         if name.startswith("disk_used_percent"):
             if value >= limits.disk_critical:
@@ -255,13 +280,14 @@ def run_check(
     backups: Path | None,
     limits: Thresholds = Thresholds(),
     now: datetime | None = None,
+    signer: Path | None = None,
 ) -> Report:
     report = Report()
     if connection is not None:
         report.metrics.update(database_metrics(connection))
     report.metrics.update(disk_metrics(paths))
     if backups is not None:
-        report.metrics.update(backup_metrics(backups, now or datetime.now(UTC)))
+        report.metrics.update(backup_metrics(backups, now or datetime.now(UTC), signer))
     report.alerts = evaluate(report.metrics, limits)
     return report
 
@@ -272,17 +298,24 @@ def main(argv: list[str]) -> int:
     check = commands.add_parser("check")
     check.add_argument("--path", type=Path, action="append", default=[])
     check.add_argument("--backups", type=Path)
+    check.add_argument(
+        "--signer",
+        type=Path,
+        help="the backup signing key's public half; verify each backup's signature",
+    )
     check.add_argument("--textfile", type=Path)
     check.add_argument("--no-database", action="store_true")
     args = parser.parse_args(argv)
     configure_logging()
     if args.no_database:
-        report = run_check(None, args.path, args.backups)
+        report = run_check(None, args.path, args.backups, signer=args.signer)
     else:
         engine = create_engine(database_url())
         try:
             with engine.connect() as connection:
-                report = run_check(connection, args.path, args.backups)
+                report = run_check(
+                    connection, args.path, args.backups, signer=args.signer
+                )
         finally:
             engine.dispose()
     log.info(

@@ -277,3 +277,42 @@ def test_route_templates_and_ids_are_still_logged(captured):
     (line,) = captured()
     assert line["route"] == "/v1/things/{thing_id}"
     assert line["object"].startswith("3f2b9c1e")
+
+
+def test_s13_with_a_signer_only_verified_backups_count(tmp_path):
+    """S-13: a backup with a signature file that does not verify is not fresh,
+    and raises a critical alert."""
+    import subprocess
+
+    from apps.ops.backup import sign
+
+    key, public = tmp_path / "sign.pem", tmp_path / "sign.pub"
+    subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(key)], check=True
+    )
+    subprocess.run(
+        ["openssl", "pkey", "-in", str(key), "-pubout", "-out", str(public)],
+        check=True,
+    )
+    store = tmp_path / "backups"
+    store.mkdir()
+    good = store / f"{NOW:%Y%m%dT%H%M%SZ}-0000aaaa"
+    good.mkdir()
+    (good / "manifest.json").write_text('{"id": "good"}')
+    sign(good / "manifest.json", key)
+    metrics = monitor.backup_metrics(store, NOW, public)
+    assert metrics["backup_newest_age_hours"] == 0
+    assert metrics["backup_unverified"] == 0
+
+    # Tampered after signing, and a forged signature file: neither counts.
+    (good / "manifest.json").write_text('{"id": "tampered"}')
+    forged = store / f"{NOW:%Y%m%dT%H%M%SZ}-0000bbbb"
+    forged.mkdir()
+    (forged / "manifest.json").write_text("{}")
+    (forged / "manifest.sig").write_bytes(b"\0" * 64)
+    metrics = monitor.backup_metrics(store, NOW, public)
+    assert metrics["backup_newest_age_hours"] == -1
+    assert metrics["backup_unverified"] == 2
+    found = names(monitor.evaluate(metrics, monitor.Thresholds()))
+    assert ("backup_unverified", "critical") in found
+    assert ("backup_missing", "critical") in found

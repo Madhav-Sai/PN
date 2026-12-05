@@ -167,6 +167,16 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         re.compile(r"(?i)(?:^|\s)-U\s+['\"]?[^\s%'\"]{1,64}%([^\s'\"]{1,256})"),
         1,
     ),
+    # S-12: Samba tools also take user:password after -U (smbclient, rpcclient,
+    # smbmap, net, smbcacls), whatever follows on the line.
+    (
+        "smb_user_password",
+        re.compile(
+            r"(?i)\b(?:smbclient|rpcclient|smbmap|smbcacls|smbget|net)\b[^\n]{0,300}?"
+            r"\s-U\s+['\"]?[^\s:%'\"]{1,64}:([^\s'\"]{1,256})"
+        ),
+        1,
+    ),
     ("rdp_password", re.compile(r"(?i)(?:^|\s)/p:(['\"]?)([^\s'\"]{1,256})\1"), 2),
     # Credential flags of common assessment and admin tools, on the same line.
     (
@@ -389,6 +399,13 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
             r"(?=[A-Za-z0-9._~+/=-]{0,4096}?(?:[0-9]|[._~+/=][A-Za-z0-9]|[a-z][A-Z]|[A-Z]{2}))"
             r"([A-Za-z0-9._~+/=-]{7,4095}[A-Za-z0-9_~+/=-])"
         ),
+        1,
+    ),
+    # S-12: a bearer token of lowercase letters only. No English word runs to 20
+    # letters, so this does not hit prose ("the bearer bond").
+    (
+        "authorization_header",
+        re.compile(r"(?i:\bbearer)[ \t]+([a-z]{20,4096})\b"),
         1,
     ),
     # Metasploit login scanners: Success: 'user:password'

@@ -2,7 +2,7 @@
 
 **This is not a certification.** It records what was tested, what was found, and what still blocks a release. Reviews so far were done by an independent AI reviewer working from the code (a separate agent with no write access to the product). **A human security review is still required before any client data** (REVIEW-AND-RELEASE.md: "independent security review"; owner decision).
 
-- **Commit:** 359b9d7 and later on `claude/magical-tesla-wk928m`, 2026-12-04.
+- **Commit:** regression last rerun on `claude/magical-tesla-wk928m`, 2026-12-05 (after P-01..P-14 and the Q gate work; the first run was at 359b9d7, 2026-12-04).
 - **Synthetic data only.**
 
 ## Release rule
@@ -11,14 +11,15 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 
 ## Automated regression (rerun before every release)
 
-| Check | Command | Result (2026-12-04) |
+| Check | Command | Result (2026-12-05) |
 |---|---|---|
-| Unit, lint, types, web build | `scripts/check.sh` | 982 passed, exit 0 |
-| Database, row security, migrations up and down | `scripts/check-db.sh -q` | 212 passed, exit 0 |
-| Browser flows plus WCAG audit | `scripts/check-web-ui.sh` | 10 PASS (last run 2026-12-03) |
-| Secrets in all history | `scripts/check-secrets.sh` (gitleaks, digest-pinned) | 145 commits, no leaks; planted canary caught |
-| Dependency vulnerabilities and SBOM | `scripts/check-supply-chain.sh` | pip-audit 0, npm audit 0, SBOMs match lockfiles |
-| Python static analysis | `uvx --from bandit==1.8.6 bandit -r apps packages` | 47 findings, 0 real (triage below) |
+| Unit, lint, types, web build, backlog order | `scripts/check.sh` | 1152 passed, exit 0 |
+| Database, row security, migrations up and down | `scripts/check-db.sh -q` | 237 passed, exit 0 |
+| Browser flows plus WCAG audit | `scripts/check-web-ui.sh` | 11 PASS |
+| Secrets in all history | `scripts/check-secrets.sh` (gitleaks, digest-pinned) | 195 commits, no leaks; planted canary caught |
+| Dependency vulnerabilities, SBOM, licenses | `scripts/check-supply-chain.sh` | pip-audit 0, npm audit 0, SBOMs match lockfiles, license inventory current |
+| Python static analysis | `uvx --from bandit==1.8.6 bandit -r apps packages` | 48 findings, 0 real (triage below) |
+| Cross-tenant, every identified route and every tenant table | `test_q04_…`, `test_p10_…` | none succeeds; no victim data in any response; 0 rows visible in any table |
 | Container images | grype, digest-pinned (DEPENDENCIES.md) | API image on Python 3.13.18 (2026-12-04): 0 Critical, 0 High, 7 Medium, 1 Low. pgvector: S-2 |
 | Staging network isolation | probes on a running stack (PROGRESS 2026-12-03) | web→db and proxy→db blocked; web→api allowed |
 | Restore and crash | `apps.ops.drill` | identical restore; no acknowledged commit lost |
@@ -28,7 +29,8 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 - B613 (2, High): bidirectional-control characters inside the regexes that *detect* them (`packages/ai/planning.py`, `packages/domain/redaction.py`). Intended.
 - B608 (5, Medium): SQL text built only from module constants and integers (`packages/database/retrieval.py`, `apps/ops/drill.py`). No user input reaches them.
 - B103 (2, Medium): the spool's group-writable `2770` directories (`packages/storage/parse_jobs.py`, `apps/parser/worker.py`). This is intended: the API and the parser are different users sharing only the spool group. Files inside are `0640`, created private.
-- The remaining 38 are Low (subprocess use in the operator tools, assert statements). They were reviewed and none is reachable from requests.
+- B105 (3, Low): the check status `"pass"` and the redactor's own keyword lists, not credentials.
+- The remaining 36 are Low (subprocess use and imports in the operator tools, partial executable paths for `openssl` and `age`, assert statements). They were reviewed, and none is reachable from requests.
 
 ## Threats and evidence
 
@@ -61,12 +63,22 @@ Every open **Critical** or **High** issue blocks a release until it is fixed, or
 | S-5 | Medium | Database connections do not require TLS (`sslmode`) | Open; M7-05 |
 | S-6 | Medium | Licenses LGPL, MPL and CC-BY need confirmation | Open; owner or legal |
 | S-7 | Low | Operator provisioning grants are not in the audit chain (documented; the spec file is the record) | Accepted for pilot |
-| S-8 | Low | Seven tables have RLS enabled but not forced (`memberships`, `audit_chain_heads`, `finding_revisions`, `workers`, `job_outbox`, `task_leases`, `lifecycle_events`) | Open: decide at H-15. Only the owner role, used by migrations, definer functions and the operator, is exempt; application roles are still bound. |
+| S-8 | Low | Seven tables have RLS enabled but not forced (`memberships`, `audit_chain_heads`, `finding_revisions`, `workers`, `job_outbox`, `task_leases`, `lifecycle_events`) | Open: decide at H-15. Only the owner role, used by migrations, definer functions and the operator, is exempt; application roles are still bound. The P-10 test lists the tenant ones explicitly, so a new unforced table fails the build. |
 | S-11 | Medium | A retention purge locks every engagement table, for all tenants, until it commits | Accepted: maintenance-window operation with a 10 s lock timeout (`retention.md`, runbooks) |
-| S-12 | Medium | Known redaction misses: a value after `user:pw` followed by another word; bearer tokens made only of lowercase letters | Open: the preview withholds flagged text, but the redacted copy can keep such values; extend the redactor rules |
-| S-13 | Low | The monitor checks that `manifest.sig` exists, not that it verifies | Open: run `verify --signer` in the monitor once the signer key's location is fixed |
+| S-12 | Medium | Known redaction misses: a value after `user:pw` followed by another word; bearer tokens made only of lowercase letters | **Fixed 2026-12-05**: Samba tools' `-U user:pass` and bare lowercase bearer tokens of 20 or more letters are masked; ordinary prose is untouched (`tests/test_redaction.py::test_s12_*`) |
+| S-13 | Low | The monitor checks that `manifest.sig` exists, not that it verifies | **Fixed 2026-12-05**: `monitor check --signer KEY.pub` counts only verified backups and raises `backup_unverified` (critical) for one that fails (`tests/test_observability.py::test_s13_*`) |
 | S-14 | Low | Downgrading 0060 would drop legal holds | Fixed: the downgrade refuses while any hold or pending request exists (tested) |
 | S-9 | Low | Engagements never become `active` (no activation step); work is gated by status not stopped or closed | Functional; open |
 | S-10 | Info | Nessus and Greenbone adapters checked against synthetic fixtures only | Before relying on them: real sanitized exports |
+
+Later review rounds (P and Q phases, 2026-12-05) found and fixed, among others, the following:
+
+- a model finding validated on the model's own source;
+- seven list endpoints that accepted another tenant's identifiers;
+- an evidence-locator existence oracle;
+- a quadratic import caused by a missing index;
+- a pilot gate that one exception could open.
+
+All are recorded in PROGRESS.md.
 
 Findings already fixed in review rounds are recorded in PROGRESS.md. Examples: the CVSS leak, secrets hidden by escaping, duplicate exports, forged backups, filtered Greenbone downloads marked complete, and the shared staging project.

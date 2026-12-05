@@ -36,7 +36,8 @@ PN Sentinel helps an analyst-led team turn evidence they already have into a rev
 
 - **Not deployed** to a real server; only a local rehearsal. The HTTPS, identity provider and TLS set-up there is for development.
 - **Open High issue:** S-3, no human security review yet. S-1 is fixed (Python 3.13) and S-2 is accepted. See `SECURITY-REVIEW.md`.
-- **Performance** was measured in the development container, not on target hardware. **Model performance was not measured;** no local model has run yet (M4).
+- **Performance** was measured in the development container, not on target hardware (P-14: up to 5,000 assets; a 5,000-asset import is one request of 1.5–2 minutes). **Model performance was not measured;** no local model has run yet (M4, H-10).
+- **Real-world accuracy** is not measured. It needs consented, de-identified client data (P-12, P-13); the checks for such a dataset are ready.
 - **Nessus and Greenbone importers** have been checked against synthetic exports only.
 - **Report export** to SysReptor is tested against an in-memory stand-in only (M6-14).
 - **Engagements never become `active`;** there is no activation step. Work is gated by scope approval and stop or close status.
@@ -44,8 +45,8 @@ PN Sentinel helps an analyst-led team turn evidence they already have into a rev
 - **Web container egress** to the internet is possible through its published network until the real reverse proxy is in place.
 - **Database connections** do not require TLS yet (M7-05).
 - **Backups:** deleted engagements remain in backups until they expire (30 days by default).
-- **Reviews:** all reviews so far were done by an AI reviewer agent.
-- **Redaction:** the preview withholds anything flagged, but the redacted copy keeps values the redactor flagged without masking (S-12).
+- **Reviews:** all reviews so far were done by an AI reviewer agent. The Q gate (Q-01..Q-12) is verified locally but cannot pass before the hardware run (P-14); see `Q-GATE.md`.
+- **Redaction:** the preview withholds anything flagged, but the redacted copy keeps values that the redactor flagged without masking. The two known misses of S-12 are now masked; other unknown forms may remain.
 - **Deletion:** a retention purge locks every tenant's engagement tables while it runs, so schedule it in a maintenance window. Audit events keep referring to purged engagements by ID.
 - **Greenbone:** an import counts as complete only when the export's result counts match; export unfiltered.
 - **Home deployment:** reachable only through Tailscale, with Tailscale's certificate for the `.ts.net` name. A custom domain needs a public certificate first.

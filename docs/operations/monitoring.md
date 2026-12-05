@@ -34,10 +34,13 @@ Logs are for operations. The audit trail of who did what lives in the database's
 */5 * * * *  cd /srv/pn-sentinel && docker compose run --rm --no-deps -T \
   -v /etc/pn-sentinel/admin:/run/admin:ro -e DATABASE_URL_FILE=/run/admin/admin-url \
   -v /mnt/pn-backups:/backups:ro -v /var/lib/node_exporter:/textfile \
+  -v /etc/pn-sentinel/backup-signing.pub:/run/backup-signing.pub:ro \
   api python -m packages.observability.monitor check \
-  --path /artifacts --backups /backups --textfile /textfile/pn_sentinel.prom
+  --path /artifacts --backups /backups --signer /run/backup-signing.pub \
+  --textfile /textfile/pn_sentinel.prom
 ```
 
+- **`--signer`** (the backup signing key's public half): a backup counts as fresh only when its signature verifies. A backup whose signature fails raises `backup_unverified` (critical): possible tampering, or the wrong key. Without `--signer`, the monitor only checks that a signature file exists.
 - **Exit code:** 0 means no alert, 1 means warnings, 2 means critical. Cron mails non-empty output to `MAILTO`, and any local supervisor can act on the code.
 - **Logs:** each run writes a `monitor.metrics` line and one `monitor.alert` line per alert.
 - **`--textfile`:** atomically writes Prometheus text format (`pn_sentinel_*`, plus `pn_sentinel_alert{name,severity}`), for a local node_exporter and a local Prometheus or Alertmanager if you run them.
@@ -49,6 +52,7 @@ Logs are for operations. The audit trail of who did what lives in the database's
 | `dispatch_stalled` | warning | Queued work has not been dispatched for more than 5 minutes |
 | `backup_missing` / `backup_stale` | critical | No complete backup, or the newest is more than 26 hours old |
 | `backup_failed` | warning | A failed run left a `.partial-*` directory |
+| `backup_unverified` | critical | With `--signer`: a backup's signature does not verify (tampering or the wrong key) |
 | `disk_filling` / `disk_full` | warning / critical | A `--path` volume is at 80% / 90% |
 | `integrity_failure` | critical | An organization's audit chain does not verify |
 | `budget_high` / `budget_exhausted` | warning / critical | An organization has used 80% / 100% of its monthly model budget |
