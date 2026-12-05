@@ -19,3 +19,4 @@ node e2e/reports-ui.mjs
 node e2e/degraded-ui.mjs
 node e2e/assets-ui.mjs
 node e2e/checks-ui.mjs
+node e2e/finding-new-ui.mjs

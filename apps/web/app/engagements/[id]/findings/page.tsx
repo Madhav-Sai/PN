@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
 import { ApiError, api } from "../../../lib/api";
-import { useSession } from "../../../lib/session";
+import { can, useSession } from "../../../lib/session";
 import type { Finding } from "../../../lib/types";
 import { Notice, Status, withOrg } from "../../../lib/ui";
 
@@ -43,6 +43,11 @@ export default function FindingsPage() {
   return (
     <div className="page">
       <h1>Findings</h1>
+      {can(org, "draft_finding") && (
+        <p>
+          <Link href={withOrg(`/engagements/${id}/findings/new`, org.id)}>New finding</Link>
+        </p>
+      )}
       <div className="field">
         <label htmlFor={filterId}>Status</label>
         <select id={filterId} value={status} onChange={(event) => setStatus(event.target.value)}>
