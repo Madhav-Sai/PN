@@ -21,6 +21,7 @@ export type Finding = {
   origin: string;
   provenance?: "analyst_supplied" | "deterministic_rule" | "ai_inference";
   business?: { priority: string; criticality: string; exposure: string; rationale: string | null };
+  validations?: { id: string; method: string; limitations: string; created_by: string; created_at: string; evidence_link_id: string }[];
   status: string;
   uncertainty: string;
   reviewed_by: string | null;

@@ -20,3 +20,4 @@ node e2e/degraded-ui.mjs
 node e2e/assets-ui.mjs
 node e2e/checks-ui.mjs
 node e2e/finding-new-ui.mjs
+node e2e/tier2-ui.mjs

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../../lib/api";
 import { can, useSession } from "../../lib/session";
 import type { EngagementDetail, ScopeRevision } from "../../lib/types";
+import { EngagementControls } from "./controls";
 import { Notice, Status, When, withOrg } from "../../lib/ui";
 
 function notInForce(reason: string | null): string {
@@ -119,6 +120,8 @@ export default function EngagementPage() {
         {can(org, "read_findings") && <Link href={withOrg(`/engagements/${id}/findings`, org.id)}>Findings</Link>}
         {can(org, "read_checks") && <Link href={withOrg(`/engagements/${id}/coverage`, org.id)}>Coverage</Link>}
         {can(org, "read_runs") && <Link href={withOrg(`/engagements/${id}/runs`, org.id)}>Runs</Link>}
+        {can(org, "read_inventory") && <Link href={withOrg(`/engagements/${id}/assets`, org.id)}>Assets</Link>}
+        {can(org, "read_checks") && <Link href={withOrg(`/engagements/${id}/checks`, org.id)}>Checks</Link>}
         {can(org, "create_scope_draft") && can(org, "create_engagement_draft") && !pending && revisions.length > 0 && (
           <Link href={withOrg(`/engagements/new`, org.id) + `&engagement=${id}`}>Draft a new scope revision</Link>
         )}
@@ -219,6 +222,7 @@ export default function EngagementPage() {
           </div>
         )}
       </section>
+      {can(org, "control_engagement") && <EngagementControls engagement={engagement} org={org.id} onDone={load} />}
     </div>
   );
 }

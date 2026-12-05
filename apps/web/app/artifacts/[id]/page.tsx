@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, api } from "../../lib/api";
 import { can, useSession } from "../../lib/session";
@@ -208,6 +208,51 @@ export default function ArtifactPage() {
           {downloadNote && <Notice kind="error">{downloadNote}</Notice>}
         </details>
       )}
+      {can(org, "revoke_artifact") && artifact.state !== "revoked" && artifact.state !== "rejected" && (
+        <RevokeEvidence artifact={artifact} org={org.id} onDone={(next) => setArtifact(next)} />
+      )}
+      {artifact.state === "revoked" && (
+        <Notice kind="info">
+          This evidence was revoked. It is no longer shown, downloaded or used, and findings that cite it are flagged.
+        </Notice>
+      )}
     </div>
+  );
+}
+
+// Tier 2: revoke evidence (a wrong upload, or the client withdrew consent). Final:
+// nothing can view, download or cite it afterwards, and its inventory leaves view.
+function RevokeEvidence({ artifact, org, onDone }: { artifact: Artifact; org: string; onDone: (a: Artifact) => void }) {
+  const [reason, setReason] = useState("");
+  const [sure, setSure] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await api(`/v1/artifacts/${artifact.id}/revocation`, org, { method: "POST", body: { reason: reason.trim() } });
+      onDone({ ...artifact, state: "revoked" as Artifact["state"] });
+    } catch (failure) {
+      setMessage(failure instanceof ApiError ? failure.message : "Could not revoke the evidence");
+    }
+  }
+  return (
+    <details>
+      <summary>Revoke this evidence</summary>
+      <form onSubmit={submit}>
+        <p>
+          Use this for a wrong upload or when the client withdraws consent. It is final: the file and its redacted copies
+          are never shown, downloaded or cited again, and findings that cite it are flagged for review.
+        </p>
+        <label htmlFor="revoke-reason">Reason (kept in the audit log)</label>
+        <input id="revoke-reason" required minLength={1} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <label className="block">
+          <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I understand this cannot be undone
+        </label>
+        <button type="submit" disabled={!sure || !reason.trim()}>
+          Revoke evidence
+        </button>
+        {message && <Notice kind="error">{message}</Notice>}
+      </form>
+    </details>
   );
 }

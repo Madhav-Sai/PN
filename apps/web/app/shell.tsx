@@ -12,6 +12,11 @@ type NavItem = { label: string; href: string; permission: string | null };
 /** Which permission each screen needs, so a deep link explains itself before any call. */
 const ROUTES: { pattern: RegExp; permission: string }[] = [
   { pattern: /^\/engagements\/new$/, permission: "create_engagement_draft" },
+  { pattern: /^\/engagements\/[^/]+\/findings\/new$/, permission: "draft_finding" },
+  { pattern: /^\/engagements\/[^/]+\/assets$/, permission: "read_inventory" },
+  { pattern: /^\/engagements\/[^/]+\/checks$/, permission: "read_checks" },
+  { pattern: /^\/assets\/[^/]+$/, permission: "read_inventory" },
+  { pattern: /^\/settings\/organization$/, permission: "read_organization" },
   { pattern: /^\/engagements\/[^/]+\/findings$/, permission: "read_findings" },
   { pattern: /^\/engagements\/[^/]+\/coverage$/, permission: "read_checks" },
   { pattern: /^\/engagements\/[^/]+\/runs$/, permission: "read_runs" },
@@ -34,6 +39,7 @@ function navigation(pathname: string, org: Organization): NavItem[] {
     { label: "Overview", href: "/", permission: null },
     { label: "Approvals", href: "/approvals", permission: "decide_approval" },
     { label: "Models and budget", href: "/settings/models", permission: "read_ai_status" },
+    { label: "Organization", href: "/settings/organization", permission: "read_organization" },
   ];
   const engagement = pathname.match(/^\/engagements\/([^/]+)/)?.[1];
   if (engagement && engagement !== "new") {

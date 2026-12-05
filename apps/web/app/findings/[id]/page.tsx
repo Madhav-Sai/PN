@@ -8,6 +8,7 @@ import { ApiError, api } from "../../lib/api";
 import { METRICS, type MetricValues, buildVector, describe, parseVector } from "../../lib/cvss";
 import { can, useSession } from "../../lib/session";
 import type { Finding, Revision } from "../../lib/types";
+import { AddEvidence, BusinessForm, Duplicates, EditForm, Validations } from "./extras";
 import { Notice, Status, When, withOrg } from "../../lib/ui";
 
 const CLOSED = new Set(["duplicate", "rejected"]);
@@ -545,6 +546,19 @@ export default function FindingPage() {
           <ScoreForm key={finding.id} finding={finding} org={org.id} onSaved={saved} />
         )}
       </section>
+
+      {can(org, "draft_finding") && !CLOSED.has(finding.status) && (
+        <section data-testid="analyst-tools">
+          <h2>Analyst tools</h2>
+          <BusinessForm finding={finding} org={org.id} onDone={load} />
+          <Validations finding={finding} org={org.id} onDone={load} />
+          <AddEvidence finding={finding} org={org.id} onDone={load} />
+          <EditForm finding={finding} org={org.id} onDone={load} />
+        </section>
+      )}
+      {can(org, "merge_findings") && !CLOSED.has(finding.status) && (
+        <Duplicates finding={finding} org={org.id} onDone={load} />
+      )}
 
       <Retests
         finding={finding}
