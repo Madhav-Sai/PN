@@ -40,6 +40,7 @@ function navigation(pathname: string, org: Organization): NavItem[] {
     items.push(
       { label: "Engagement", href: `/engagements/${engagement}`, permission: "read_engagement_draft" },
       { label: "Findings", href: `/engagements/${engagement}/findings`, permission: "read_findings" },
+      { label: "Assets", href: `/engagements/${engagement}/assets`, permission: "read_inventory" },
       { label: "Coverage", href: `/engagements/${engagement}/coverage`, permission: "read_checks" },
       { label: "Evidence", href: `/engagements/${engagement}/evidence`, permission: "read_artifact" },
       { label: "Runs", href: `/engagements/${engagement}/runs`, permission: "read_runs" },

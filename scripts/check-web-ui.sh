@@ -17,3 +17,4 @@ node e2e/coverage-ui.mjs
 node e2e/models-ui.mjs
 node e2e/reports-ui.mjs
 node e2e/degraded-ui.mjs
+node e2e/assets-ui.mjs

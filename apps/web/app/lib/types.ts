@@ -232,3 +232,24 @@ export type Preview = {
   /** Flagged values the server cannot locate: no content is sent. */
   withheld?: boolean;
 };
+
+// Asset inventory (Tier 1 screens).
+export type AssetSummary = {
+  id: string;
+  canonical_identifier: string;
+  asset_type: string;
+  scope_status: string;
+  stored_scope_status: string;
+  scope_review: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  service_count: number;
+};
+
+export const SCOPE_LABELS: Record<string, string> = {
+  in_scope: "In scope",
+  out_of_scope: "Out of scope (held for review)",
+  excluded: "Excluded (held for review)",
+  unscoped: "Not yet classified",
+};
+
