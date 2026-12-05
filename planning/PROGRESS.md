@@ -3577,3 +3577,17 @@ Recorded in `docs/operations/backup-restore.md`.
   - Blocked: repeat on DEVIL at installation.
 - **Suites.** `scripts/check.sh` 1113 passed; `scripts/check-db.sh -q` 232 passed; `scripts/check-web-ui.sh` 11 PASS.
 - **Next.** The Q gate (Q-01..Q-12) requires P-14 Done, so a strict reading puts it after the hardware run. Q tasks that need no hardware or owner input can still be prepared.
+
+## 2026-12-05 — Q-01 Canonical backlog and release ordering (Verified, awaiting review)
+
+- `planning/check_order.py` now runs in `scripts/check.sh`, next to the TODO parity check. It fails on any of the following:
+  - duplicate IDs;
+  - a dependency on an unknown task;
+  - a task Done before its dependency, unless the pair is listed in `planning/order-exceptions.csv` with a reason (the nine owner-approved out-of-order completions; DECISIONS 2026-12-04);
+  - an exception that is no longer needed.
+- The release gate admits no exception:
+  - no Q task may be Done before P-14;
+  - P-15 (pilot) may not start before every Q task and H-15 are Done;
+  - P-16 (production) may not start before P-15 is Done.
+- Tests: `tests/test_planning.py::OrderTests`. They cover the live backlog, each refusal, and an exception that cannot open the gate.
+- By its own rule, Q-01 and every later Q task stay at "Verified, awaiting review" until P-14 is Done, which needs the hardware re-run.

@@ -734,6 +734,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **Q-01 — Canonical backlog and release ordering**
   - Dependency: P-14
   - Acceptance: Make CSV canonical; generated checklist matches IDs and dependencies; pilot and production cannot precede Q gate.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-02 — Evidence upload transaction**
   - Dependency: Q-01
