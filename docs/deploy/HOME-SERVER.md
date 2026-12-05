@@ -32,6 +32,9 @@ You need:
 
 ## Part 2: what the Claude session on the server does
 
+After the install, the same session continues with `planning/DEVIL-HANDOVER.md`: backups, the benchmark and the restore rehearsal on this hardware.
+
+
 On DEVIL, open VS Code (or PowerShell) in `D:\pn-sentinel`, open Claude, and paste the message in the box below. It asks your permission before each step.
 
 > Please install PN Sentinel on this Windows machine. Follow docs/deploy/HOME-SERVER.md (Part 2 onward) from the GitHub repository Madhav-Sai/PN, branch claude/magical-tesla-wk928m. Read the guide before doing anything, and ask me before each step.
