@@ -20,6 +20,7 @@ def test_the_synthetic_example_passes_and_reports_strata_and_agreement():
     result = check(EXAMPLE)
     assert result["passed"], result["problems"]
     assert result["items"] == {"development": 3, "test": 3}
+    assert result["synthetic"] is True  # Always shown: it waives client_terms.
     assert result["labeller_agreement_kappa"] is not None
 
 

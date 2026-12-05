@@ -3664,3 +3664,11 @@ Recorded in `docs/operations/backup-restore.md`.
   - The docstring states that only case and spacing differences count as duplicates.
 - **P-13 notes:** kappa is now reported per labeller pair, and predictions for items outside the test split are refused.
 - **Suites:** `scripts/check.sh` 1144 passed; `scripts/check-db.sh -q` 237 passed.
+
+## 2026-12-05 — Re-check at 9cb9050: accepted
+
+- **Results.** Q-06/0078: Accept. Q-01: Accept. P-12: Accept with notes. P-13: Accept. The reviewer's suites passed: check 1144, check-db 237, web-ui 11.
+- **Status.** Q-01 and Q-06 stay "Verified, awaiting review": no Q item can be Done before P-14. P-12 and P-13 remain Blocked on the owner's data and a real model.
+- **Note addressed.** The self-declared `synthetic` flag waives `client_terms`, so the checker's output now always shows it.
+- **Known misses, recorded for whoever prepares the real dataset:** a one-character paraphrase is not treated as a duplicate; zero-padded IPv4 addresses and bare NetBIOS names are not detected.
+- **State.** Every task that does not need the owner's hardware, data, approval or sign-off is complete and independently reviewed.

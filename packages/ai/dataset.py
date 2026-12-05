@@ -245,6 +245,8 @@ def check(manifest: dict[str, Any], now: datetime | None = None) -> dict[str, An
     return {
         "dataset": manifest.get("dataset"),
         "version": manifest.get("version"),
+        # Self-declared: it waives client_terms, so the report always shows it.
+        "synthetic": manifest.get("synthetic") is True,
         "items": {split: sum(strata[split]["platform"].values()) for split in SPLITS},
         "strata": {
             split: {name: dict(counter) for name, counter in strata[split].items()}
