@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
-from apps.api.errors import refuse_revoked
+from apps.api.errors import refuse_revoked, require_in_tenant
 from packages.auth.store import AuthStore
 from packages.database.retests import (
     RetestRefused,
@@ -103,6 +103,7 @@ def retests_router(store: AuthStore, engine: Engine, origin: str) -> APIRouter:
         with organization_access(
             request, store, engine, org_id, Permission.READ_FINDINGS
         ) as (connection, _, _):
+            require_in_tenant(connection, "finding", finding_id)
             return [
                 RetestOut.model_validate(r)
                 for r in finding_retests(connection, finding_id)

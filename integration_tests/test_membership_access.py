@@ -4849,7 +4849,7 @@ def test_findings_evidence_and_instances_are_tenant_and_engagement_scoped(
                 {
                     "artifact_id": observation["artifact_id"],
                     "observation_id": other_observation["id"],
-                    "locator": "/",
+                    "locator": other_observation["locator"],
                     "relation": "supports",
                 }
             ],
@@ -7478,7 +7478,7 @@ def test_retests_link_new_evidence_and_never_change_the_finding(
         json={
             "artifact_id": observation["artifact_id"],
             "observation_id": observation["id"],
-            "locator": "/observations/0",
+            "locator": observation["locator"],
             "relation": "shows_fixed",
         },
         headers=plain,
@@ -12668,9 +12668,12 @@ def test_evidence_library_lists_originals_with_redaction_status_only(
         assert upload_client.get(route, headers=analyst).status_code == 403
     other_org = {**plain, "X-Organization-ID": str(organizations.unrelated)}
     assert upload_client.get(route, headers=other_org).status_code in (403, 404)
+    # Q-04: an unknown or foreign engagement is refused, not answered with [].
     assert (
-        upload_client.get(f"/v1/engagements/{uuid4()}/artifacts", headers=plain).json()
-        == []
+        upload_client.get(
+            f"/v1/engagements/{uuid4()}/artifacts", headers=plain
+        ).status_code
+        == 404
     )
     with tenant_transaction(
         organizations.runtime, organizations.foreign, organizations.unrelated
@@ -14358,3 +14361,226 @@ def test_p11_report_traces_findings_and_states_what_it_cannot_cover(
     assert "Reviewed by " + finding["review"]["reviewer_name"] in report
     qa = client.get(f"/v1/report-snapshots/{taken['id']}/qa", headers=plain).json()
     assert "untraceable" not in {b["check"] for b in qa["blockers"]}
+
+
+def test_q02_missing_blobs_duplicates_and_uncommitted_evidence_fail_safely(
+    upload_client, organizations, artifact_store
+):
+    """Q-02 gaps (the rest is mapped in docs/release/Q-GATE.md): a blob missing on
+    disk fails closed with nothing half-written; the same bytes uploaded twice are
+    two artifacts with one hash; a finding cannot cite evidence that was never
+    committed."""
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "q02-evidence"
+    )
+    # Duplicate hashes: two records, same SHA-256, each verifiable on its own.
+    first = uploaded(client, plain, engagement, b"same bytes", "text/plain")
+    second = uploaded(client, plain, engagement, b"same bytes", "text/plain")
+    assert first != second
+    with organizations.admin.connect() as connection:
+        rows = connection.execute(
+            select(Artifact.sha256, Artifact.object_key).where(
+                Artifact.id.in_([UUID(first), UUID(second)])
+            )
+        ).all()
+    assert len({sha for sha, _ in rows}) == 1
+
+    # A missing blob: preview, redaction, download and import all fail closed.
+    missing = uploaded(
+        client, plain, engagement, NMAP_FIXTURE + b"\n", "application/xml"
+    )
+    with organizations.admin.connect() as connection:
+        key = connection.scalar(
+            select(Artifact.object_key).where(Artifact.id == UUID(missing))
+        )
+    artifact_store.delete(key)
+    assert (
+        client.post(f"/v1/artifacts/{missing}/redactions", headers=plain).status_code
+        == 409
+    )
+    grant = client.post(
+        f"/v1/artifacts/{missing}/download-grants", headers=plain
+    ).json()
+    assert client.get(grant["url"], headers=plain).status_code == 409
+    before = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()
+    refused = run_import(client, plain, missing, "nmap_xml")
+    assert refused.status_code in (409, 422, 503), refused.text
+    after = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()
+    assert after == before  # Nothing half-imported.
+
+    # Uncommitted evidence: an artifact ID that no committed row has.
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json={
+            **draft_body(asset_id, service_id, observation),
+            "evidence": [
+                {
+                    "artifact_id": str(uuid4()),
+                    "locator": "nowhere",
+                    "relation": "supports",
+                }
+            ],
+        },
+        headers=plain,
+    )
+    assert made.status_code == 422, made.text
+
+
+def test_q06_a_citation_must_point_where_the_observation_is(
+    upload_client, organizations, artifact_store
+):
+    """Q-06 gap (the rest is mapped in docs/release/Q-GATE.md): a link that cites
+    an observation must carry that observation's own locator."""
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "q06-locator"
+    )
+    wrong = {**observation, "locator": observation["locator"] + "/elsewhere"}
+    refused = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, wrong),
+        headers=plain,
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "locator_mismatch"
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    )
+    assert made.status_code == 201, made.text
+    with as_member(organizations, "lead") as (connection, _):
+        with (
+            pytest.raises(DBAPIError, match="evidence_locator_mismatch"),
+            connection.begin_nested(),
+        ):
+            connection.execute(
+                insert(EvidenceLink).values(
+                    org_id=organizations.org,
+                    engagement_id=engagement,
+                    finding_id=UUID(made.json()["id"]),
+                    artifact_id=UUID(observation["artifact_id"]),
+                    observation_id=UUID(observation["id"]),
+                    locator="/somewhere/else",
+                    relation="supports",
+                    created_by=organizations.people["lead"],
+                )
+            )
+    # Check evidence follows the same rule.
+    client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    check = list_checks(client, plain, engagement)[0]
+    cited = client.post(
+        f"/v1/checks/{check['id']}/evidence",
+        json={
+            "artifact_id": observation["artifact_id"],
+            "observation_id": observation["id"],
+            "locator": "/not/the/observation",
+        },
+        headers=plain,
+    )
+    assert cited.status_code == 422, cited.text
+
+
+def test_q04_every_identified_route_refuses_another_organization(
+    upload_client, organizations, artifact_store
+):
+    """Q-04: generated from the application's own route table, so routes added
+    later are covered. Every route with an identifier in its path is called by a
+    foreign owner and a foreign lead, with their own and the victim's organization
+    header, using real identifiers of the victim's objects. None may succeed, and
+    no response may carry the victim's data."""
+    from fastapi.routing import APIRoute
+
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "q04-victim"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    review(client, organizations, made, "confirm", "Export reviewed", made["revision"])
+    client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    snapshot = client.post(
+        f"/v1/engagements/{engagement}/report-snapshots", headers=plain
+    ).json()
+    note = client.post(
+        f"/v1/engagements/{engagement}/notes",
+        json={"title": "victim note", "text": "victim-only text"},
+        headers=plain,
+    ).json()
+    check = list_checks(client, plain, engagement)[0]
+    scope = client.get(
+        f"/v1/engagements/{engagement}/authorization", headers=plain
+    ).json()["scope_revision_id"]
+    ids = {
+        "engagement_id": str(engagement),
+        "finding_id": made["id"],
+        "artifact_id": note["id"],
+        "asset_id": str(asset_id),
+        "check_id": check["id"],
+        "snapshot_id": snapshot["id"],
+        "scope_id": scope,
+        "revision_id": scope,
+        "org_id": str(organizations.org),
+        "organization_id": str(organizations.org),
+    }
+    secrets_to_hide = {
+        "Synthetic q04-victim",
+        "victim-only text",
+        "192.0.2.10",
+        made["id"],
+        note["id"],
+    }
+
+    def flatten(items):
+        # FastAPI 0.165 keeps included routers as nodes; ours carry full paths.
+        for item in items:
+            nested = getattr(item, "original_router", None)
+            if nested is not None:
+                yield from flatten(nested.routes)
+            else:
+                yield item
+
+    routes = [
+        route
+        for route in flatten(client.app.routes)
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/v1/")
+        and "{" in route.path
+    ]
+    assert len(routes) > 30, "route table not found"
+    foreign_lead(organizations)
+    called = 0
+    for attacker in ("foreign-owner", "foreign-lead"):
+        with other_session(client, organizations, attacker) as headers:
+            for org_header in (organizations.org, organizations.unrelated):
+                attack = {
+                    **headers,
+                    "X-Organization-ID": str(org_header),
+                    "Idempotency-Key": f"q04-{attacker}",
+                }
+                for route in routes:
+                    path = route.path
+                    for name in route.param_convertors:
+                        path = path.replace(
+                            "{" + name + "}", ids.get(name, str(uuid4()))
+                        )
+                    for method in sorted(route.methods - {"HEAD"}):
+                        body = None if method in ("GET", "DELETE") else {}
+                        response = client.request(
+                            method, path, json=body, headers=attack
+                        )
+                        called += 1
+                        label = (
+                            attacker,
+                            org_header == organizations.org,
+                            method,
+                            route.path,
+                        )
+                        assert not 200 <= response.status_code < 300, label
+                        for value in secrets_to_hide:
+                            assert value not in response.text, (label, value)
+    assert called > 100

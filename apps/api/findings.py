@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
-from apps.api.errors import refuse_revoked
+from apps.api.errors import refuse_revoked, require_in_tenant
 from packages.auth.store import AuthStore
 from packages.database.findings import (
     EvidenceInput,
@@ -342,6 +342,7 @@ def findings_router(
         with organization_access(
             request, store, engine, org_id, Permission.READ_FINDINGS
         ) as (connection, _, _):
+            require_in_tenant(connection, "engagement", engagement_id)
             query = select(*Finding.__table__.columns).where(
                 Finding.engagement_id == engagement_id
             )

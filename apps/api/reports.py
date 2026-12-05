@@ -14,6 +14,7 @@ from sqlalchemy.exc import OperationalError
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
+from apps.api.errors import require_in_tenant
 from packages.ai.contracts import ModelRequest
 from packages.ai.narrative import Outcome as NarrativeOutcome
 from packages.ai.narrative import draft_narrative
@@ -218,6 +219,7 @@ def reports_router(
         with organization_access(
             request, store, engine, org_id, Permission.READ_REPORTS
         ) as (connection, _, _):
+            require_in_tenant(connection, "engagement", engagement_id)
             return [
                 SnapshotOut.of(r) for r in list_snapshots(connection, engagement_id)
             ]
@@ -384,6 +386,7 @@ def reports_router(
         with organization_access(
             request, store, engine, org_id, Permission.READ_REPORTS
         ) as (connection, _, _):
+            require_in_tenant(connection, "snapshot", snapshot_id)
             return [
                 NarrativeOut.model_validate(r, from_attributes=True)
                 for r in list_narratives(connection, snapshot_id)
@@ -543,6 +546,7 @@ def reports_router(
         with organization_access(
             request, store, engine, org_id, Permission.READ_REPORTS
         ) as (connection, _, _):
+            require_in_tenant(connection, "engagement", engagement_id)
             return [
                 ReleaseOut.model_validate(r, from_attributes=True)
                 for r in list_releases(connection, engagement_id)
@@ -661,6 +665,7 @@ def reports_router(
         with organization_access(
             request, store, engine, org_id, Permission.READ_REPORTS
         ) as (connection, _, _):
+            require_in_tenant(connection, "release", release_id)
             return export_records(connection, release_id)
 
     return router

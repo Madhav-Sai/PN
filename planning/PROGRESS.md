@@ -3591,3 +3591,24 @@ Recorded in `docs/operations/backup-restore.md`.
   - P-16 (production) may not start before P-15 is Done.
 - Tests: `tests/test_planning.py::OrderTests`. They cover the live backlog, each refusal, and an exception that cannot open the gate.
 - By its own rule, Q-01 and every later Q task stay at "Verified, awaiting review" until P-14 is Done, which needs the hardware re-run.
+
+## 2026-12-05 — Q-02..Q-12 verified locally, or blocked with what is ready
+
+- **Map.** `docs/release/Q-GATE.md` lists each Q criterion with the tests or measurements that prove it.
+- **New tests, and the defects they found:**
+  - **Q-02:** `test_q02_…` covers three cases:
+    - a missing blob fails closed, with nothing half-imported;
+    - duplicate bytes become separate artifacts that share one hash;
+    - a finding citing an uncommitted artifact is refused.
+  - **Q-04:** `test_q04_…` is generated from the API's route table. Every route with an identifier is called by a foreign owner and a foreign lead, each with their own organization header and with the victim's. It **found seven list endpoints answering `[]` for another organization's parent**: artifacts, findings, releases and snapshots of an engagement; retests; exports; narratives. No data leaked. They now return 404 through `sentinel.object_in_tenant` (migration 0075). That function answers only for the caller's own organization, and it keeps reviewer access.
+  - **Q-06:** a cited observation must carry its own locator. Before, a citation could name the right observation but point at the wrong place in the file. Migration 0074 adds a trigger on all three evidence tables; the test is `test_q06_…`. Two older refusal tests now pass correct locators, so they still test their own rule.
+- **Verified locally:** Q-02, Q-03, Q-04, Q-06, Q-07, Q-08, Q-09, Q-10. Q-10 must be repeated on the server.
+- **Blocked:**
+  - Q-05: needs the GPU and a model.
+  - Q-11: needs P-12 data and a model.
+  - Q-12: needs the owner and a human reviewer.
+- **Status.** No Q item can be Done before P-14 (`planning/check_order.py`).
+- **Suites:**
+  - `scripts/check.sh`: 1118 passed.
+  - `scripts/check-db.sh -q`: 235 passed.
+  - `scripts/check-web-ui.sh`: 11 PASS.

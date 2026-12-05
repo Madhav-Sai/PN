@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from apps.api.access import organization_access
 from apps.api.auth import PRIVATE_HEADERS
 from apps.api.engagements import OrgHeader
+from apps.api.errors import require_in_tenant
 from packages.auth.store import AuthStore
 from packages.database.artifacts import (
     ArtifactRecord,
@@ -691,6 +692,7 @@ def artifacts_router(
         with organization_access(
             request, store, engine, org_id, Permission.READ_ARTIFACT
         ) as (connection, _, _):
+            require_in_tenant(connection, "engagement", engagement_id)
             entries = list_evidence(
                 connection, engagement_id, limit=limit, offset=offset
             )

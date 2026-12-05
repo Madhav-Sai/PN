@@ -739,46 +739,57 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **Q-02 — Evidence upload transaction**
   - Dependency: Q-01
   - Acceptance: Test interrupted uploads, duplicate hashes, missing blobs and quarantine; no finding may reference uncommitted evidence.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-03 — Parser resource isolation**
   - Dependency: Q-02
   - Acceptance: Test malformed XML, archive traversal, oversized input and decompression limits with synthetic fixtures; reject safely.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-04 — Tenant authorization matrix**
   - Dependency: Q-03
   - Acceptance: Test every read, write, export, search and background job with two synthetic tenants; deny cross-tenant identifiers.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-05 — Offline model qualification**
   - Dependency: Q-04
   - Acceptance: Record hardware and model version; compare structured extraction against deterministic baseline; invalid output abstains.
+  - Status: Blocked
 
 - [ ] **Q-06 — Evidence citation verifier**
   - Dependency: Q-05
   - Acceptance: Reject nonexistent evidence IDs, wrong tenant, invalid offsets and stale revisions; preserve original evidence.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-07 — Durable review jobs**
   - Dependency: Q-06
   - Acceptance: Inject crash before and after commit; replay yields one logical result; stale workers cannot publish.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-08 — Report snapshot consistency**
   - Dependency: Q-07
   - Acceptance: Freeze reviewed finding revisions and evidence hashes; revoked evidence blocks export; retest preserves history.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-09 — Privacy and retention**
   - Dependency: Q-08
   - Acceptance: Verify local-only mode with outbound networking disabled; test retention, deletion and backup expiry policies.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-10 — Restore and upgrade rehearsal**
   - Dependency: Q-09
   - Acceptance: Restore synthetic backup to clean instance; verify counts and hashes; test migration rollback or forward recovery.
+  - Status: Verified, awaiting review
 
 - [ ] **Q-11 — Representative evaluation**
   - Dependency: Q-10
   - Acceptance: Report precision, recall, abstention and confidence intervals per fixture category; distinguish missing evidence from negative results.
+  - Status: Blocked
 
 - [ ] **Q-12 — Operational release decision**
   - Dependency: Q-11
   - Acceptance: Independent reviewer records exact test logs, unresolved risks, hardware measurements and signed go/no-go; no pilot until approved.
+  - Status: Blocked
 
 ## P
 
