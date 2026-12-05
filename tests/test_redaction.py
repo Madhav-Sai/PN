@@ -921,6 +921,13 @@ def test_a_domain_credential_after_a_label_is_still_masked():
         ("smbclient //h/s -U corp\\admin:Pa55word extra", "Pa55word"),
         ("smbmap -H 10.0.0.1 -U svc:Winter2026 -d corp", "Winter2026"),
         ("token bearer abcdefghijklmnopqrstuvwxyz used", "abcdefghijklmnopqrstuvwxyz"),
+        # Review of S-12: long options, no space, continuation, %, "bearer:".
+        ("smbclient //h/s --user=admin%Pass123 -c ls", "Pass123"),
+        ("smbclient //h/s --user admin:Pass123", "Pass123"),
+        ("rpcclient -Uadmin:Pass123 10.0.0.1", "Pass123"),
+        ("rpcclient \\\n  -U admin:Pass123 10.0.0.1", "Pass123"),
+        ("net rpc user -U admin%Pass123 -S h", "Pass123"),
+        ("token bearer: abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz"),
     ],
 )
 def test_s12_known_misses_are_now_masked(text, secret):
@@ -931,7 +938,15 @@ def test_s12_known_misses_are_now_masked(text, secret):
 
 @pytest.mark.parametrize(
     "text",
-    ["the bearer bond matured", "psql -U admin dbname", "net user guest /active:no"],
+    [
+        "the bearer bond matured",
+        "psql -U admin dbname",
+        "net user guest /active:no",
+        "the net result was fine; docker run -U user:group image",
+        "smbclient -L //h -N",
+        "ls -U user:staff",
+        "WWW-Authenticate: Bearer realm=x",
+    ],
 )
 def test_s12_rules_leave_ordinary_text(text):
     assert redact_text(text).text == text

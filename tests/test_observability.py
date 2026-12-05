@@ -280,8 +280,10 @@ def test_route_templates_and_ids_are_still_logged(captured):
 
 
 def test_s13_with_a_signer_only_verified_backups_count(tmp_path):
-    """S-13: a backup with a signature file that does not verify is not fresh,
-    and raises a critical alert."""
+    """S-13 and its review: only a backup whose signature verifies, whose signed
+    manifest names its own folder, with no symbolic links and every listed file at
+    its signed size, counts as fresh."""
+    import json
     import subprocess
 
     from apps.ops.backup import sign
@@ -296,23 +298,49 @@ def test_s13_with_a_signer_only_verified_backups_count(tmp_path):
     )
     store = tmp_path / "backups"
     store.mkdir()
-    good = store / f"{NOW:%Y%m%dT%H%M%SZ}-0000aaaa"
-    good.mkdir()
-    (good / "manifest.json").write_text('{"id": "good"}')
-    sign(good / "manifest.json", key)
+
+    def make(name, data=b"encrypted"):
+        folder = store / name
+        folder.mkdir()
+        (folder / "database.dump.age").write_bytes(data)
+        manifest = {
+            "id": name,
+            "files": [{"file": "database.dump.age", "encrypted_bytes": len(data)}],
+        }
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+        sign(folder / "manifest.json", key)
+        return folder
+
+    old = make(f"{NOW - timedelta(days=30):%Y%m%dT%H%M%SZ}-0000aaaa")
     metrics = monitor.backup_metrics(store, NOW, public)
-    assert metrics["backup_newest_age_hours"] == 0
+    assert metrics["backup_newest_age_hours"] == 720
     assert metrics["backup_unverified"] == 0
 
-    # Tampered after signing, and a forged signature file: neither counts.
-    (good / "manifest.json").write_text('{"id": "tampered"}')
-    forged = store / f"{NOW:%Y%m%dT%H%M%SZ}-0000bbbb"
+    # Replay: the old signed manifest copied into a newly named folder.
+    replay = store / f"{NOW:%Y%m%dT%H%M%SZ}-0000bbbb"
+    replay.mkdir()
+    for name in ("manifest.json", "manifest.sig", "database.dump.age"):
+        (replay / name).write_bytes((old / name).read_bytes())
+    # The same, by symbolic links.
+    linked = store / f"{NOW:%Y%m%dT%H%M%SZ}-0000cccc"
+    linked.mkdir()
+    for name in ("manifest.json", "manifest.sig", "database.dump.age"):
+        (linked / name).symlink_to(old / name)
+    # Signed, but the data file is missing; and a forged signature.
+    gutted = make(f"{NOW:%Y%m%dT%H%M%SZ}-0000dddd")
+    (gutted / "database.dump.age").unlink()
+    forged = store / f"{NOW:%Y%m%dT%H%M%SZ}-0000eeee"
     forged.mkdir()
     (forged / "manifest.json").write_text("{}")
     (forged / "manifest.sig").write_bytes(b"\0" * 64)
+
     metrics = monitor.backup_metrics(store, NOW, public)
-    assert metrics["backup_newest_age_hours"] == -1
-    assert metrics["backup_unverified"] == 2
+    assert metrics["backup_newest_age_hours"] == 720  # Still only the old one.
+    assert metrics["backup_unverified"] == 4
     found = names(monitor.evaluate(metrics, monitor.Thresholds()))
     assert ("backup_unverified", "critical") in found
-    assert ("backup_missing", "critical") in found
+    assert ("backup_stale", "critical") in found
+
+    # A genuine new backup counts.
+    make(f"{NOW:%Y%m%dT%H%M%SZ}-0000ffff")
+    assert monitor.backup_metrics(store, NOW, public)["backup_newest_age_hours"] == 0

@@ -167,13 +167,16 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         re.compile(r"(?i)(?:^|\s)-U\s+['\"]?[^\s%'\"]{1,64}%([^\s'\"]{1,256})"),
         1,
     ),
-    # S-12: Samba tools also take user:password after -U (smbclient, rpcclient,
-    # smbmap, net, smbcacls), whatever follows on the line.
+    # S-12: Samba tools take user:password (or user%password) after -U, -Uuser or
+    # --user[=], anywhere later in the same command (a trailing backslash continues
+    # it), never across ; | &. "net" counts only as net rpc / net ads.
     (
         "smb_user_password",
         re.compile(
-            r"(?i)\b(?:smbclient|rpcclient|smbmap|smbcacls|smbget|net)\b[^\n]{0,300}?"
-            r"\s-U\s+['\"]?[^\s:%'\"]{1,64}:([^\s'\"]{1,256})"
+            r"(?i)\b(?:smbclient|rpcclient|smbmap|smbcacls|smbget|net[ \t]+(?:rpc|ads))\b"
+            r"(?:[^\n;|&]|\\\n){0,300}?"
+            r"(?:\s-U[ \t]*|\s--user(?:=|[ \t]+))['\"]?[^\s:%'\"]{1,64}[:%]"
+            r"([^\s'\"]{1,256})"
         ),
         1,
     ),
@@ -401,11 +404,12 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
         ),
         1,
     ),
-    # S-12: a bearer token of lowercase letters only. No English word runs to 20
-    # letters, so this does not hit prose ("the bearer bond").
+    # S-12: a bearer token of lowercase letters only, also after "bearer:". Common
+    # English words are shorter than 20 letters, so prose ("the bearer bond") is
+    # left alone; a rare very long word after "bearer" is masked, the safe side.
     (
         "authorization_header",
-        re.compile(r"(?i:\bbearer)[ \t]+([a-z]{20,4096})\b"),
+        re.compile(r"(?i:\bbearer):?[ \t]+([a-z]{20,4096})\b"),
         1,
     ),
     # Metasploit login scanners: Success: 'user:password'

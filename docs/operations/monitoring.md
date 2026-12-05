@@ -40,7 +40,7 @@ Logs are for operations. The audit trail of who did what lives in the database's
   --textfile /textfile/pn_sentinel.prom
 ```
 
-- **`--signer`** (the backup signing key's public half): a backup counts as fresh only when its signature verifies. A backup whose signature fails raises `backup_unverified` (critical): possible tampering, or the wrong key. Without `--signer`, the monitor only checks that a signature file exists.
+- **`--signer`** (the backup signing key's public half): a backup counts as fresh only when its signature verifies. A backup whose signature fails raises `backup_unverified` (critical): possible tampering, or the wrong key. Without `--signer`, the monitor only checks that a signature file exists. A backup counts only if its signed manifest names its own folder, it has no symbolic links, and every listed file exists at its signed size, so an old signed manifest copied into a new folder does not hide a stopped backup job. **After rotating the signing key,** backups signed with the old key alert until they are pruned. Prune them, or point `--signer` at the new key only once no old backups are inside the retention window.
 - **Exit code:** 0 means no alert, 1 means warnings, 2 means critical. Cron mails non-empty output to `MAILTO`, and any local supervisor can act on the code.
 - **Logs:** each run writes a `monitor.metrics` line and one `monitor.alert` line per alert.
 - **`--textfile`:** atomically writes Prometheus text format (`pn_sentinel_*`, plus `pn_sentinel_alert{name,severity}`), for a local node_exporter and a local Prometheus or Alertmanager if you run them.

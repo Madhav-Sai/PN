@@ -3693,3 +3693,27 @@ Recorded in `docs/operations/backup-restore.md`.
   - `docs/release/SECURITY-REVIEW.md` is refreshed. Open: S-3 (human review, blocks the pilot), S-4/S-5 (fixed at install), S-6 (licenses, owner), S-8 (decide at H-15), S-9/S-10.
 - **M7-13.** The release notes' limitations are refreshed.
 - **Not changed.** M7-10 and M7-13 remain "Verified, awaiting review". The G7 decision and the human review belong to the owner.
+
+## 2026-12-05 — Review of S-12 and S-13 (reviewer at 75877b2), and fixes
+
+- **S-12: Accept with notes.** No ReDoS; the worst shape takes 1.85 s on 1.14 MB, growing linearly.
+  - **Now masked:**
+    - Samba credentials after `--user=`, `--user`, or `-Uuser` with no space;
+    - `%` as the separator;
+    - a backslash-continued command;
+    - `bearer:` followed by a token.
+  - **False positive fixed.** `net` counts only as `net rpc` or `net ads`, and the rule never crosses `;`, `|` or `&` ("the net result…; docker run -U user:group" is untouched).
+  - The comment about long words is corrected.
+  - The register says "fixed for the reported forms".
+- **S-13: Changes requested (Medium), now fixed.** Copying or symlinking an old backup's signed manifest into a newly named folder silenced the stale-backup alert.
+  - A backup now counts only if all four hold:
+    - its signature verifies;
+    - its signed manifest `id` equals its folder name;
+    - it has no symbolic links;
+    - every listed encrypted file exists at its signed size.
+  - The test now covers replay by copy, replay by symlink, a missing data file and a forged signature. Only a genuine new backup counts.
+  - The key-rotation behaviour is documented in `monitoring.md`.
+- **SECURITY-REVIEW.md: Accept with notes.** The numbers were confirmed. The S-12 and S-13 statuses are now accurate.
+- **Suites:**
+  - `scripts/check.sh`: 1162 passed.
+  - Redaction and observability tests: 312 + 27 passed.

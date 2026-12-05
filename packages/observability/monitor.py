@@ -14,6 +14,7 @@ Nothing is sent anywhere by this command.
 """
 
 import argparse
+import json
 import logging
 import os
 import shutil
@@ -152,6 +153,33 @@ def disk_metrics(paths: Sequence[Path]) -> dict[str, float]:
     return metrics
 
 
+def _signed_and_whole(entry: Path, signer: Path) -> bool:
+    """S-13 (and its review): the signature verifies, the signed manifest names this
+    very folder (so an old manifest copied into a new folder does not count), no
+    part is a symbolic link, and every listed encrypted file exists at its signed
+    size. Hashes are left to `backup verify` and the restore drill."""
+    from apps.ops.backup import BackupError, check_signature
+
+    if entry.is_symlink() or any(
+        (entry / name).is_symlink() for name in ("manifest.json", "manifest.sig")
+    ):
+        return False
+    try:
+        check_signature(entry, signer)
+        manifest = json.loads((entry / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("id") != entry.name:
+            return False
+        for listed in manifest.get("files") or []:
+            path = entry / str(listed["file"])
+            if path.is_symlink() or not path.is_file():
+                return False
+            if path.stat().st_size != int(listed["encrypted_bytes"]):
+                return False
+        return bool(manifest.get("files"))
+    except (BackupError, OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def backup_metrics(
     directory: Path, now: datetime, signer: Path | None = None
 ) -> dict[str, float]:
@@ -177,14 +205,9 @@ def backup_metrics(
             moment = datetime.strptime(name[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
         except ValueError:
             continue
-        if signer is not None:
-            from apps.ops.backup import BackupError, check_signature
-
-            try:
-                check_signature(entry, signer)
-            except BackupError:
-                unverified += 1
-                continue
+        if signer is not None and not _signed_and_whole(entry, signer):
+            unverified += 1
+            continue
         newest = moment if newest is None or moment > newest else newest
     age = (now - newest).total_seconds() / 3600 if newest else -1.0
     metrics = {"backup_newest_age_hours": round(age, 2), "backup_partial_runs": failed}
