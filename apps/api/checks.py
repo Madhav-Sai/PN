@@ -24,7 +24,7 @@ from packages.database.checks import (
     sync_checks,
 )
 from packages.database.coverage_report import coverage_report as compute_coverage
-from packages.database.models import Engagement, MethodologyCheck
+from packages.database.models import Asset, Engagement, MethodologyCheck
 from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
@@ -43,6 +43,13 @@ class CheckOut(BaseModel):
     decided_by: UUID | None
     decided_at: datetime | None
     version: int
+    # From the methodology catalog and inventory, for the checks screen (Tier 1).
+    na_approved_by: UUID | None = None
+    title: str = ""
+    category: str = ""
+    objective: str = ""
+    limitations: str = ""
+    asset: str | None = None
 
 
 class SyncResult(BaseModel):
@@ -184,7 +191,25 @@ def checks_router(
             if after is not None:
                 query = query.where(MethodologyCheck.id > after)
             rows = connection.execute(query.order_by(MethodologyCheck.id).limit(limit))
-            return [CheckOut.model_validate(row) for row in rows.mappings()]
+            checks = [CheckOut.model_validate(row) for row in rows.mappings()]
+            names = dict(
+                connection.execute(
+                    select(Asset.id, Asset.canonical_identifier).where(
+                        Asset.id.in_([c.asset_id for c in checks if c.asset_id])
+                    )
+                ).all()
+            )
+            for check in checks:
+                check.asset = names.get(check.asset_id) if check.asset_id else None
+                try:
+                    definition = catalog.catalog.check(check.check_id)
+                except KeyError:
+                    continue  # From another catalog version: shown by its ID.
+                check.title = definition.title
+                check.category = definition.category
+                check.objective = definition.objective
+                check.limitations = definition.limitations
+            return checks
 
     @router.get("/v1/engagements/{engagement_id}/coverage")
     def coverage_report(

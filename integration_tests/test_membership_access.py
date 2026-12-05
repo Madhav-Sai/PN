@@ -14707,3 +14707,17 @@ def test_import_adapters_are_listed_for_the_interface(
     assert by_name["nmap_xml"]["tested_versions"] == ["7.95"]
     with other_session(client, organizations, "analyst") as analyst:
         assert client.get("/v1/import-adapters", headers=analyst).status_code == 403
+
+
+def test_check_listing_names_the_check_and_its_asset(
+    upload_client, organizations, artifact_store
+):
+    """The checks screen shows a readable title, the target and N/A approval."""
+    engagement, plain = checks_engagement(upload_client, organizations, "checks-names")
+    upload_client.post(f"/v1/engagements/{engagement}/checks/sync", headers=plain)
+    checks = list_checks(upload_client, plain, engagement)
+    assert all(c["title"] and c["category"] and c["limitations"] for c in checks)
+    targeted = {c["asset"] for c in checks if c["asset_id"]}
+    assert targeted == {"192.0.2.10", "2001:db8::20"}
+    assert all(c["asset"] is None for c in checks if c["asset_id"] is None)
+    assert all(c["na_approved_by"] is None for c in checks)
