@@ -46,6 +46,7 @@ from packages.database.redactions import (
     list_evidence,
     restricted_preview,
 )
+from packages.domain.compatibility import POLICIES
 from packages.domain.identity import (
     ArtifactId,
     ArtifactSource,
@@ -53,6 +54,7 @@ from packages.domain.identity import (
     EngagementId,
     UserId,
 )
+from packages.domain.imports import ADAPTERS, AdapterStatus
 from packages.domain.permissions import Permission
 from packages.domain.scope import Classification
 from packages.domain.uploads import UploadRejection, check_content, media_type
@@ -84,6 +86,14 @@ class ImportInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     adapter: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
+class AdapterOut(BaseModel):
+    name: str
+    media_types: list[str]
+    verified_against: str
+    notes: str
+    tested_versions: list[str]
 
 
 class ImportResult(BaseModel):
@@ -383,6 +393,30 @@ def artifacts_router(
         )
         response.headers["Location"] = f"/v1/artifacts/{record.id}"
         return ArtifactSummary.of(record)
+
+    @router.get("/v1/import-adapters")
+    def adapters(
+        request: Request, response: Response, org_id: OrgHeader
+    ) -> list[AdapterOut]:
+        """The enabled importers, so the interface offers only those that accept a
+        file's type, with what each was checked against (P-09)."""
+        response.headers.update(PRIVATE_HEADERS)
+        with organization_access(
+            request, store, engine, org_id, Permission.READ_ARTIFACT
+        ):
+            pass
+        return [
+            AdapterOut(
+                name=adapter.name,
+                media_types=sorted(adapter.media_types),
+                verified_against=adapter.verified_against,
+                notes=adapter.notes,
+                tested_versions=sorted(policy.tested) if policy else [],
+            )
+            for adapter in ADAPTERS.values()
+            if adapter.status is AdapterStatus.ENABLED
+            for policy in [POLICIES.get(adapter.name)]
+        ]
 
     @router.post("/v1/artifacts/{artifact_id}/imports")
     def run_import(

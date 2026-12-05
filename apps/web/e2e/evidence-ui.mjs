@@ -87,6 +87,18 @@ try {
       }
       // The download link carries the tenant in its token; every API call sends the header.
       check(request.headers()["x-organization-id"] === ORG, `missing tenant header on ${path}`);
+      if (path === "/v1/import-adapters") {
+        return json([
+          { name: "nmap_xml", media_types: ["application/xml", "text/xml"], verified_against: "fixtures", notes: "", tested_versions: ["7.95"] },
+          { name: "nessus_v2", media_types: ["application/xml", "text/xml"], verified_against: "fixtures", notes: "", tested_versions: [] },
+          { name: "scanrunner", media_types: ["application/zip"], verified_against: "fixtures", notes: "", tested_versions: ["7.95"] },
+        ]);
+      }
+      if (path === `/v1/artifacts/${UPLOADED}/imports`) {
+        const chosen = JSON.parse(request.postDataBuffer().toString()).adapter;
+        return json({ artifact_id: UPLOADED, state: "accepted", adapter: chosen, assets: 12, observations: 40,
+          aliases: 3, reason: null, complete: true });
+      }
       if (path === `/v1/engagements/${ENG}/artifacts` && request.method() === "GET") {
         const limit = Number(url.searchParams.get("limit"));
         const offset = Number(url.searchParams.get("offset"));
@@ -179,6 +191,20 @@ try {
   await page.locator(`tr[data-artifact="${UPLOADED}"]`).waitFor();
   check((await page.locator(`tr[data-artifact="${UPLOADED}"]`).innerText())
     .includes("Not imported by nmap_xml, which does not support this file: not_nmap_xml"), "import outcome not shown");
+
+  // Tier 1: import it. Only importers for this file type are offered (not the zip one).
+  const row = page.locator(`tr[data-artifact="${UPLOADED}"]`);
+  const importer = row.getByLabel("Importer");
+  const offered = await importer.locator("option").allInnerTexts();
+  check(JSON.stringify(offered) === JSON.stringify(["Nmap XML", "Nessus (.nessus)"]), `importers offered: ${offered}`);
+  await importer.selectOption("nessus_v2");
+  await row.getByRole("button", { name: "Import" }).click();
+  await row.getByTestId("import-result").waitFor();
+  check((await row.getByTestId("import-result").innerText()).includes("Imported: 12 assets and 40 observations"),
+    "import result not shown");
+  const sent = posts.find((p) => p.path === `/v1/artifacts/${UPLOADED}/imports`);
+  check(sent && JSON.parse(sent.body.toString()).adapter === "nessus_v2", "chosen importer not sent");
+  check(!(await row.getByRole("button", { name: "Import" }).isVisible()), "import still offered after acceptance");
 
   // A refused upload says why.
   await page.getByLabel("File", { exact: true }).setInputFiles({ name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("x") });

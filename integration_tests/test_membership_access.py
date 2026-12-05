@@ -14690,3 +14690,20 @@ def test_reviewer_names_are_only_for_roles_that_see_findings(
             seen[role] = connection.scalar(query)
     assert seen["lead"] and seen["lead"] == seen["reviewer"]
     assert seen["owner"] is None and seen["analyst"] is None
+
+
+def test_import_adapters_are_listed_for_the_interface(
+    upload_client, organizations, artifact_store
+):
+    """The evidence page offers only enabled importers that accept a file's type."""
+    client = upload_client
+    _, _, headers = approved_scope(client, organizations, "adapters-list")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    listed = client.get("/v1/import-adapters", headers=plain)
+    assert listed.status_code == 200, listed.text
+    by_name = {a["name"]: a for a in listed.json()}
+    assert {"nmap_xml", "nessus_v2", "greenbone_xml", "scanrunner"} <= set(by_name)
+    assert "application/xml" in by_name["nmap_xml"]["media_types"]
+    assert by_name["nmap_xml"]["tested_versions"] == ["7.95"]
+    with other_session(client, organizations, "analyst") as analyst:
+        assert client.get("/v1/import-adapters", headers=analyst).status_code == 403

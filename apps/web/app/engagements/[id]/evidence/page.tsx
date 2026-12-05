@@ -200,6 +200,85 @@ function importOutcome(last: { adapter: string; outcome: string; detail: string 
   }
 }
 
+type Adapter = { name: string; media_types: string[]; verified_against: string; notes: string; tested_versions: string[] };
+type ImportResult = { state: string; adapter: string; assets: number; observations: number; reason: string | null; complete: boolean };
+
+const ADAPTER_LABELS: Record<string, string> = {
+  nmap_xml: "Nmap XML",
+  nessus_v2: "Nessus (.nessus)",
+  greenbone_xml: "Greenbone / OpenVAS XML",
+  scanrunner: "ScanRunner results (zip)",
+  synthetic_network_v1: "Synthetic network JSON (testing)",
+};
+
+function importSummary(result: ImportResult): string {
+  if (result.state === "accepted") {
+    return `Imported: ${result.assets} assets and ${result.observations} observations${result.complete ? "" : " (the scan did not record a clean finish)"}.`;
+  }
+  if (result.state === "quarantined") {
+    return `Not imported. ${result.reason ?? ""} It stays in quarantine, so you can try another importer.`;
+  }
+  return `Rejected: ${result.reason ?? "the file could not be read"}. Upload a correct export.`;
+}
+
+// Tier 1: turn an uploaded scan into inventory. Only importers that accept the file's
+// type are offered; the server decides and records everything.
+function ImportControl({
+  item,
+  adapters,
+  org,
+  onDone,
+}: {
+  item: EvidenceItem;
+  adapters: Adapter[];
+  org: string;
+  onDone: (state: string, message: string) => void;
+}) {
+  const choices = adapters.filter((a) => a.media_types.includes(item.media_type));
+  const [adapter, setAdapter] = useState(choices[0]?.name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const field = useId();
+  if (choices.length === 0) return <span className="hint">No importer accepts this file type.</span>;
+  async function run() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await api<ImportResult>(`/v1/artifacts/${item.id}/imports`, org, {
+        method: "POST",
+        body: { adapter },
+      });
+      setMessage(importSummary(result));
+      onDone(result.state, importSummary(result));
+    } catch (failure) {
+      setMessage(failure instanceof ApiError ? failure.message : "The import failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="import-control">
+      <label htmlFor={field}>Importer</label>{" "}
+      <select id={field} value={adapter} onChange={(e) => setAdapter(e.target.value)}>
+        {choices.map((a) => (
+          <option key={a.name} value={a.name}>
+            {ADAPTER_LABELS[a.name] ?? a.name}
+          </option>
+        ))}
+      </select>{" "}
+      <button type="button" disabled={busy || !adapter} onClick={run}>
+        {busy ? "Importing…" : "Import"}
+      </button>
+      {message && (
+        <span role="status" data-testid="import-result">
+          {" "}
+          {message}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export default function EvidencePage() {
   const { id } = useParams<{ id: string }>();
   const session = useSession();
@@ -207,6 +286,16 @@ export default function EvidencePage() {
   const [items, setItems] = useState<EvidenceItem[] | null>(null);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [adapters, setAdapters] = useState<Adapter[]>([]);
+  // The last import result per file, kept when the row stops offering an import.
+  const [imported, setImported] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!org || !can(org, "import_artifact")) return;
+    api<Adapter[]>("/v1/import-adapters", org.id)
+      .then(setAdapters)
+      .catch(() => setAdapters([]));
+  }, [org]);
 
   const load = useCallback(
     async (offset: number) => {
@@ -265,6 +354,26 @@ export default function EvidencePage() {
                         {" "}
                         {importOutcome(item.last_import)}
                       </span>
+                    )}
+                    {item.state === "quarantined" && can(org, "import_artifact") && item.source !== "manual" && (
+                      <div>
+                        <ImportControl
+                          item={item}
+                          adapters={adapters}
+                          org={org.id}
+                          onDone={(state, message) => {
+                            setImported((current) => ({ ...current, [item.id]: message }));
+                            setItems((current) =>
+                              (current ?? []).map((i) => (i.id === item.id ? { ...i, state: state as EvidenceItem["state"] } : i)),
+                            );
+                          }}
+                        />
+                      </div>
+                    )}
+                    {imported[item.id] && item.state !== "quarantined" && (
+                      <div role="status" data-testid="import-result">
+                        {imported[item.id]}
+                      </div>
                     )}
                   </td>
                   <td>
