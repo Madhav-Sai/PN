@@ -367,3 +367,20 @@ div.scope {
   border-left: 4px solid var(--line);
   padding-left: 0.75rem;
 }
+
+/* Visible only to screen readers (labels whose purpose the layout already shows). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.shell-search input[type="search"] {
+  max-width: 12rem;
+}

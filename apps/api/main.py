@@ -30,6 +30,7 @@ from apps.api.retention import retention_router
 from apps.api.retests import retests_router
 from apps.api.runs import engagement_runs_router, runs_router
 from apps.api.scopes import scopes_router
+from apps.api.search import search_router
 from packages.ai.contracts import Provider
 from packages.ai.ollama import Health, OllamaProvider, OllamaSettings, check_health
 from packages.ai.router import ModelRouter
@@ -217,6 +218,7 @@ def create_app(
             app.include_router(
                 retention_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
+            app.include_router(search_router(auth_store, tenant_engine))
     return app
 
 

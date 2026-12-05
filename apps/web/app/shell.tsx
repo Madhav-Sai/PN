@@ -17,6 +17,7 @@ const ROUTES: { pattern: RegExp; permission: string }[] = [
   { pattern: /^\/engagements\/[^/]+\/checks$/, permission: "read_checks" },
   { pattern: /^\/assets\/[^/]+$/, permission: "read_inventory" },
   { pattern: /^\/settings\/organization$/, permission: "read_organization" },
+  { pattern: /^\/search$/, permission: "read_organization" },
   { pattern: /^\/engagements\/[^/]+\/findings$/, permission: "read_findings" },
   { pattern: /^\/engagements\/[^/]+\/coverage$/, permission: "read_checks" },
   { pattern: /^\/engagements\/[^/]+\/runs$/, permission: "read_runs" },
@@ -138,6 +139,15 @@ export function Shell({ children }: { children: ReactNode }) {
         </Link>
         {ready && ready.organizations.length > 0 && (
           <OrganizationSelector organizations={ready.organizations} current={current} />
+        )}
+        {current && (
+          <form role="search" className="shell-search" action="/search">
+            <input type="hidden" name="org" value={current.id} />
+            <label htmlFor="shell-search" className="visually-hidden">
+              Search
+            </label>
+            <input id="shell-search" name="q" type="search" minLength={2} maxLength={100} placeholder="Search" />
+          </form>
         )}
         {ready && <span className="user">{ready.user.display_name}</span>}
         {items.length > 0 && (

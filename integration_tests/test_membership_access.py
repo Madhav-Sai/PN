@@ -14749,3 +14749,43 @@ def test_reports_download_as_pdf_and_word(upload_client, organizations, artifact
         f"/v1/report-snapshots/{snapshot}/exports/report.exe", headers=plain
     )
     assert refused.status_code == 422
+
+
+def test_search_finds_only_what_the_caller_may_see(
+    upload_client, organizations, artifact_store
+):
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "search-target"
+    )
+    client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    )
+    def mine(found):
+        return [h for h in found if h["engagement_id"] == str(engagement)]
+
+    hits = client.get("/v1/search", params={"q": "legacy tls"}, headers=plain).json()
+    assert [h["kind"] for h in mine(hits)] == ["finding"]
+    by_ip = client.get("/v1/search", params={"q": "192.0.2.10"}, headers=plain).json()
+    assert {h["kind"] for h in mine(by_ip)} == {"asset"}
+    named = client.get(
+        "/v1/search", params={"q": "search-target"}, headers=plain
+    ).json()
+    assert [h["kind"] for h in named] == ["engagement"]
+    # Wildcards are plain text, never "match everything".
+    assert client.get("/v1/search", params={"q": "%%"}, headers=plain).json() == []
+    assert client.get("/v1/search", params={"q": "__"}, headers=plain).json() == []
+    assert client.get("/v1/search", params={"q": "x"}, headers=plain).status_code == 422
+    # A role without finding or inventory access gets neither.
+    with other_session(client, organizations, "analyst") as analyst:
+        seen = client.get("/v1/search", params={"q": "legacy tls"}, headers=analyst)
+        assert seen.status_code == 200 and seen.json() == []
+    # Another organization sees nothing.
+    foreign_lead(organizations)
+    with other_session(client, organizations, "foreign-lead") as attacker:
+        own = {**attacker, "X-Organization-ID": str(organizations.unrelated)}
+        assert (
+            client.get("/v1/search", params={"q": "legacy"}, headers=own).json() == []
+        )
