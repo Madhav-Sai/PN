@@ -208,7 +208,8 @@ def render_markdown(
         review = finding.get("review") or {}
         lines += [
             "",
-            f"Reviewed by {md(review.get('reviewed_by') or 'nobody')} on "
+            "Reviewed by "
+            f"{md(review.get('reviewer_name') or review.get('reviewed_by') or 'nobody')} on "
             f"{md(review.get('reviewed_at') or 'no date')}: "
             f"{md(review.get('reason') or 'no reason recorded')}",
         ]

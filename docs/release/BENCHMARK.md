@@ -65,3 +65,37 @@ The database is 14 MB.
 - The API created spool job directories under its umask (022). That removed group write, so the parser (another user) could not claim them, and every import timed out after 120 s.
 - Fixing the mode also cleared the setgid bit, which made the files unreadable to the parser. The final fix keeps `2770` directories and `0640` files on both sides.
 - All earlier tests ran as one user, so none could catch it. The staging smoke test now imports evidence through the real containers.
+
+## Scale: 250, 1,200 and 5,000 assets (P-14, 2026-12-05)
+
+**Not the real server.** Measured on the development container: 4 vCPU and 15 GiB RAM, shared, with Docker inside it, running the local staging stack, starting from an empty database. P-14 asks for these numbers on the actual hardware. Repeat this section on DEVIL during installation (M7-04) and record both sets.
+
+Fixtures: `python3 scripts/make-benchmark-fixture.py --assets N`. Up to 250 assets the generator uses 192.0.2.0/24; above that it uses 2001:db8::/112. The output is deterministic: SHA-256 `448632aa…71d4d` for 1,200 assets and `9b5169c8…750cd` for 5,000. Run it with `benchmark.py --fixture /fixture/nmap-N.xml --rounds 20`. Memory was sampled every 2 s with `docker stats`, so short peaks can be missed.
+
+| Assets | Observations | Import (parse + store) | Rate | Check sync | Database size | Peak memory (db / api) |
+|---|---|---|---|---|---|---|
+| 250 | 1,134 | 7.7 s | 32 assets/s | 2.8 s | 57 MB | 352 MiB / 143 MiB |
+| 1,200 | 5,367 | 31.2 s | 38 assets/s | 12.8 s | 67 MB | 218 MiB / 141 MiB |
+| 5,000 | 22,569 | 132.6 s | 38 assets/s | 61.1 s | 141 MB | 1.25 GiB / 304 MiB |
+
+The parser container stayed under 20 MiB.
+
+**Dashboard reads, p95 in ms, one client:**
+
+| Endpoint | 250 | 1,200 | 5,000 |
+|---|---|---|---|
+| Engagement | 16 | 17 | 19 |
+| Assets, 50 per page | 74 | 62 | 307 |
+| Assets, 200 per page | 195 | 232 | **3,204** |
+| Checks | 20 | 18 | 22 |
+| Coverage | 62 | 198 | **7,890** |
+| Findings | 12 | 13 | 15 |
+
+**Under 10 concurrent clients:** 64.9 requests per second at 250 assets, 49.1 at 1,200, and **2.3 at 5,000**. No errors at any size.
+
+**What this means:**
+
+- **Import throughput is linear,** about 35 assets per second, but an import is a single synchronous request. At 5,000 assets it takes over 2 minutes, which can exceed a proxy's or browser's patience. Above about 1,000 assets, split the scan into several files, or make imports asynchronous first.
+- **The 2-second dashboard target holds at 250 and 1,200 assets.** It does not hold at 5,000: the coverage page and the 200-row asset page exceed it. Coverage is computed on every request. Caching or pre-aggregating it is the fix if engagements of that size are expected.
+- **Queue latency** is not measured. Imports run synchronously through the parser service, and the worker queue (job outbox) carries no import work today.
+- **A defect found and fixed by this benchmark.** `observations` had no index on `service_id`. Each import's per-service update scanned the whole table, and since 0065 it also ran the revoked-evidence policy on every row. A 250-asset import on a database that had seen a few imports no longer finished within 2 minutes. Migration 0072 adds the index.

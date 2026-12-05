@@ -3542,3 +3542,38 @@ Recorded in `docs/operations/backup-restore.md`.
 - **P-09 Minor.** The cap now counts distinct adapters. The file is rejected once every enabled adapter that accepts its media type has refused it (three for XML). Repeating one adapter uses nothing up. A ceiling of 20 attempts limits parser runs.
 - **P-10 Minor.** `ModelRouter.cloud` and `cloud_enabled` are read-only properties fixed at construction. Assigning them later raises `AttributeError` (`tests/test_confidentiality.py`). Code review remains the control for `**kwargs` construction.
 - **Suites.** `scripts/check.sh` 1101 passed; `scripts/check-db.sh -q` 232 passed.
+
+## 2026-12-05 — Review of P-11 and fixes (reviewer at a1dbcb5): Done
+
+- **Verdicts.** Both Accept with notes. The earlier Major is fixed: a real Nmap file sent to the wrong adapter stays quarantined.
+- **Mutations detected:** the "bare only" DOCTYPE rule (9 parser tests failed) and the `untraceable` blocker.
+- **Notes addressed:**
+  - report.md now names the reviewer through `sentinel.finding_reviewer_name(uuid)` (migration 0073). It returns the display name only, and only for a finding of the caller's organization. Only owners may read users, and that stays so. The ID stays in the snapshot.
+  - The AST check now also flags `**kwargs` on `ModelRouter`.
+- **Note carried, not fixed:** the Nmap reader refuses a non-`nmaprun` DOCTYPE outright. Such files are rejected rather than stuck, and real exports from other tools carry no DOCTYPE.
+
+## 2026-12-05 — P-12, P-13, P-14: tooling ready, real runs blocked
+
+- **P-12, realistic evaluation dataset.** Blocked: it needs the owner's consented, de-identified client evidence and labellers other than its author.
+  - `packages/ai/dataset.py` refuses a dataset in each of these cases:
+    - missing or expired consent;
+    - an item not de-identified, or one that still trips the redactor;
+    - fewer than two distinct labellers, or an item labelled by its author;
+    - development/test overlap by content hash or asset family;
+    - a stratum missing from the test split.
+  - It reports counts per split and stratum, and Cohen's kappa.
+  - Synthetic example: `fixtures/eval-dataset/example-v1`. Tests: `tests/test_eval_dataset.py`, nine refusal cases.
+- **P-13, accuracy and uncertainty.** Blocked on P-12 data and H-10 (a real model).
+  - `packages/ai/accuracy.py` reports, overall and per stratum:
+    - precision and recall, with denominators and 95% Wilson intervals;
+    - abstentions, which are never counted as successes;
+    - coverage, labeller disagreement and kappa.
+  - Every report carries a fixed caveat that it holds for that dataset only.
+- **P-14, scale and resource benchmark.** Measured on the development container at 250, 1,200 and 5,000 assets; results are in `docs/release/BENCHMARK.md`.
+  - Import scales linearly at about 35 assets/s.
+  - The 2-second dashboard target holds up to 1,200 assets.
+  - At 5,000 assets, coverage takes 7.9 s and the 200-row asset page 3.2 s. Under 10 clients, throughput is 2.3 requests per second.
+  - **Defect found and fixed:** the missing `observations(service_id)` index made imports quadratic (migration 0072).
+  - Blocked: repeat on DEVIL at installation.
+- **Suites.** `scripts/check.sh` 1113 passed; `scripts/check-db.sh -q` 232 passed; `scripts/check-web-ui.sh` 11 PASS.
+- **Next.** The Q gate (Q-01..Q-12) requires P-14 Done, so a strict reading puts it after the hardware run. Q tasks that need no hardware or owner input can still be prepared.

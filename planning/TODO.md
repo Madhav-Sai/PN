@@ -710,22 +710,24 @@ CSV is canonical. Update both via generation; record actual test evidence before
   - Dependency: P-09
   - Acceptance: Verify tenant isolation, redaction, retention, deletion, export permissions and no external model transmission by default.
 
-- [ ] **P-11 — Report traceability and limitations**
+- [x] **P-11 — Report traceability and limitations**
   - Dependency: P-10
   - Acceptance: Every confirmed finding resolves to immutable evidence and reviewer; report includes exclusions, inaccessible assets and coverage gaps.
-  - Status: Verified, awaiting review
 
 - [ ] **P-12 — Realistic evaluation dataset**
   - Dependency: P-11
   - Acceptance: Use consented deidentified historical evidence and independent labels; stratify by platform, severity and evidence quality; prevent train/test overlap.
+  - Status: Blocked
 
 - [ ] **P-13 — Accuracy and uncertainty evaluation**
   - Dependency: P-12
   - Acceptance: Measure precision, recall, abstention, coverage and reviewer disagreement with sample sizes; no claims of universal accuracy.
+  - Status: Blocked
 
 - [ ] **P-14 — Scale and resource benchmark**
   - Dependency: P-13
   - Acceptance: Measure import throughput, queue latency, memory and disk on actual hardware using synthetic datasets at 250, 1200 and 5000 assets.
+  - Status: Blocked
 
 ## Q
 

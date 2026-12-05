@@ -180,6 +180,10 @@ def _findings(
                 },
                 "review": {
                     "reviewed_by": str(row["reviewed_by"]),
+                    # P-11 review: the client reads a name; the ID stays for tracing.
+                    "reviewer_name": connection.scalar(
+                        select(func.sentinel.finding_reviewer_name(row["id"]))
+                    ),
                     "reason": row["review_reason"],
                     "reviewed_at": _iso(row["reviewed_at"]),
                 },

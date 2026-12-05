@@ -14354,6 +14354,7 @@ def test_p11_report_traces_findings_and_states_what_it_cannot_cover(
     ).text
     assert "In scope with no check passed or failed" in report
     assert "not assessed" in report and "Exclusions: 192.0.2.11" in report
-    assert "Reviewed by " + str(organizations.people["reviewer"]) in report
+    assert finding["review"]["reviewer_name"]  # A name for the client, ID kept above.
+    assert "Reviewed by " + finding["review"]["reviewer_name"] in report
     qa = client.get(f"/v1/report-snapshots/{taken['id']}/qa", headers=plain).json()
     assert "untraceable" not in {b["check"] for b in qa["blockers"]}

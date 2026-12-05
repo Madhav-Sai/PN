@@ -460,6 +460,12 @@ class Asset(Base):
 class Observation(Base):
     __tablename__ = "observations"
     __table_args__ = (
+        Index(
+            "ix_sentinel_observations_service",
+            "service_id",
+            "observed_at",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["org_id", "engagement_id", "artifact_id"],
             [

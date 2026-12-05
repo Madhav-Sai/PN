@@ -69,7 +69,7 @@ class Client:
         )
         started = time.perf_counter()
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=900) as response:
                 payload = response.read()
                 status = response.status
         except urllib.error.HTTPError as error:
@@ -97,6 +97,22 @@ def summary(samples: list[float]) -> dict[str, float]:
         "p95_ms": round(ordered[max(0, int(len(ordered) * 0.95) - 1)], 1),
         "max_ms": round(ordered[-1], 1),
     }
+
+
+def disk_use() -> dict[str, object]:
+    """Database size after import; evidence files are measured on the host with
+    `du` (docs/release/BENCHMARK.md), since this container cannot see them."""
+    engine = restricted_engine(database_url(), "sentinel_runtime")
+    try:
+        with engine.connect() as connection:
+            size = connection.exec_driver_sql(
+                "SELECT pg_database_size(current_database())"
+            ).scalar_one()
+    except Exception as error:  # noqa: BLE001 - report, never fail the run
+        return {"database_bytes": None, "error": type(error).__name__}
+    finally:
+        engine.dispose()
+    return {"database_bytes": int(size)}
 
 
 def main() -> None:
@@ -140,7 +156,8 @@ def main() -> None:
                 "authorization_signed_at": "2026-11-01T00:00:00Z",
                 "starts_at": (now - timedelta(hours=1)).isoformat(),
                 "expires_at": (now + timedelta(days=1)).isoformat(),
-                "targets": ["192.0.2.0/24"],
+                # P-14: fixtures above 250 assets use 2001:db8::1-ffff.
+                "targets": ["192.0.2.0/24", "2001:db8::/112"],
                 "allowed_activities": ["evidence_import", "local_analysis"],
                 "retention_days": 30,
             },
@@ -164,7 +181,7 @@ def main() -> None:
             raw=data,
             headers={
                 "Content-Type": "application/xml",
-                "X-Artifact-Name": "nmap-250.xml",
+                "X-Artifact-Name": args.fixture.name,
             },
         ),
         201,
@@ -223,7 +240,16 @@ def main() -> None:
     total = sum(len(v) for v in concurrent.values())
 
     report = {
-        "fixture": {"bytes": len(data), "hosts": 250},
+        "fixture": {
+            "name": args.fixture.name,
+            "bytes": len(data),
+            "hosts": data.count(b"<host "),
+        },
+        # P-14: per-asset import throughput and disk use after import.
+        "throughput_assets_per_second": round(
+            data.count(b"<host ") / max(finished - uploaded, 1e-9), 1
+        ),
+        "disk": disk_use(),
         "import": {
             "upload_ms": round((uploaded - started) * 1000, 1),
             "parse_and_store_ms": round((finished - uploaded) * 1000, 1),

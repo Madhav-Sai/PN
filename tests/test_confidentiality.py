@@ -25,8 +25,9 @@ def test_no_production_code_wires_a_cloud_model():
                 and getattr(node.func, "id", getattr(node.func, "attr", None))
                 == "ModelRouter"
             ):
+                # Positional extras, named cloud arguments or **kwargs (P-10 review).
                 if len(node.args) > 1 or any(
-                    k.arg in ("cloud", "cloud_enabled") for k in node.keywords
+                    k.arg in ("cloud", "cloud_enabled", None) for k in node.keywords
                 ):
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
     assert offenders == []
