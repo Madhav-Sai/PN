@@ -3717,3 +3717,20 @@ Recorded in `docs/operations/backup-restore.md`.
 - **Suites:**
   - `scripts/check.sh`: 1162 passed.
   - Redaction and observability tests: 312 + 27 passed.
+
+## 2026-12-05 — Pre-install cross-check (for the DEVIL install)
+
+- **Home kit, end to end, at the current head.** Run with `PN_HOME_TEST=1 PN_DOMAIN=pnhome-check.pentestnotes.tech scripts/deploy-home.sh up` in the development container, which stands in for DEVIL's WSL:
+  - **Install:** exit 0. The database is at the newest migration, `0078_locator_invoker`; every change from 0064 to 0078 applied cleanly.
+  - **`deploy-home.sh check`:** `PASS: production configuration`, and the health endpoint reports the database ok.
+  - **Secrets:** none of the five generated passwords appears in the script's output.
+  - **Home smoke test:** PASS. It signs in through Dex over HTTPS, runs an engagement, imports through the parser, and checks role refusals.
+  - **The address `tailscale serve` will use:** `http://127.0.0.1:8080` returns 200 for the page and 401 for the API without sign-in. Only loopback ports are published; 443 exists only in test mode.
+  - **Test-environment note.** In this container, Playwright follows the proxy variables despite `--no-proxy-server`, so the smoke test was run with them cleared. The test only talks to 127.0.0.1. DEVIL has no such proxy.
+  - **Teardown.** The test stack was removed. `compose down` needs `PN_DOMAIN` set; the script sets it.
+- **Suites at the current head:**
+  - blueprint verify: PASS;
+  - `scripts/check.sh`: 1162 passed, with the backlog order check;
+  - `scripts/check-db.sh -q`: 237 passed;
+  - `scripts/check-web-ui.sh`: 11 PASS.
+- **Ready for the install** following `docs/deploy/HOME-SERVER.md` and `planning/DEVIL-HANDOVER.md`.
