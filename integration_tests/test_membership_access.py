@@ -14721,3 +14721,31 @@ def test_check_listing_names_the_check_and_its_asset(
     assert targeted == {"192.0.2.10", "2001:db8::20"}
     assert all(c["asset"] is None for c in checks if c["asset_id"] is None)
     assert all(c["na_approved_by"] is None for c in checks)
+
+
+def test_reports_download_as_pdf_and_word(upload_client, organizations, artifact_store):
+    """PDF and Word are built from the same snapshot as report.md, marked draft or
+    released, and are byte-identical on a second download."""
+    engagement, _, headers = approved_scope(upload_client, organizations, "documents")
+    plain = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    snapshot, _ = clean_snapshot(organizations, engagement, 2, "Legacy TLS")
+    for name, media, magic in (
+        ("report.pdf", "application/pdf", b"%PDF-"),
+        (
+            "report.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            b"PK",
+        ),
+    ):
+        route = f"/v1/report-snapshots/{snapshot}/exports/{name}"
+        first = upload_client.get(route, headers=plain)
+        assert first.status_code == 200, first.text
+        assert first.headers["content-type"].startswith(media)
+        assert first.content.startswith(magic)
+        assert first.headers["x-report-status"] == "draft"
+        assert "-draft." in first.headers["content-disposition"]
+        assert upload_client.get(route, headers=plain).content == first.content
+    refused = upload_client.get(
+        f"/v1/report-snapshots/{snapshot}/exports/report.exe", headers=plain
+    )
+    assert refused.status_code == 422

@@ -140,6 +140,18 @@ const findings = await call(lead, "GET", `/v1/engagements/${E}/findings`, null, 
 check(findings.body?.length === 1 && findings.body[0].status === "candidate",
   `drafted finding: ${JSON.stringify(findings.body?.map((f) => f.status))}`);
 
+// Reports as PDF and Word from a real snapshot, through the real API image.
+const snap = await call(lead, "POST", `/v1/engagements/${E}/report-snapshots`, null, org);
+check(snap.status === 201, `snapshot: ${snap.status}`);
+for (const [name, magic] of [["report.pdf", "%PDF-"], ["report.docx", "PK"]]) {
+  const got = await lead.evaluate(async ({ id, name, org }) => {
+    const response = await fetch(`/v1/report-snapshots/${id}/exports/${name}`, { headers: { "X-Organization-ID": org } });
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return { status: response.status, head: String.fromCharCode(...bytes.slice(0, 5)), size: bytes.length };
+  }, { id: snap.body?.id, name, org });
+  check(got.status === 200 && got.head.startsWith(magic) && got.size > 1000, `${name}: ${JSON.stringify(got)}`);
+}
+
 // A reviewer signs in separately and sees the approvals and evidence, not lead powers.
 const reviewer = await signIn(EMAIL("reviewer"), password("reviewer"));
 const asReviewer = await call(reviewer, "POST", "/v1/engagements", { name: "Not allowed" }, org);

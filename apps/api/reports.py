@@ -50,6 +50,7 @@ from packages.domain.export_mapping import FieldTemplate, dry_run, load_template
 from packages.domain.identity import EngagementId
 from packages.domain.methodology import LoadedCatalog
 from packages.domain.permissions import Permission
+from packages.domain.report_documents import DOCUMENTS
 from packages.domain.report_export import EXPORTS, render
 from packages.domain.report_qa import check_release, cited_artifacts
 from packages.integrations.remote_reports import RemoteReports
@@ -245,7 +246,9 @@ def reports_router(
     def export(
         request: Request,
         snapshot_id: UUID,
-        name: Literal["report.md", "remediation.csv", "coverage.csv"],
+        name: Literal[
+            "report.md", "remediation.csv", "coverage.csv", "report.pdf", "report.docx"
+        ],
         org_id: OrgHeader,
     ) -> Response:
         """A file rendered only from the snapshot; the same snapshot gives the same bytes."""
@@ -270,18 +273,20 @@ def reports_router(
             if released is not None and released.snapshot_sha256 == digest
             else None
         )
-        body = render(
-            name,
-            json.loads(text),
-            {"revision": record.revision, "content_sha256": digest},
-            release,
-        )
+        facts = {"revision": record.revision, "content_sha256": digest}
+        if name in DOCUMENTS:
+            # PDF and Word are built from report.md's text, which release QA checks.
+            media_type, renderer = DOCUMENTS[name]
+            payload = renderer(json.loads(text), facts, release)
+        else:
+            media_type = EXPORTS[name][0]
+            payload = render(name, json.loads(text), facts, release).encode("utf-8")
         status = "released" if release else "draft"
         stem, _, extension = name.partition(".")
         stem = f"{stem}-r{record.revision}-{status}"
         return Response(
-            content=body.encode("utf-8"),
-            media_type=EXPORTS[name][0],
+            content=payload,
+            media_type=media_type,
             headers={
                 **PRIVATE_HEADERS,
                 "Content-Disposition": (f'attachment; filename="{stem}.{extension}"'),

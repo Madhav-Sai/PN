@@ -355,6 +355,12 @@
  },
  {
   "ecosystem": "pypi",
+  "name": "chardet",
+  "version": "7.7.0",
+  "license": "0BSD"
+ },
+ {
+  "ecosystem": "pypi",
   "name": "charset-normalizer",
   "version": "3.5.3",
   "license": "MIT"
@@ -487,6 +493,12 @@
  },
  {
   "ecosystem": "pypi",
+  "name": "lxml",
+  "version": "6.2.1",
+  "license": "BSD-3-Clause"
+ },
+ {
+  "ecosystem": "pypi",
   "name": "mako",
   "version": "1.4.3",
   "license": "MIT"
@@ -520,6 +532,12 @@
   "name": "packaging",
   "version": "26.4",
   "license": "Apache-2.0 OR BSD-2-Clause"
+ },
+ {
+  "ecosystem": "pypi",
+  "name": "pillow",
+  "version": "13.0.0",
+  "license": "MIT-CMU"
  },
  {
   "ecosystem": "pypi",
@@ -565,9 +583,21 @@
  },
  {
   "ecosystem": "pypi",
+  "name": "python-docx",
+  "version": "1.1.2",
+  "license": "MIT License"
+ },
+ {
+  "ecosystem": "pypi",
   "name": "pyyaml",
   "version": "6.0.4",
   "license": "MIT License"
+ },
+ {
+  "ecosystem": "pypi",
+  "name": "reportlab",
+  "version": "4.2.5",
+  "license": "BSD License"
  },
  {
   "ecosystem": "pypi",

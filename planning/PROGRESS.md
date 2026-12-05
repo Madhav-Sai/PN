@@ -3734,3 +3734,26 @@ Recorded in `docs/operations/backup-restore.md`.
   - `scripts/check-db.sh -q`: 237 passed;
   - `scripts/check-web-ui.sh`: 11 PASS.
 - **Ready for the install** following `docs/deploy/HOME-SERVER.md` and `planning/DEVIL-HANDOVER.md`.
+
+
+## 2026-12-05 — Interface gaps closed (Tier 1 and Tier 2), and PDF and Word reports
+
+The owner asked for a check of drawbacks, missing functions and the UI, and then for everything to be ready. The check found that the web interface could not run an engagement end to end: several core steps existed only in the API. All of them are now on screen.
+
+- **Tier 1, the core workflow:**
+  - Importing uploaded evidence, with only the importers that accept the file's type. This uses the new `GET /v1/import-adapters`.
+  - The asset inventory and out-of-scope acknowledgement.
+  - The methodology checks screen: plan checks, record outcomes with the required reasons, attach scan results or files with a location, and approve N/A as a reviewer. The check listing now carries the catalog title, objective and limits, plus the target's name.
+  - The New finding form.
+- **Tier 2:**
+  - On the finding page: business context, manual validation (with an AI-finding notice), adding evidence, editing with a reason, and marking duplicates.
+  - Engagement stop, resume and close, with warnings and a confirmation for close.
+  - Evidence revocation, with a confirmation.
+  - A new Organization page: retention, legal holds, two-person deletion requests, members, and the audit log with its integrity check.
+- **PDF and Word reports.** `packages/domain/report_documents.py` builds both from report.md's text, which release QA already checks. Both are deterministic: fixed archive and document times, and reportlab's invariant mode. They are served at `/v1/report-snapshots/{id}/exports/report.pdf` and `report.docx`. The new libraries are python-docx, reportlab and pillow; all permissive with no known vulnerabilities, and the SBOM and license inventory are regenerated.
+- **Tests:**
+  - New screen tests: `assets-ui`, `checks-ui`, `finding-new-ui` and `tier2-ui`, plus the import step in `evidence-ui`, all with accessibility audits.
+  - The real-stack staging smoke test now drives the Tier 1 screens and downloads PDF and Word from a real snapshot.
+  - New integration tests: the importer list, the check-listing fields, and the document downloads.
+  - Suites: `scripts/check.sh` 1166 passed, `scripts/check-db.sh -q` 240 passed, `scripts/check-web-ui.sh` 15 PASS.
+- **Environment note:** in this container, image builds cannot reach the package registry through the loopback proxy unless they use the host network. DEVIL has direct internet, so this does not apply there.

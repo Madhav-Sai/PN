@@ -16,6 +16,8 @@ type Snapshot = {
 };
 
 const EXPORTS = [
+  ["report.pdf", "Report (PDF)"],
+  ["report.docx", "Report (Word)"],
   ["report.md", "Report (Markdown)"],
   ["remediation.csv", "Remediation tracker (CSV)"],
   ["coverage.csv", "Coverage matrix (CSV)"],
