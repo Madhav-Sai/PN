@@ -3643,3 +3643,24 @@ Recorded in `docs/operations/backup-restore.md`.
   - BENCHMARK.md corrected: the database sizes are cumulative, the 7.9 s coverage was likely taken before ANALYZE, and the reviewer's re-run is recorded.
   - Q-GATE.md now states the matrix's limits.
 - **Suites:** `scripts/check.sh` 1135 passed; `scripts/check-db.sh -q` 237 passed.
+
+## 2026-12-05 — Re-review at 90ecb04, and fixes
+
+- **Accepted:**
+  - Q-01, P-12 and P-13 (with notes);
+  - 0077;
+  - BENCHMARK.md;
+  - Q-GATE.md (with notes).
+- **Q-06 (Low), now fixed.** The database still answered differently when a row named the victim's organization and engagement. The API could not reach this, but a compromised connection could.
+  - Fix: migration 0078 makes the locator check `SECURITY INVOKER`. Observations are now read under the caller's row security.
+  - The test now covers the spoofed case. Switching the check back to DEFINER is caught as a mutation.
+- **Q-01 gap, now closed.** M9-01 is itself a pilot. No M9 task may start before P-15 is Done, and no exception applies.
+- **P-12 notes:**
+  - Every string is now scanned, however nested, including labeller IDs and consent records.
+  - Real datasets must list `client_terms`.
+  - Consent scope must be exactly "evaluation" or "evaluation only".
+  - Loopback and unspecified addresses, and code or file names (`smb.conf`, `java.lang.Runtime`, `ASP.NET`), are no longer flagged.
+  - Added a test with the author in different case and spacing.
+  - The docstring states that only case and spacing differences count as duplicates.
+- **P-13 notes:** kappa is now reported per labeller pair, and predictions for items outside the test split are refused.
+- **Suites:** `scripts/check.sh` 1144 passed; `scripts/check-db.sh -q` 237 passed.

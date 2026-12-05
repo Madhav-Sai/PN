@@ -180,3 +180,10 @@ class OrderTests(unittest.TestCase):
         self.assertIn(
             "B is Done before its dependency A", _problems(rows, [["B", "A", " "]])
         )
+
+    def test_no_m9_work_before_the_pilot_is_done(self):
+        rows = [list(r) for r in GATE] + [["M9-01", "", "In progress"]]
+        self.assertIn(
+            "release gate: M9-01 started before P-15 (pilot) is Done",
+            _problems(rows, [["M9-01", "", "owner ok"]]),
+        )

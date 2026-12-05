@@ -124,6 +124,18 @@ def test_accuracy_report_refuses_unsound_inputs():
             "own author",
         ),
         (lambda m: m["items"][0].pop("authored_by"), "no author"),
+        (lambda m: m["items"][0].update(authored_by=" Labeller-B"), "own author"),
+        (
+            lambda m: m["items"][0]["labels"][0].update(labeller="jane@acme.com"),
+            "email",
+        ),
+        (lambda m: m["items"][0].update(notes={"host": "dc01.acme.com"}), "host name"),
+        (lambda m: m["consent"][0].update(client_ref="10.0.0.5"), "IP address"),
+        (
+            lambda m: m["consent"][0].update(scope="not for evaluation"),
+            "does not cover",
+        ),
+        (lambda m: m.pop("synthetic"), "client_terms"),
         (
             lambda m: m["items"][0].update(excerpt=m["items"][0]["excerpt"] + " "),
             "does not match",
@@ -167,3 +179,20 @@ def test_kappa_is_per_labeller_pair_and_ignores_repeat_labels():
     )
     result = check(manifest)
     assert list(result["labeller_agreement_kappa"]) == ["labeller-b / labeller-c"]
+
+
+def test_common_file_names_and_loopback_are_not_identifiers():
+    from packages.ai.dataset import _identifiers
+
+    text = (
+        "smb.conf web.config index.html Node.js ASP.NET java.lang.Runtime "
+        "127.0.0.1 0.0.0.0 ::1"
+    )
+    assert _identifiers(text, []) == []
+
+
+def test_predictions_for_unknown_items_are_refused():
+    from packages.ai.accuracy import Unsound, report
+
+    with pytest.raises(Unsound, match="not in the test split"):
+        report(EXAMPLE, {"ex-1": "finding"})

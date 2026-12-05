@@ -9,8 +9,9 @@ BACKLOG.csv is canonical. This fails when:
   planning/order-exceptions.csv with a reason (owner-approved, see DECISIONS.md);
 * an exception is listed that is no longer needed or names an unknown pair;
 * the release gate is broken: no exception can allow these. A Q task is Done
-  before P-14; P-15 (pilot) has started before every Q task and H-15 are Done;
-  P-16 (production) has started before P-15 is Done.
+  before P-14; P-15 (pilot) has started before every earlier task is Done; any M9
+  task (post-pilot, M9-01 being a pilot) has started before P-15 is Done; P-16
+  (production) has started before P-15 is Done.
 """
 
 import csv
@@ -90,6 +91,11 @@ def problems(backlog: Path, exceptions: Path) -> list[str]:
                 "release gate: P-15 (pilot) started with tasks not Done: "
                 + ", ".join(sorted(open_before)[:20])
             )
+    # M9 work follows a validated pilot (M9-01 is itself a pilot): none of it may
+    # start before P-15 is Done (re-review of Q-01).
+    for task_id in sorted(t for t in tasks if t.startswith("M9-")):
+        if tasks[task_id]["Status"] != NOT_STARTED and not done("P-15"):
+            found.append(f"release gate: {task_id} started before P-15 (pilot) is Done")
     production = tasks.get("P-16", {}).get("Status", NOT_STARTED)
     if production != NOT_STARTED and not done("P-15"):
         found.append("release gate: P-16 (production) started before P-15 is Done")

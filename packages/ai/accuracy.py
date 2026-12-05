@@ -59,6 +59,9 @@ def report(manifest: dict[str, Any], predictions: dict[str, str]) -> dict[str, A
     if invalid:
         raise Unsound(f"predictions must be finding, not_finding or abstain: {invalid}")
     test = [i for i in manifest["items"] if i["split"] == "test"]
+    unknown = sorted(set(predictions) - {i["id"] for i in test})
+    if unknown:
+        raise Unsound(f"predictions for items not in the test split: {unknown}")
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     groups["all"] = test
     for item in test:
@@ -67,12 +70,14 @@ def report(manifest: dict[str, Any], predictions: dict[str, str]) -> dict[str, A
     result: dict[str, Any] = {"caveat": CAVEAT, "groups": {}}
     for key, items in sorted(groups.items()):
         scored, abstained, disagreed, missing = [], 0, 0, 0
-        pairs = []
+        pairs: dict[tuple[str, str], list[tuple[str, str]]] = {}
         for item in items:
             two = labels_by_two(item)
             assert two is not None  # check() requires two distinct labellers.
-            _, first, _, second = two
-            pairs.append((first, second))
+            a, first, b, second = two
+            if a > b:
+                a, b, first, second = b, a, second, first
+            pairs.setdefault((a, b), []).append((first, second))
             labels = [first, second]
             if first != second:
                 disagreed += 1
@@ -90,7 +95,10 @@ def report(manifest: dict[str, Any], predictions: dict[str, str]) -> dict[str, A
             "abstained": abstained,
             "unpredicted": missing,
             "labeller_disagreement": disagreed,
-            "labeller_agreement_kappa": kappa(pairs),
+            # Per labeller pair, never pooled (re-review of P-13).
+            "labeller_agreement_kappa": {
+                f"{a} / {b}": kappa(v) for (a, b), v in sorted(pairs.items())
+            },
             "coverage": round(len(scored) / len(items), 3) if items else None,
             **_scores(scored),
         }

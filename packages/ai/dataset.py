@@ -15,7 +15,8 @@ than the evidence's author. The check refuses the dataset when:
 * it has no author, fewer than two labels from distinct labellers, its author among
   them (compared case- and space-insensitively), or a label other than finding /
   not_finding, or a missing stratum;
-* development and test share content, an asset family or near-identical text;
+* development and test share content, an asset family or the same text apart
+  from case and spacing (closer paraphrases are not detected);
 * a stratum value (platform, severity, evidence quality) seen in development is
   missing from test, so results could not be reported per stratum.
 
@@ -55,6 +56,12 @@ RESERVED_SUFFIXES = (
     "example.org",
     "example.net",
 )
+# Dotted words that are file names or code, not hosts (fewer false refusals).
+NOT_HOSTS = re.compile(
+    r"\.(conf|config|cfg|ini|html?|xml|json|ya?ml|txt|log|js|ts|py|php|aspx?|jsp|"
+    r"sh|ps1|exe|dll|so|jar|class|lang|java|io|util)(\.|$)|^asp\.net$",
+    re.IGNORECASE,
+)
 DOCUMENTATION = [
     ipaddress.ip_network(n)
     for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
@@ -77,18 +84,35 @@ def _identifiers(text: str, client_terms: list[str]) -> list[str]:
             address = ipaddress.ip_address(match.group(0))
         except ValueError:
             continue
+        if address.is_loopback or address.is_unspecified:
+            continue
         if not any(address in network for network in DOCUMENTATION):
             kinds.append("IP address")
             break
     for match in HOSTNAME.finditer(text):
         name = match.group(0).casefold()
-        if not name.endswith(RESERVED_SUFFIXES) and not re.fullmatch(r"[\d.]+", name):
+        if (
+            not name.endswith(RESERVED_SUFFIXES)
+            and not re.fullmatch(r"[\d.]+", name)
+            and not NOT_HOSTS.search(name)
+        ):
             kinds.append("host name")
             break
     lowered = _normal(text)
     if any(_normal(term) and _normal(term) in lowered for term in client_terms):
         kinds.append("client name")
     return kinds
+
+
+def _strings(value: Any) -> list[str]:
+    """Every string in a value, however nested (re-review: nested fields count)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
 
 
 def labels_by_two(item: dict[str, Any]) -> tuple[str, str, str, str] | None:
@@ -129,6 +153,13 @@ def check(manifest: dict[str, Any], now: datetime | None = None) -> dict[str, An
     items = manifest.get("items", [])
     if not items:
         problems.append("the dataset has no items")
+    if not client_terms and manifest.get("synthetic") is not True:
+        problems.append(
+            "client_terms must list the client names to look for (real datasets)"
+        )
+    for record in manifest.get("consent", []):
+        for kind in _identifiers(" ".join(_strings(record)), client_terms):
+            problems.append(f"consent {record.get('source_id')}: contains a {kind}")
     seen: dict[str, dict[str, set[str]]] = {
         split: {"sha": set(), "family": set(), "text": set()} for split in SPLITS
     }
@@ -157,15 +188,15 @@ def check(manifest: dict[str, Any], now: datetime | None = None) -> dict[str, An
                     problems.append(
                         f"{where}: consent for {item['source_id']} has expired"
                     )
-            if "evaluation" not in str(record.get("scope", "")).casefold():
+            if not re.fullmatch(
+                r"evaluation( only)?", str(record.get("scope", "")).strip().casefold()
+            ):
                 problems.append(f"{where}: consent does not cover evaluation")
         if item.get("deidentified") is not True:
             problems.append(f"{where}: not marked de-identified")
         excerpt = str(item.get("excerpt", ""))
         texts = " ".join(
-            str(value)
-            for key, value in item.items()
-            if isinstance(value, str) and key not in ("content_sha256",)
+            _strings({k: v for k, v in item.items() if k != "content_sha256"})
         )
         if redact_text(texts).hits:
             problems.append(f"{where}: still contains a secret")

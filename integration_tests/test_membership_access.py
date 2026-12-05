@@ -14640,6 +14640,33 @@ def test_q06_locator_rule_covers_every_evidence_table_and_reveals_nothing(
     right, wrong = attempt(observation["locator"]), attempt("/guess")
     assert right == wrong != "accepted"
 
+    # Re-review: the same when the row names the victim's organization and
+    # engagement (a compromised runtime connection could write that).
+    def spoofed(locator):
+        with tenant_transaction(
+            organizations.runtime, attacker, organizations.unrelated
+        ) as (connection, _):
+            try:
+                with connection.begin_nested():
+                    connection.execute(
+                        insert(EvidenceLink).values(
+                            org_id=organizations.org,
+                            engagement_id=engagement,
+                            finding_id=UUID(made["id"]),
+                            artifact_id=UUID(observation["artifact_id"]),
+                            observation_id=UUID(observation["id"]),
+                            locator=locator,
+                            relation="supports",
+                            created_by=attacker,
+                        )
+                    )
+            except DBAPIError as error:
+                return error.orig.sqlstate
+        return "accepted"
+
+    right, wrong = spoofed(observation["locator"]), spoofed("/guess")
+    assert right == wrong != "accepted"
+
 
 def test_reviewer_names_are_only_for_roles_that_see_findings(
     upload_client, organizations, artifact_store
