@@ -14107,13 +14107,20 @@ def test_p09_import_compatibility_matrix(upload_client, organizations, artifact_
     }
     assert listed[too_old]["last_import"]["outcome"] == "unsupported"
     assert listed[tested]["last_import"]["outcome"] in ("completed", "incomplete")
-    # A file no adapter accepts is not retried for ever: rejected after five tries.
+    # A file no adapter accepts is not retried for ever: rejected once every
+    # adapter that takes XML has refused it. Repeating one adapter uses up nothing.
     other = uploaded(client, plain, engagement, b"<other/>", "application/xml")
     states = [
         run_import(client, plain, other, name).json()["state"]
-        for name in ("nmap_xml", "greenbone_xml", "nessus_v2", "nmap_xml", "nessus_v2")
+        for name in ("nmap_xml", "nmap_xml", "nmap_xml", "greenbone_xml", "nessus_v2")
     ]
     assert states == ["quarantined"] * 4 + ["rejected"]
+    # Review probe: a real Nmap export (with its DOCTYPE) sent to the Greenbone
+    # adapter stays quarantined, and the Nmap adapter still imports it.
+    real = uploaded(client, plain, engagement, NMAP_FIXTURE, "application/xml")
+    first = run_import(client, plain, real, "greenbone_xml").json()
+    assert first["state"] == "quarantined", first
+    assert run_import(client, plain, real, "nmap_xml").json()["state"] == "accepted"
 
     # Broken files are rejected, never half-imported.
     malformed, result = attempt(b"<nmaprun scanner='nmap' version='7.95'><host>")

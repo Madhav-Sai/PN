@@ -36,3 +36,15 @@ def test_the_api_settings_offer_no_cloud_model_switch():
     source = (ROOT / "apps/api/main.py").read_text().lower()
     for word in ("anthropic", "openai", "cloud_enabled=true", "api_key"):
         assert word not in source, word
+
+
+def test_a_cloud_slot_cannot_be_added_after_construction():
+    """P-10 review: setting the attributes later is refused, not just unlisted."""
+    import pytest
+
+    router = ModelRouter()
+    with pytest.raises(AttributeError):
+        router.cloud = object()  # type: ignore[misc]
+    with pytest.raises(AttributeError):
+        router.cloud_enabled = True  # type: ignore[misc]
+    assert router.cloud is None and router.cloud_enabled is False

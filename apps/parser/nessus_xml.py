@@ -189,7 +189,7 @@ def _observation(
 
 def parse(data: bytes) -> object:
     collector = Collector()
-    safe_xml.read(data, collector, "not_nessus_v2")
+    safe_xml.read(data, collector, "not_nessus_v2", roots=("NessusClientData_v2",))
     if not collector.root_seen or collector.reports != 1:
         raise fail("not_nessus_v2")
 

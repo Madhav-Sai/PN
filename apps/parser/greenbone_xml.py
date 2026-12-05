@@ -248,7 +248,9 @@ def _complete(run: dict[str, str], parsed: int) -> bool:
 
 def parse(data: bytes) -> object:
     collector = Collector()
-    safe_xml.read(data, collector, "not_greenbone_xml")
+    safe_xml.read(
+        data, collector, "not_greenbone_xml", roots=("report", "get_reports_response")
+    )
     if collector.reports != 1:
         raise fail("not_greenbone_xml")
     run = collector.run

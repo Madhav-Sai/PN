@@ -38,7 +38,9 @@ from packages.database.models import Observation as ObservationRow
 from packages.domain.compatibility import classify, is_format_mismatch
 from packages.domain.identity import ArtifactId, ArtifactState, EngagementStatus, UserId
 from packages.domain.imports import (
+    ADAPTERS,
     Adapter,
+    AdapterStatus,
     AdapterUnavailable,
     ParsedImport,
     adapter_for,
@@ -116,8 +118,9 @@ def prepare_import(
 
 MAX_TRANSIENT_ATTEMPTS = 3
 TRANSIENT = frozenset({"timeout", "failed"})
-# One try per enabled adapter is enough to find the right one (P-09 review).
-MAX_UNSUPPORTED_ATTEMPTS = 5
+# A ceiling on parser runs for one file; normally every enabled adapter refusing
+# it ends the quarantine first (P-09 review).
+MAX_UNSUPPORTED_ATTEMPTS = 20
 
 
 def record_attempt(
@@ -173,20 +176,27 @@ def _unsupported(
         outcome=Outcome.FAILED,
         reason=f"{adapter.name}: {detail}"[:500],
     )
-    tries = connection.execute(
-        select(func.count()).where(
+    refused_by, tries = connection.execute(
+        select(func.count(func.distinct(ImportAttempt.adapter)), func.count()).where(
             ImportAttempt.artifact_id == artifact.id,
             ImportAttempt.outcome == "unsupported",
         )
-    ).scalar_one()
-    if tries >= MAX_UNSUPPORTED_ATTEMPTS:
-        # No adapter took it after one try each: end the quarantine (P-09 review).
+    ).one()
+    # Only adapters that take this media type can refuse it.
+    enabled = sum(
+        1
+        for a in ADAPTERS.values()
+        if a.status is AdapterStatus.ENABLED and artifact.media_type in a.media_types
+    )
+    if refused_by >= enabled or tries >= MAX_UNSUPPORTED_ATTEMPTS:
+        # Every enabled adapter refused it, or far too many tries: end the
+        # quarantine (P-09 review). Repeats of one adapter do not use up the others.
         return _reject(
             connection,
             artifact,
             actor,
             adapter,
-            f"unsupported by every adapter tried ({tries} attempts); last: {detail}",
+            f"unsupported by {refused_by} adapters in {tries} attempts; last: {detail}",
         )
     return ImportSummary(
         artifact.id,

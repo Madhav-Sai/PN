@@ -355,3 +355,33 @@ def test_both_adapters_accept_xml_uploads_only():
     for name in ("nessus_v2", "greenbone_xml"):
         assert adapter_for(name, "application/xml").parser == name
         assert "Not yet checked against a real" in adapter_for(name, "text/xml").notes
+
+
+def test_a_real_nmap_file_is_another_format_not_a_broken_one():
+    """P-09 review: real Nmap output starts with <!DOCTYPE nmaprun>. The Greenbone
+    and Nessus readers call that a format mismatch (stays quarantined), while a
+    DOCTYPE on their own root is still refused."""
+    from pathlib import Path
+
+    from apps.parser import greenbone_xml, nessus_xml
+    from apps.parser.errors import ParseError
+
+    nmap = (
+        Path(__file__).resolve().parents[1] / "fixtures/nmap/v1/imports/nmap-scan.xml"
+    ).read_bytes()
+    assert b"<!DOCTYPE nmaprun>" in nmap
+    for module, code in (
+        (greenbone_xml, "not_greenbone_xml"),
+        (nessus_xml, "not_nessus_v2"),
+    ):
+        with pytest.raises(ParseError, match=f"^{code}"):
+            module.parse(nmap)
+    own = b'<?xml version="1.0"?><!DOCTYPE report><report/>'
+    with pytest.raises(ParseError, match="forbidden_xml_construct"):
+        greenbone_xml.parse(own)
+    own = b'<?xml version="1.0"?><!DOCTYPE NessusClientData_v2><NessusClientData_v2/>'
+    with pytest.raises(ParseError, match="forbidden_xml_construct"):
+        nessus_xml.parse(own)
+    hostile = b'<?xml version="1.0"?><!DOCTYPE nmaprun [<!ENTITY x "y">]><nmaprun/>'
+    with pytest.raises(ParseError, match="forbidden_xml_construct"):
+        greenbone_xml.parse(hostile)

@@ -91,6 +91,14 @@ class CircuitBreaker:
 
 
 class ModelRouter:
+    @property
+    def cloud(self) -> "Provider | None":
+        return self._cloud
+
+    @property
+    def cloud_enabled(self) -> bool:
+        return self._cloud_enabled
+
     def __init__(
         self,
         local: Provider | None = None,
@@ -104,8 +112,9 @@ class ModelRouter:
         if cloud is not None and cloud.local:
             raise ValueError("the cloud slot needs a remote provider")
         self.local = local
-        self.cloud = cloud
-        self.cloud_enabled = cloud_enabled and cloud is not None
+        # Fixed at construction (P-10 review): no later code can add a cloud slot.
+        self._cloud = cloud
+        self._cloud_enabled = cloud_enabled and cloud is not None
         self.breaker = breaker or CircuitBreaker()
 
     def run(

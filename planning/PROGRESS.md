@@ -3531,3 +3531,14 @@ Recorded in `docs/operations/backup-restore.md`.
   - `test_p11_report_traces_findings_and_states_what_it_cannot_cover` covers reviewer identity, the stored hash of each evidence item, the gap lists against the asset API, the report text and QA.
   - New unit cases in `tests/test_report_qa.py`.
 - **Suites:** `scripts/check.sh` 1099 passed, `scripts/check-db.sh -q` 232 passed, `scripts/check-web-ui.sh` 11 PASS.
+
+## 2026-12-05 — Fixes for the review of P-10 and the P-09 follow-up
+
+- **P-09 Major.** Real Nmap output starts with `<!DOCTYPE nmaprun>`. Sent to the Greenbone or Nessus adapter, it was rejected for good on the first try.
+  - Now a *bare* DOCTYPE that names another format's root is a format mismatch. A bare DOCTYPE has no internal subset and no external identifier. The file stays quarantined and the right adapter still imports it.
+  - Any other DOCTYPE stays forbidden and is rejected. That includes one with entities, one with an external DTD, or one on the format's own root.
+  - Parsing stops at the declaration in every case.
+  - Tests: `tests/test_scanner_report_parsers.py::test_a_real_nmap_file_is_another_format_not_a_broken_one`, and the reviewer's probe in `test_p09_…`.
+- **P-09 Minor.** The cap now counts distinct adapters. The file is rejected once every enabled adapter that accepts its media type has refused it (three for XML). Repeating one adapter uses nothing up. A ceiling of 20 attempts limits parser runs.
+- **P-10 Minor.** `ModelRouter.cloud` and `cloud_enabled` are read-only properties fixed at construction. Assigning them later raises `AttributeError` (`tests/test_confidentiality.py`). Code review remains the control for `**kwargs` construction.
+- **Suites.** `scripts/check.sh` 1101 passed; `scripts/check-db.sh -q` 232 passed.

@@ -76,12 +76,29 @@ class Reader:
         self.path.pop()
 
 
-def read(data: bytes, reader: Reader, not_this_format: str) -> None:
+def read(
+    data: bytes, reader: Reader, not_this_format: str, roots: tuple[str, ...] = ()
+) -> None:
+    """`roots`: this format's root elements. A DOCTYPE naming another root (real
+    Nmap output starts with <!DOCTYPE nmaprun>) is another tool's file: a format
+    mismatch, so the evidence stays quarantined for the right adapter (P-09
+    review). Any other DOCTYPE, including one with entities or an external DTD, is
+    refused as before. Either way
+    parsing stops at the declaration, before any internal subset is read."""
     if not isinstance(data, bytes | bytearray):
         raise fail(not_this_format)
+
+    def doctype(
+        name: str, system_id: object, public_id: object, has_subset: object
+    ) -> None:
+        bare = not system_id and not public_id and not has_subset
+        if roots and bare and name not in roots:
+            raise fail(not_this_format)
+        raise fail("forbidden_xml_construct")
+
     parser = expat.ParserCreate()
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _forbid
+    parser.StartDoctypeDeclHandler = doctype
     parser.EntityDeclHandler = _forbid
     parser.UnparsedEntityDeclHandler = _forbid
     parser.NotationDeclHandler = _forbid
