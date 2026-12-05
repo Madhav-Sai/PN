@@ -149,6 +149,14 @@ class OrderTests(unittest.TestCase):
         pilot[4][2] = "In progress"
         self.assertTrue(any("P-15 (pilot) started" in p for p in _problems(pilot)))
 
+        # An exception cannot let the pilot start with earlier work unfinished.
+        unfinished = [list(r) for r in GATE] + [["P-13", "", "Blocked"]]
+        unfinished[4][2] = "In progress"
+        found = _problems(unfinished, [["P-14", "P-13", "owner ok"]])
+        self.assertTrue(
+            any("P-15 (pilot) started with tasks not Done: P-13" in p for p in found)
+        )
+
         no_review = [list(r) for r in GATE]
         no_review[3][2] = "Not started"
         no_review[4][2] = "In progress"
@@ -159,4 +167,16 @@ class OrderTests(unittest.TestCase):
         self.assertIn(
             "release gate: P-16 (production) started before P-15 is Done",
             _problems(production),
+        )
+
+    def test_statuses_are_validated_and_reasons_required(self):
+        self.assertTrue(
+            any("unknown status" in p for p in _problems([["A", "", "Done: accepted"]]))
+        )
+        self.assertTrue(
+            any("unknown status" in p for p in _problems([["A", "", "done"]]))
+        )
+        rows = [["A", "", "Blocked"], ["B", "A", "Done"]]
+        self.assertIn(
+            "B is Done before its dependency A", _problems(rows, [["B", "A", " "]])
         )

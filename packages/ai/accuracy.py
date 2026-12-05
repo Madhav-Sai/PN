@@ -13,7 +13,7 @@ holds only for this dataset; it never claims accuracy in general.
 from collections import defaultdict
 from typing import Any
 
-from packages.ai.dataset import STRATA, kappa
+from packages.ai.dataset import STRATA, check, kappa, labels_by_two
 from packages.ai.holdout import wilson
 
 CAVEAT = (
@@ -44,7 +44,20 @@ def _scores(rows: list[tuple[str, str]]) -> dict[str, Any]:
     }
 
 
+PREDICTIONS = frozenset({"finding", "not_finding", "abstain"})
+
+
+class Unsound(ValueError):
+    """The dataset or the predictions cannot support a report."""
+
+
 def report(manifest: dict[str, Any], predictions: dict[str, str]) -> dict[str, Any]:
+    checked = check(manifest)
+    if not checked["passed"]:
+        raise Unsound("dataset fails its checks: " + "; ".join(checked["problems"][:5]))
+    invalid = sorted(k for k, v in predictions.items() if v not in PREDICTIONS)
+    if invalid:
+        raise Unsound(f"predictions must be finding, not_finding or abstain: {invalid}")
     test = [i for i in manifest["items"] if i["split"] == "test"]
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     groups["all"] = test
@@ -56,9 +69,12 @@ def report(manifest: dict[str, Any], predictions: dict[str, str]) -> dict[str, A
         scored, abstained, disagreed, missing = [], 0, 0, 0
         pairs = []
         for item in items:
-            labels = [label["label"] for label in item["labels"]]
-            pairs.append((labels[0], labels[1]))
-            if len(set(labels)) > 1:
+            two = labels_by_two(item)
+            assert two is not None  # check() requires two distinct labellers.
+            _, first, _, second = two
+            pairs.append((first, second))
+            labels = [first, second]
+            if first != second:
                 disagreed += 1
                 continue
             prediction = predictions.get(item["id"])

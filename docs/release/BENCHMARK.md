@@ -93,9 +93,17 @@ The parser container stayed under 20 MiB.
 
 **Under 10 concurrent clients:** 64.9 requests per second at 250 assets, 49.1 at 1,200, and **2.3 at 5,000**. No errors at any size.
 
+**Independent re-run (reviewer, same container class, renamed project, 2026-12-05).** 1,200 assets: import 27.1 s, coverage p95 150 ms, 76.8 requests per second. 5,000 assets: import 100.6 s, coverage p95 **1,028 ms**, 200-row asset page 371 ms, 21.8 requests per second, peak memory 437 MiB (db) and 243 MiB (api). These are better at every point.
+
+Corrections to the table above:
+
+- The database sizes accumulate across the three runs, which were made in the same database, one after another. They are not sizes from an empty database for each size.
+- The 7.9 s coverage figure was most likely taken before autovacuum had refreshed the planner statistics. That is the effect the M7-11 section describes; whether ANALYZE had run was not recorded. The reviewer's 1.0 s at 5,000 assets is within the target, so "computed on every request" is not shown to be the cause.
+- On DEVIL, run `ANALYZE` after the import, before measuring, and record that it ran.
+
 **What this means:**
 
 - **Import throughput is linear,** about 35 assets per second, but an import is a single synchronous request. At 5,000 assets it takes over 2 minutes, which can exceed a proxy's or browser's patience. Above about 1,000 assets, split the scan into several files, or make imports asynchronous first.
-- **The 2-second dashboard target holds at 250 and 1,200 assets.** It does not hold at 5,000: the coverage page and the 200-row asset page exceed it. Coverage is computed on every request. Caching or pre-aggregating it is the fix if engagements of that size are expected.
+- **The 2-second dashboard target holds at 250 and 1,200 assets.** At 5,000 assets it held in the reviewer's run (coverage 1.0 s) but not in the first run (7.9 s, probably before ANALYZE). Treat 5,000 assets as the edge, and re-measure on DEVIL.
 - **Queue latency** is not measured. Imports run synchronously through the parser service, and the worker queue (job outbox) carries no import work today.
 - **A defect found and fixed by this benchmark.** `observations` had no index on `service_id`. Each import's per-service update scanned the whole table, and since 0065 it also ran the revoked-evidence policy on every row. A 250-asset import on a database that had seen a few imports no longer finished within 2 minutes. Migration 0072 adds the index.

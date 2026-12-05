@@ -3612,3 +3612,34 @@ Recorded in `docs/operations/backup-restore.md`.
   - `scripts/check.sh`: 1118 passed.
   - `scripts/check-db.sh -q`: 235 passed.
   - `scripts/check-web-ui.sh`: 11 PASS.
+
+## 2026-12-05 — Review of P-12..P-14 and the Q gate (reviewer at 7ca86ed and 93298db), and fixes
+
+- **Accepted:**
+  - P-14 (with notes)
+  - 0072 (the index: 448 s per import without it, about 5 s with it)
+  - 0073 (with notes)
+  - the AST check
+  - Q-02
+  - Q-04 (with notes)
+  - Q-GATE.md (with notes)
+- **Changes requested, now fixed:**
+  - **Q-01, Major.** An exception could let the pilot start with P-12 and P-13 unfinished.
+    - P-15 now requires every earlier task to be Done (M0–M7, H, P-01..P-14, Q), with no exception.
+    - Statuses are validated (`Done: x` and `done` are refused), and empty exception reasons are tested.
+    - Two exception reasons that cited "awaiting review" are reworded to name the owner-only work they wait for.
+  - **P-12, Major.** The checker now refuses:
+    - an empty dataset;
+    - identifiers anywhere in an item: email, domain account, non-documentation IP, real host name, and client names listed in `client_terms`;
+    - an author alias (case and space), or a missing author;
+    - a hash that does not match its excerpt, or near-duplicate text across splits;
+    - labels other than finding / not_finding, or a missing stratum;
+    - consent that does not cover evaluation, or a consent expiry with no time zone (previously a crash).
+    - Kappa is now per labeller pair and ignores repeat labels from the same labeller.
+  - **P-13, Minor.** The report refuses a dataset that fails P-12 and any invalid prediction. The example now has a test-split disagreement and a missed finding, so both mutations the reviewer found would be detected.
+  - **Q-06, Minor.** Migration 0076: the locator trigger compares only when the other rules would accept the citation, so it reveals nothing. The test checks all three evidence tables and gets identical refusals for right and wrong guesses (mutation caught).
+- **Notes addressed:**
+  - 0077: reviewer names go only to leads and reviewers.
+  - BENCHMARK.md corrected: the database sizes are cumulative, the 7.9 s coverage was likely taken before ANALYZE, and the reviewer's re-run is recorded.
+  - Q-GATE.md now states the matrix's limits.
+- **Suites:** `scripts/check.sh` 1135 passed; `scripts/check-db.sh -q` 237 passed.

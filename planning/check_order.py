@@ -14,11 +14,19 @@ BACKLOG.csv is canonical. This fails when:
 """
 
 import csv
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NOT_STARTED = "Not started"
+# A status is one of these, optionally followed by ": detail".
+STATUS = re.compile(
+    r"^(Done|Not started|In progress|Verified, awaiting review|Blocked)(: .+)?$"
+)
+# Post-pilot expansion: the pilot does not wait for these (M9-01 is the pilot's
+# own follow-up work).
+AFTER_PILOT = ("M8-", "M9-")
 
 
 def problems(backlog: Path, exceptions: Path) -> list[str]:
@@ -37,6 +45,10 @@ def problems(backlog: Path, exceptions: Path) -> list[str]:
                 allowed[(row["ID"], row["Depends on"])] = row["Reason"]
     used = set()
     for task_id, row in tasks.items():
+        if not STATUS.match(row["Status"]) or (
+            row["Status"].startswith("Done") and row["Status"] != "Done"
+        ):
+            found.append(f"{task_id} has an unknown status {row['Status']!r}")
         dependency = row["Depends on"]
         if dependency and dependency not in tasks:
             found.append(f"{task_id} depends on unknown {dependency}")
@@ -46,7 +58,9 @@ def problems(backlog: Path, exceptions: Path) -> list[str]:
             and row["Status"] == "Done"
             and tasks[dependency]["Status"] != "Done"
         ):
-            if (task_id, dependency) in allowed and allowed[(task_id, dependency)]:
+            if (task_id, dependency) in allowed and allowed[
+                (task_id, dependency)
+            ].strip():
                 used.add((task_id, dependency))
             else:
                 found.append(f"{task_id} is Done before its dependency {dependency}")
@@ -61,8 +75,21 @@ def problems(backlog: Path, exceptions: Path) -> list[str]:
         if done(task_id) and not done("P-14"):
             found.append(f"release gate: {task_id} is Done before P-14")
     pilot = tasks.get("P-15", {}).get("Status", NOT_STARTED)
-    if pilot != NOT_STARTED and not (all(done(t) for t in q_tasks) and done("H-15")):
-        found.append("release gate: P-15 (pilot) started before the Q gate and H-15")
+    if pilot != NOT_STARTED:
+        # Every task before the pilot must be Done: M0-M7, H, P-01..P-14 and Q.
+        # No exception applies (review of Q-01).
+        open_before = [
+            t
+            for t in tasks
+            if t not in ("P-15", "P-16")
+            and not t.startswith(AFTER_PILOT)
+            and not done(t)
+        ]
+        if open_before:
+            found.append(
+                "release gate: P-15 (pilot) started with tasks not Done: "
+                + ", ".join(sorted(open_before)[:20])
+            )
     production = tasks.get("P-16", {}).get("Status", NOT_STARTED)
     if production != NOT_STARTED and not done("P-15"):
         found.append("release gate: P-16 (production) started before P-15 is Done")

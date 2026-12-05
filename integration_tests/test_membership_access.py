@@ -14405,7 +14405,8 @@ def test_q02_missing_blobs_duplicates_and_uncommitted_evidence_fail_safely(
     assert client.get(grant["url"], headers=plain).status_code == 409
     before = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()
     refused = run_import(client, plain, missing, "nmap_xml")
-    assert refused.status_code in (409, 422, 503), refused.text
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "artifact_integrity_failure"
     after = client.get(f"/v1/engagements/{engagement}/assets", headers=plain).json()
     assert after == before  # Nothing half-imported.
 
@@ -14584,3 +14585,81 @@ def test_q04_every_identified_route_refuses_another_organization(
                         for value in secrets_to_hide:
                             assert value not in response.text, (label, value)
     assert called > 100
+
+
+def test_q06_locator_rule_covers_every_evidence_table_and_reveals_nothing(
+    upload_client, organizations, artifact_store
+):
+    """Q-06 review: the rule is on all three evidence tables, and a caller who may
+    not cite an observation gets the same refusal whatever locator they guess."""
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "q06-oracle"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    with organizations.admin.connect() as connection:
+        tables = set(
+            connection.execute(
+                text(
+                    "SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
+                    "JOIN pg_proc p ON p.oid = t.tgfoid "
+                    "WHERE p.proname = 'check_evidence_locator' AND NOT t.tgisinternal"
+                )
+            ).scalars()
+        )
+    assert tables == {"evidence_links", "check_evidence", "retest_evidence"}
+
+    attacker = foreign_lead(organizations)
+
+    def attempt(locator):
+        with tenant_transaction(
+            organizations.runtime, attacker, organizations.unrelated
+        ) as (connection, _):
+            try:
+                with connection.begin_nested():
+                    connection.execute(
+                        insert(EvidenceLink).values(
+                            org_id=organizations.unrelated,
+                            engagement_id=engagement,
+                            finding_id=UUID(made["id"]),
+                            artifact_id=UUID(observation["artifact_id"]),
+                            observation_id=UUID(observation["id"]),
+                            locator=locator,
+                            relation="supports",
+                            created_by=attacker,
+                        )
+                    )
+            except DBAPIError as error:
+                return error.orig.sqlstate
+        return "accepted"
+
+    right, wrong = attempt(observation["locator"]), attempt("/guess")
+    assert right == wrong != "accepted"
+
+
+def test_reviewer_names_are_only_for_roles_that_see_findings(
+    upload_client, organizations, artifact_store
+):
+    """0073 review note: leads and reviewers get the reviewer's name; owners,
+    analysts and clients, who cannot read findings, get nothing."""
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "reviewer-name-roles"
+    )
+    made = client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    ).json()
+    review(client, organizations, made, "confirm", "Export reviewed", made["revision"])
+    query = select(func.sentinel.finding_reviewer_name(UUID(made["id"])))
+    seen = {}
+    for role in ("lead", "reviewer", "owner", "analyst"):
+        with as_member(organizations, role) as (connection, _):
+            seen[role] = connection.scalar(query)
+    assert seen["lead"] and seen["lead"] == seen["reviewer"]
+    assert seen["owner"] is None and seen["analyst"] is None
