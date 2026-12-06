@@ -92,6 +92,12 @@ try {
       if (request.method() === "POST") {
         posts.push({ path, body: request.postDataJSON?.() ?? null, headers: request.headers() });
       }
+      if (path === "/v1/inbox") {
+        return json({ total: 3, items: [
+          { kind: "scope_draft", count: 1, engagement_id: DRAFT, engagement_name: "Branch office" },
+          { kind: "deletion", count: 2, engagement_id: null, engagement_name: null },
+        ] });
+      }
       if (path === "/v1/dashboard") {
         return json({
           findings_by_status: { confirmed: 3, candidate: 2 },
@@ -153,6 +159,19 @@ try {
   check((await draft.innerText()).includes("nothing is authorized"), "draft wording");
   check((await page.getByTestId("engagement-counts").innerText()).includes("1 with an authorized scope in force, 1 with a scope draft"),
     `counts wrong: ${await page.getByTestId("engagement-counts").innerText()}`);
+
+  // Inbox: the badge counts what waits on this role and each entry links to where it is decided.
+  await page.getByTestId("inbox-link").getByText("3").waitFor();
+  await page.getByTestId("inbox-link").click();
+  await page.getByRole("heading", { name: "Inbox" }).waitFor();
+  await page.getByTestId("inbox-items").waitFor();
+  for (const problem of await audit(page, "inbox")) failures.push(problem);
+  const draftLink = page.locator('li[data-kind="scope_draft"] a');
+  check((await draftLink.innerText()).includes("1 scope drafts waiting for approval in Branch office"), "inbox draft wording");
+  check((await draftLink.getAttribute("href")) === `/engagements/${DRAFT}?org=${ORG}`, "inbox draft link");
+  check((await page.locator('li[data-kind="deletion"] a').getAttribute("href")) === `/settings/organization?org=${ORG}`, "inbox deletion link");
+  await page.goto(`${BASE}/?org=${ORG}`);
+  await page.getByRole("heading", { name: "Engagements" }).waitFor();
 
   // Wizard: draft, then scope draft; saving never approves.
   await page.getByRole("link", { name: "New engagement" }).click();

@@ -398,3 +398,7 @@ div.scope {
 .chart .bar-high { background: #c0392b; opacity: 1; }
 .chart .bar-medium { background: #d68910; opacity: 1; }
 .chart .bar-low { background: #2e86c1; opacity: 1; }
+
+.inbox-link { white-space: nowrap; }
+.inbox-link .badge { display: inline-block; margin-left: 0.3rem; padding: 0 0.4rem; border-radius: 0.6rem; background: #b03a2e; color: #fff; font-size: 0.8rem; font-weight: 600; }
+.inbox li { margin: 0.4rem 0; }

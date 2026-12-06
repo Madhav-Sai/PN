@@ -14824,3 +14824,42 @@ def test_dashboard_counts_follow_role_and_tenant(
         own = {**attacker, "X-Organization-ID": str(organizations.unrelated)}
         other = client.get("/v1/dashboard", headers=own).json()
         assert str(engagement) not in {e["engagement_id"] for e in other["engagements"]}
+
+
+def test_inbox_lists_only_decisions_the_role_can_make(
+    upload_client, organizations, artifact_store
+):
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "inbox-target"
+    )
+    client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    )
+
+    def mine(body):
+        return {
+            item["kind"]: item["count"]
+            for item in body["items"]
+            if item["engagement_id"] == str(engagement)
+        }
+
+    lead = client.get("/v1/inbox", headers=plain)
+    assert lead.status_code == 200
+    # The lead reviews scope; finding review belongs to reviewers.
+    assert mine(lead.json()).get("scope_review", 0) >= 1
+    assert "finding_review" not in mine(lead.json())
+    with other_session(client, organizations, "reviewer") as reviewer:
+        seen = client.get("/v1/inbox", headers=reviewer)
+        assert mine(seen.json()).get("finding_review") == 1
+        assert "legacy" not in seen.text.lower()
+    with other_session(client, organizations, "analyst") as analyst:
+        assert "finding_review" not in mine(
+            client.get("/v1/inbox", headers=analyst).json()
+        )
+    foreign_lead(organizations)
+    with other_session(client, organizations, "foreign-lead") as attacker:
+        own = {**attacker, "X-Organization-ID": str(organizations.unrelated)}
+        assert mine(client.get("/v1/inbox", headers=own).json()) == {}

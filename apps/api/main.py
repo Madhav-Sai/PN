@@ -22,6 +22,7 @@ from apps.api.correlation import CorrelationMiddleware
 from apps.api.dashboard import dashboard_router
 from apps.api.engagements import engagements_router
 from apps.api.findings import findings_router
+from apps.api.inbox import inbox_router
 from apps.api.inventory import inventory_router
 from apps.api.organizations import organizations_router
 from apps.api.policy import policy_router
@@ -221,6 +222,7 @@ def create_app(
             )
             app.include_router(search_router(auth_store, tenant_engine))
             app.include_router(dashboard_router(auth_store, tenant_engine))
+            app.include_router(inbox_router(auth_store, tenant_engine))
     return app
 
 
