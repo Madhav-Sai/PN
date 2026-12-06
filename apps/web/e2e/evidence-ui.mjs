@@ -18,6 +18,8 @@ const FLAGGED = "00000000-0000-4000-8000-0000000000a3";
 const IMAGE = "00000000-0000-4000-8000-0000000000a4";
 const UPLOADED = "00000000-0000-4000-8000-0000000000a5";
 const NOTE = "00000000-0000-4000-8000-0000000000a6";
+const BIG = "00000000-0000-4000-8000-0000000000a7";
+let latestPolls = 0;
 // The original's secret exists only "server-side" here: no mocked route ever returns it.
 const SECRET = ["ghp", "_", "Z".repeat(36)].join("");
 const LEAD = ["read_organization", "read_engagement_draft", "upload_artifact", "read_artifact",
@@ -93,6 +95,16 @@ try {
           { name: "nessus_v2", media_types: ["application/xml", "text/xml"], verified_against: "fixtures", notes: "", tested_versions: [] },
           { name: "scanrunner", media_types: ["application/zip"], verified_against: "fixtures", notes: "", tested_versions: ["7.95"] },
         ]);
+      }
+      if (path === `/v1/artifacts/${BIG}/imports/background`) {
+        return json({ status: "queued", artifact_id: BIG }, 202);
+      }
+      if (path === `/v1/artifacts/${BIG}/imports/latest`) {
+        latestPolls += 1;
+        const done = latestPolls >= 2;
+        return json({ state: done ? "accepted" : "quarantined",
+          last_import: { adapter: "nmap_xml", outcome: done ? "completed" : "queued", detail: null,
+            at: "2026-12-01T09:00:00Z" } });
       }
       if (path === `/v1/artifacts/${UPLOADED}/imports`) {
         const chosen = JSON.parse(request.postDataBuffer().toString()).adapter;
@@ -205,6 +217,17 @@ try {
   const sent = posts.find((p) => p.path === `/v1/artifacts/${UPLOADED}/imports`);
   check(sent && JSON.parse(sent.body.toString()).adapter === "nessus_v2", "chosen importer not sent");
   check(!(await row.getByRole("button", { name: "Import" }).isVisible()), "import still offered after acceptance");
+
+  // A large file imports in the background and the row follows it to the result.
+  state.items.push({ ...artifact(BIG, "big-scan.xml", { media_type: "application/xml", size_bytes: 5 * 1024 * 1024,
+    state: "quarantined" }), redaction: null });
+  await page.reload();
+  const big = page.locator(`tr[data-artifact="${BIG}"]`);
+  await big.getByRole("button", { name: "Import" }).click();
+  await big.getByText("Importing in the background").waitFor();
+  check(!posts.some((p) => p.path === `/v1/artifacts/${BIG}/imports`), "large file imported in the foreground");
+  await big.getByText("Imported by nmap_xml.").waitFor({ timeout: 15000 });
+  check(latestPolls >= 2, "background import not followed");
 
   // A refused upload says why.
   await page.getByLabel("File", { exact: true }).setInputFiles({ name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("x") });

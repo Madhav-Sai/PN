@@ -14926,3 +14926,65 @@ def test_finding_templates_are_lead_only_wording_without_secrets(
         client.delete(f"/v1/finding-templates/{template}", headers=plain).status_code
         == 404
     )
+
+
+def test_background_import_queues_then_records_the_outcome(
+    upload_client, organizations, artifact_store
+):
+    from packages.database.imports import record_attempt
+
+    client = upload_client
+    engagement, _, headers = approved_scope(client, organizations, "import-background")
+    sent = {k: v for k, v in headers.items() if k != "Idempotency-Key"}
+    artifact = uploaded(client, headers, engagement, NMAP_FIXTURE, "application/xml")
+    queued = client.post(
+        f"/v1/artifacts/{artifact}/imports/background",
+        json={"adapter": "nmap_xml"},
+        headers=sent,
+    )
+    assert queued.status_code == 202, queued.text
+    assert queued.json() == {"status": "queued", "artifact_id": artifact}
+    # The test client runs the background task before returning.
+    listed = client.get(f"/v1/engagements/{engagement}/artifacts", headers=sent).json()
+    row = next(item for item in listed if item["id"] == artifact)
+    assert row["state"] == "accepted"
+    assert row["last_import"]["outcome"] == "completed"
+    assets, _, _ = inventory(organizations, engagement)
+    assert len(assets) == 4
+
+    # While a background import is queued, neither kind of import starts another.
+    second = uploaded(
+        client, headers, engagement, NMAP_FIXTURE + b"\n", "application/xml"
+    )
+    with as_member(organizations, "lead") as (connection, _):
+        record_attempt(
+            connection,
+            artifact=SimpleNamespace(
+                id=UUID(second), org_id=organizations.org, engagement_id=engagement
+            ),
+            adapter=SimpleNamespace(name="nmap_xml"),
+            outcome="queued",
+            actor=organizations.people["lead"],
+        )
+    for path in ("imports", "imports/background"):
+        busy = client.post(
+            f"/v1/artifacts/{second}/{path}", json={"adapter": "nmap_xml"}, headers=sent
+        )
+        assert busy.status_code == 409
+        assert busy.json()["detail"]["code"] == "import_in_progress"
+    listed = client.get(f"/v1/engagements/{engagement}/artifacts", headers=sent).json()
+    row = next(item for item in listed if item["id"] == second)
+    assert row["state"] == "quarantined" and row["last_import"]["outcome"] == "queued"
+    latest = client.get(f"/v1/artifacts/{second}/imports/latest", headers=sent).json()
+    assert latest["state"] == "quarantined"
+    assert latest["last_import"]["outcome"] == "queued"
+    done = client.get(f"/v1/artifacts/{artifact}/imports/latest", headers=sent).json()
+    assert done["state"] == "accepted"
+    assert done["last_import"]["outcome"] == "completed"
+    with other_session(client, organizations, "analyst") as analyst:
+        denied = client.post(
+            f"/v1/artifacts/{second}/imports/background",
+            json={"adapter": "nmap_xml"},
+            headers=analyst,
+        )
+        assert denied.status_code == 403

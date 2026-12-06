@@ -7,7 +7,7 @@ prepare_import (read verified bytes), the isolated parser, then record_import.
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from typing import Any
 
@@ -595,4 +595,22 @@ def record_import(
         len(aliases),
         None if parsed.complete else "incomplete_source",
         parsed.complete,
+    )
+
+
+def import_in_progress(
+    connection: Connection, artifact_id: object, window: timedelta
+) -> bool:
+    """True while the artifact's latest attempt is a background import queued within
+    `window`. An older queued attempt counts as interrupted, so it can be retried."""
+    latest = connection.execute(
+        select(ImportAttempt.outcome, ImportAttempt.created_at)
+        .where(ImportAttempt.artifact_id == artifact_id)
+        .order_by(ImportAttempt.created_at.desc(), ImportAttempt.id.desc())
+        .limit(1)
+    ).first()
+    return (
+        latest is not None
+        and latest.outcome == "queued"
+        and latest.created_at > datetime.now(UTC) - window
     )
