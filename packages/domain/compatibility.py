@@ -39,10 +39,19 @@ POLICIES: Mapping[str, VersionPolicy | None] = {
     # A .nessus export does not state the Nessus version.
     "nessus_v2": VersionPolicy(frozenset(), (), when_missing="untested"),
     "greenbone_xml": VersionPolicy(frozenset({"22.4"}), ("22.",)),
+    # Burp versions are year-based (2023.x, 2024.x). No real export has been
+    # checked yet, so every version is untested.
+    "burp_xml": VersionPolicy(frozenset(), ("20",)),
 }
 # Parser errors that mean "this is another format", not "this file is broken".
 FORMAT_MISMATCH = frozenset(
-    {"not_nmap_xml", "not_nessus_v2", "not_greenbone_xml", "not_a_zip_archive"}
+    {
+        "not_nmap_xml",
+        "not_nessus_v2",
+        "not_greenbone_xml",
+        "not_burp_xml",
+        "not_a_zip_archive",
+    }
 )
 
 

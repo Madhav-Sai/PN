@@ -20,6 +20,7 @@ FIXTURES = {
     "scanrunner": ROOT / "fixtures/scanrunner/1.7.3/scanrunner-results.zip",
     "nessus_v2": ROOT / "fixtures/nessus/v1/imports/nessus-scan.nessus",
     "greenbone_xml": ROOT / "fixtures/greenbone/v1/imports/greenbone-report.xml",
+    "burp_xml": ROOT / "fixtures/burp/v1/imports/burp-issues.xml",
 }
 
 

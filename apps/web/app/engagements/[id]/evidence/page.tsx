@@ -296,6 +296,7 @@ const ADAPTER_LABELS: Record<string, string> = {
   nmap_xml: "Nmap XML",
   nessus_v2: "Nessus (.nessus)",
   greenbone_xml: "Greenbone / OpenVAS XML",
+  burp_xml: "Burp Suite issues (XML)",
   scanrunner: "ScanRunner results (zip)",
   synthetic_network_v1: "Synthetic network JSON (testing)",
 };

@@ -1,0 +1,5 @@
+# Synthetic Burp Suite fixture v1
+
+Fabricated Burp Suite issues export (XML, "Report selected issues") for regression tests, written from the published export structure, including the inline DTD of element and attribute declarations that real exports carry. It uses only documentation addresses (192.0.2.0/24, 198.51.100.0/24) and the reserved `example.test` domain. No real application was tested and no real Burp output was copied.
+
+`imports/burp-issues.xml` covers five issues on two hosts: HTTPS on the default port and HTTP on port 8080; every severity (High, Medium, Low, Information) and confidence (Certain, Firm, Tentative); the same issue type on two paths (kept as two observations with an ordinal); a path with a query string and one with a `;jsessionid=` parameter. Requests, responses, backgrounds, details and the query and session values carry `CANARY-` strings that must never appear in parser output. `expected.json` lists the parsed hosts and observations. `SHA256SUMS` pins the original bytes.

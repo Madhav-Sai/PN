@@ -26,7 +26,7 @@ The import never changes the approved scope. Each address is classified by the d
 
 ## Safety limits (parser runs in the isolated, network-less worker)
 
-Any DOCTYPE is refused (neither format uses one), so no entities, external DTDs or notations. Depth at most 32, at most 2,000,000 elements, attributes at most 1,024 characters, collected text at most 4,096 characters per element (only the fields listed above are collected, so long certificates or banners in other host details are skipped, not refused), at most 65,536 hosts, 1,000,000 results and 64 CVEs per result. Errors name the rule and the element path, never the input text.
+Any DOCTYPE is refused for Nessus and Greenbone (neither format uses one; Burp is the one exception, below), so no entities, external DTDs or notations. Depth at most 32, at most 2,000,000 elements, attributes at most 1,024 characters, collected text at most 4,096 characters per element (only the fields listed above are collected, so long certificates or banners in other host details are skipped, not refused), at most 65,536 hosts, 1,000,000 results and 64 CVEs per result. Errors name the rule and the element path, never the input text.
 
 ## Compatibility matrix (P-09)
 
@@ -38,6 +38,7 @@ Defined in `packages/domain/compatibility.py` and checked on every import agains
 | `scanrunner` | ScanRunner 1.7.3 with Nmap 7.95 | Nmap 7.x inside | any other Nmap version inside |
 | `nessus_v2` | none: a `.nessus` export states no Nessus version | every export | none |
 | `greenbone_xml` | GVM 22.4 | other 22.x, or no version stated | any other version |
+| `burp_xml` | none: no real export has been checked | any `20xx` version, or none stated | any other version |
 | `synthetic_network_v1` | schema v1 | none | other schema versions (contract) |
 
 What happens to a file:
@@ -52,3 +53,20 @@ What happens to a file:
 | Oversized upload | Refused at upload (413). It never reaches a parser |
 
 To support a new version, add a sanitized fixture for it and list the version as tested.
+
+
+## Burp Suite issue exports (M8-02)
+
+Export in Burp with **Report selected issues → XML**. Leave "Base64-encode requests and responses" either way: requests and responses are never read.
+
+**What is imported:** one observation per issue, keeping Burp's serial number as the source issue ID, on the issue host's IP address and port (from the host URL; 443 for https and 80 for http when no port is given), with the issue type number, issue name, severity (High, Medium, Low, Information), confidence (Certain, Firm, Tentative) and the path without its query string or fragment. A path that still contains `=`, `;` or `@` (for example `;jsessionid=…`) is left out. The host URL's name becomes a hostname alias of the asset. Requests, responses, backgrounds, issue details and remediation text are never read, so captured cookies, tokens and credentials cannot reach the inventory.
+
+**Issues without an IP:** Burp leaves the `ip` attribute empty when it could not resolve the host. Such an issue cannot be placed on an asset, so it is skipped and the import is marked incomplete. Resolve the host in Burp and export again.
+
+**DTD:** Burp exports start with an inline DTD of element and attribute declarations. The reader accepts that on the `issues` root only. An external DTD, and any entity or notation declaration, is still refused. The other scanner readers treat a Burp file as another tool's format, so it stays quarantined for the right adapter.
+
+**Not yet checked against a real Burp export.** The fixture is written from the published structure. Before relying on it, import one real export from your Burp version and compare the counts with Burp's issue list.
+
+## OWASP ZAP: not supported (owner decision needed)
+
+ZAP reports identify sites by host name and port only, never by IP address. PN Sentinel's assets are IP addresses, checked against the approved scope by address. Importing ZAP would need host-name assets and host-name scope matching: a data-model and scope-policy change that needs the owner's approval. Until then, a ZAP file sent to any adapter is refused or stays quarantined, and nothing is imported.

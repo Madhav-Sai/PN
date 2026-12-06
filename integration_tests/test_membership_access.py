@@ -14115,9 +14115,16 @@ def test_p09_import_compatibility_matrix(upload_client, organizations, artifact_
     other = uploaded(client, plain, engagement, b"<other/>", "application/xml")
     states = [
         run_import(client, plain, other, name).json()["state"]
-        for name in ("nmap_xml", "nmap_xml", "nmap_xml", "greenbone_xml", "nessus_v2")
+        for name in (
+            "nmap_xml",
+            "nmap_xml",
+            "nmap_xml",
+            "greenbone_xml",
+            "nessus_v2",
+            "burp_xml",
+        )
     ]
-    assert states == ["quarantined"] * 4 + ["rejected"]
+    assert states == ["quarantined"] * 5 + ["rejected"]
     # Review probe: a real Nmap export (with its DOCTYPE) sent to the Greenbone
     # adapter stays quarantined, and the Nmap adapter still imports it.
     real = uploaded(client, plain, engagement, NMAP_FIXTURE, "application/xml")
@@ -14988,3 +14995,26 @@ def test_background_import_queues_then_records_the_outcome(
             headers=analyst,
         )
         assert denied.status_code == 403
+
+
+BURP_FIXTURE = (ROOT_DIR / "fixtures/burp/v1/imports/burp-issues.xml").read_bytes()
+
+
+def test_burp_import_records_issues_without_request_content(
+    organizations, artifact_store
+):
+    with make_client(organizations, artifact_store, sandbox_runner) as client:
+        engagement, _, headers = approved_scope(client, organizations, "import-burp")
+        artifact = uploaded(client, headers, engagement, BURP_FIXTURE, "text/xml")
+        response = run_import(client, headers, artifact, "burp_xml")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert (body["state"], body["assets"], body["observations"]) == (
+            "accepted",
+            2,
+            5,
+        )
+        assets, observations, _ = inventory(organizations, engagement)
+        assert set(assets) == {"192.0.2.10", "198.51.100.20"}
+        stored = repr([row.attributes for row in observations])
+        assert "CANARY" not in stored and "burp" in stored

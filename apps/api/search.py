@@ -82,7 +82,7 @@ def search_router(store: AuthStore, engine: Engine) -> APIRouter:
                             Finding.cwe.ilike(like, escape="\\"),
                         )
                     )
-                    .order_by(Finding.title)
+                    .order_by(Finding.title, Finding.created_at.desc())
                     .limit(limit)
                 ):
                     hits.append(
@@ -103,7 +103,7 @@ def search_router(store: AuthStore, engine: Engine) -> APIRouter:
                         Asset.engagement_id,
                     )
                     .where(Asset.canonical_identifier.ilike(like, escape="\\"))
-                    .order_by(Asset.canonical_identifier)
+                    .order_by(Asset.canonical_identifier, Asset.created_at.desc())
                     .limit(limit)
                 ):
                     hits.append(

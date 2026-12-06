@@ -89,6 +89,18 @@ ADAPTERS: Mapping[str, Adapter] = MappingProxyType(
                 "QoD and CVEs. Descriptions are not read. Not yet checked against a "
                 "real Greenbone export; see docs/integrations/scanner-reports.md.",
             ),
+            Adapter(
+                "burp_xml",
+                "burp_xml",
+                frozenset({"application/xml", "text/xml"}),
+                AdapterStatus.ENABLED,
+                "fixtures/burp/v1 (synthetic Burp Suite issues export)",
+                "One observation per issue with type, name, severity, confidence "
+                "and path (query removed) on the host's IP and port. Requests, "
+                "responses and issue text are not read; issues without an IP are "
+                "skipped and the import is marked incomplete. Not yet checked "
+                "against a real Burp export; see docs/integrations/scanner-reports.md.",
+            ),
         )
     }
 )

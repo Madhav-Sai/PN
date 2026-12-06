@@ -66,6 +66,8 @@ The [product definition](../design/docs/01-product.md), [policy](../design/docs/
 | Agree on engagement authorization, export approvers, data classification, retention and legal holds, and provider policy. | Policy implementation and any client use |
 | Select approved evaluation data and establish performance baselines. | Hardening and pilot readiness |
 | Resolve production hosting, product name, distribution license, commercial model and support obligations. | Pilot or production decisions where applicable |
+| 2026-12-06: OWASP ZAP import. ZAP reports name sites by host name only, while assets are IP addresses matched to scope by address. Supporting ZAP needs host-name assets and host-name scope matching, a data-model and scope-policy change. Burp Suite exports carry the IP and are supported. | M8-02 (ZAP part) |
+| 2026-12-06: Email notifications. Only an in-app inbox is built; email would send engagement data to an outside mail service and needs an SMTP account and the owner's approval. | Notifications by email |
 
 ## Risks
 

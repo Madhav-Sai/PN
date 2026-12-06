@@ -1,8 +1,9 @@
 """A hardened, bounded expat reader shared by the scanner-report parsers (M8-01).
 
-No DOCTYPE at all (Nessus and Greenbone reports never carry one), so no internal
-subset, entities, parameter entities, notations or external resolution. Depth,
-element count, attribute length and collected text are bounded. Errors never echo
+No DOCTYPE at all (Nessus and Greenbone reports never carry one; Burp's inline
+element declarations are the one opt-in exception), so no entities, parameter
+entities, notations or external resolution. Depth, element count, attribute length
+and collected text are bounded. Errors never echo
 input content.
 """
 
@@ -14,6 +15,8 @@ MAX_DEPTH = 32
 MAX_ELEMENTS = 2_000_000
 MAX_ATTRIBUTE = 1024
 MAX_TEXT = 4096
+# Roots of supported formats whose files carry an inline DTD (Burp Suite issues).
+INLINE_DTD_ROOTS = frozenset({"issues"})
 
 
 def fail(rule: str, where: str = "") -> ParseError:
@@ -77,23 +80,41 @@ class Reader:
 
 
 def read(
-    data: bytes, reader: Reader, not_this_format: str, roots: tuple[str, ...] = ()
+    data: bytes,
+    reader: Reader,
+    not_this_format: str,
+    roots: tuple[str, ...] = (),
+    *,
+    declarations: bool = False,
 ) -> None:
     """`roots`: this format's root elements. A DOCTYPE naming another root (real
     Nmap output starts with <!DOCTYPE nmaprun>) is another tool's file: a format
     mismatch, so the evidence stays quarantined for the right adapter (P-09
     review). Any other DOCTYPE, including one with entities or an external DTD, is
     refused as before. Either way
-    parsing stops at the declaration, before any internal subset is read."""
+    parsing stops at the declaration, before any internal subset is read.
+
+    `declarations=True` (Burp Suite, whose exports carry an inline DTD): this
+    format's own root may have an internal subset of element and attribute
+    declarations. An external DTD is still refused, and any entity or notation
+    declaration inside the subset still fails, so nothing can be expanded or fetched.
+    """
     if not isinstance(data, bytes | bytearray):
         raise fail(not_this_format)
 
     def doctype(
         name: str, system_id: object, public_id: object, has_subset: object
     ) -> None:
-        bare = not system_id and not public_id and not has_subset
-        if roots and bare and name not in roots:
+        internal = not system_id and not public_id
+        bare = internal and not has_subset
+        # Another known format's root (Nmap's bare DOCTYPE, Burp's inline DTD) is a
+        # format mismatch. This handler runs before any subset is read, so it is
+        # never parsed; an unknown root with a subset is still refused.
+        foreign = bare or (internal and name in INLINE_DTD_ROOTS)
+        if roots and foreign and name not in roots:
             raise fail(not_this_format)
+        if declarations and internal and name in roots:
+            return
         raise fail("forbidden_xml_construct")
 
     parser = expat.ParserCreate()

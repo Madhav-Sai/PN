@@ -1,0 +1,91 @@
+<?xml version="1.0"?>
+<!DOCTYPE issues [
+<!ELEMENT issues (issue*)>
+<!ATTLIST issues burpVersion CDATA "">
+<!ATTLIST issues exportTime CDATA "">
+<!ELEMENT issue (serialNumber, type, name, host, path, location, severity, confidence, issueBackground?, remediationBackground?, issueDetail?, requestresponse*)>
+<!ELEMENT serialNumber (#PCDATA)>
+<!ELEMENT type (#PCDATA)>
+<!ELEMENT name (#PCDATA)>
+<!ELEMENT host (#PCDATA)>
+<!ATTLIST host ip CDATA "">
+<!ELEMENT path (#PCDATA)>
+<!ELEMENT location (#PCDATA)>
+<!ELEMENT severity (#PCDATA)>
+<!ELEMENT confidence (#PCDATA)>
+<!ELEMENT issueBackground (#PCDATA)>
+<!ELEMENT remediationBackground (#PCDATA)>
+<!ELEMENT issueDetail (#PCDATA)>
+<!ELEMENT requestresponse (request?, response?, responseRedirected?)>
+<!ELEMENT request (#PCDATA)>
+<!ATTLIST request method CDATA "" base64 (true|false) "false">
+<!ELEMENT response (#PCDATA)>
+<!ATTLIST response base64 (true|false) "false">
+<!ELEMENT responseRedirected (#PCDATA)>
+]>
+<issues burpVersion="2024.11.2" exportTime="Mon Dec 02 10:15:00 UTC 2026">
+  <issue>
+    <serialNumber>9000000000000000001</serialNumber>
+    <type>5245344</type>
+    <name>Strict transport security not enforced</name>
+    <host ip="192.0.2.10">https://portal.example.test</host>
+    <path><![CDATA[/login]]></path>
+    <location><![CDATA[/login]]></location>
+    <severity>Low</severity>
+    <confidence>Certain</confidence>
+    <issueBackground><![CDATA[CANARY-background text copied from the target]]></issueBackground>
+    <remediationBackground><![CDATA[CANARY-remediation]]></remediationBackground>
+    <requestresponse>
+      <request method="GET" base64="false"><![CDATA[GET /login HTTP/1.1
+Host: portal.example.test
+Cookie: session=CANARY-session-cookie
+Authorization: Basic CANARY-basic-credentials
+]]></request>
+      <response base64="false"><![CDATA[HTTP/1.1 200 OK
+Set-Cookie: token=CANARY-response-token
+]]></response>
+      <responseRedirected>false</responseRedirected>
+    </requestresponse>
+  </issue>
+  <issue>
+    <serialNumber>9000000000000000002</serialNumber>
+    <type>2097920</type>
+    <name>Cross-site scripting (reflected)</name>
+    <host ip="192.0.2.10">https://portal.example.test</host>
+    <path><![CDATA[/search?q=CANARY-query-value]]></path>
+    <location><![CDATA[/search [q parameter]]]></location>
+    <severity>High</severity>
+    <confidence>Firm</confidence>
+    <issueDetail><![CDATA[CANARY-issue-detail]]></issueDetail>
+  </issue>
+  <issue>
+    <serialNumber>9000000000000000003</serialNumber>
+    <type>5244416</type>
+    <name>Cookie without HttpOnly flag set</name>
+    <host ip="192.0.2.10">https://portal.example.test</host>
+    <path><![CDATA[/account]]></path>
+    <location><![CDATA[/account]]></location>
+    <severity>Information</severity>
+    <confidence>Tentative</confidence>
+  </issue>
+  <issue>
+    <serialNumber>9000000000000000004</serialNumber>
+    <type>7340288</type>
+    <name>TLS certificate</name>
+    <host ip="198.51.100.20">http://api.example.test:8080</host>
+    <path><![CDATA[/;jsessionid=CANARY-path-session]]></path>
+    <location><![CDATA[/]]></location>
+    <severity>Medium</severity>
+    <confidence>Certain</confidence>
+  </issue>
+  <issue>
+    <serialNumber>9000000000000000005</serialNumber>
+    <type>5245344</type>
+    <name>Strict transport security not enforced</name>
+    <host ip="192.0.2.10">https://portal.example.test</host>
+    <path><![CDATA[/admin]]></path>
+    <location><![CDATA[/admin]]></location>
+    <severity>Low</severity>
+    <confidence>Certain</confidence>
+  </issue>
+</issues>

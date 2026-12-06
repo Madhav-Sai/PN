@@ -12,10 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = {
     "nessus_v2": ROOT / "fixtures/nessus/v1",
     "greenbone_xml": ROOT / "fixtures/greenbone/v1",
+    "burp_xml": ROOT / "fixtures/burp/v1",
 }
 FILES = {
     "nessus_v2": "imports/nessus-scan.nessus",
     "greenbone_xml": "imports/greenbone-report.xml",
+    "burp_xml": "imports/burp-issues.xml",
+}
+ROOTS = {
+    "nessus_v2": "NessusClientData_v2",
+    "greenbone_xml": "report",
+    "burp_xml": "issues",
 }
 LIMITS = Limits(seconds=10)
 
@@ -225,7 +232,7 @@ def test_malformed_reports_are_rejected_without_echoing_input(parser, data, erro
     ],
 )
 def test_any_doctype_is_refused(parser, prefix):
-    root = "NessusClientData_v2" if parser == "nessus_v2" else "report"
+    root = ROOTS[parser]
     outcome = run(parser, f"{prefix}<{root}/>".encode())
     assert outcome.status is Status.INVALID_INPUT
     assert outcome.error == "forbidden_xml_construct"
@@ -233,7 +240,7 @@ def test_any_doctype_is_refused(parser, prefix):
 
 @pytest.mark.parametrize("parser", sorted(FIXTURES))
 def test_depth_and_text_are_bounded(parser):
-    root = "NessusClientData_v2" if parser == "nessus_v2" else "report"
+    root = ROOTS[parser]
     deep = f"<{root}>" + "<a>" * 40 + "</a>" * 40 + f"</{root}>"
     assert run(parser, deep.encode()).error == "too_deep"
     if parser == "nessus_v2":
@@ -241,6 +248,8 @@ def test_depth_and_text_are_bounded(parser):
             "<ReportItem port='1' protocol='tcp' severity='0' pluginID='1'>"
             f"<risk_factor>{'x' * 5000}</risk_factor></ReportItem>"
         )
+    elif parser == "burp_xml":
+        long = burp(burp_issue(name="x" * 5000))
     else:
         long = greenbone(
             gvm_result().replace("<name>n</name>", f"<name>{'x' * 5000}</name>")
@@ -385,3 +394,117 @@ def test_a_real_nmap_file_is_another_format_not_a_broken_one():
     hostile = b'<?xml version="1.0"?><!DOCTYPE nmaprun [<!ENTITY x "y">]><nmaprun/>'
     with pytest.raises(ParseError, match="forbidden_xml_construct"):
         greenbone_xml.parse(hostile)
+
+
+# --- M8-02 Burp Suite ----------------------------------------------------------
+
+BURP_DTD = (
+    "<!DOCTYPE issues [<!ELEMENT issues (issue*)>"
+    '<!ATTLIST issues burpVersion CDATA "">]>'
+)
+
+
+def burp_issue(
+    ip="192.0.2.1",
+    url="https://app.example.test",
+    kind="5245344",
+    severity="Low",
+    confidence="Certain",
+    name="Issue",
+    path="/",
+):
+    return (
+        f"<issue><type>{kind}</type><name>{name}</name>"
+        f'<host ip="{ip}">{url}</host><path>{path}</path>'
+        f"<severity>{severity}</severity><confidence>{confidence}</confidence></issue>"
+    )
+
+
+def burp(body: str, dtd: str = BURP_DTD, version: str = "2024.11.2") -> bytes:
+    return (
+        f'<?xml version="1.0"?>{dtd}<issues burpVersion="{version}">{body}</issues>'
+    ).encode()
+
+
+def test_burp_inline_declarations_are_read_but_entities_are_not():
+    assert run("burp_xml", burp(burp_issue())).status is Status.COMPLETED
+    for dtd in (
+        '<!DOCTYPE issues [<!ENTITY e SYSTEM "file:///etc/passwd">]>',
+        '<!DOCTYPE issues [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]>',
+        '<!DOCTYPE issues SYSTEM "http://127.0.0.1:9/x.dtd">',
+        '<!DOCTYPE issues [<!NOTATION n SYSTEM "x">]>',
+    ):
+        outcome = run("burp_xml", burp(burp_issue(), dtd=dtd))
+        assert outcome.status is Status.INVALID_INPUT, dtd
+        assert outcome.error == "forbidden_xml_construct", dtd
+
+
+def test_burp_keeps_the_endpoint_and_drops_query_and_session_values():
+    output = run(
+        "burp_xml",
+        burp(
+            burp_issue(url="http://app.example.test:8080", path="/a?token=s3cr3t")
+            + burp_issue(ip="192.0.2.2", path="/;jsessionid=s3cr3t", kind="1")
+        ),
+    ).output
+    by_asset = {item["asset"]: item for item in output["observations"]}
+    first = by_asset["192.0.2.1"]
+    assert (first["port"], first["service"]) == (8080, {"name": "http"})
+    assert first["attributes"]["path"] == "/a"
+    assert "path" not in by_asset["192.0.2.2"]["attributes"]
+    assert by_asset["192.0.2.2"]["port"] == 443
+    assert "s3cr3t" not in json.dumps(output)
+    assert output["hosts"][0]["hostnames"] == ["app.example.test"]
+
+
+def test_burp_issues_keep_their_source_serial_number():
+    output = run("burp_xml", fixture("burp_xml")).output
+    serials = sorted(o["attributes"]["source_issue_id"] for o in output["observations"])
+    assert serials == [f"900000000000000000{n}" for n in range(1, 6)]
+    bad = burp(burp_issue().replace("<type>", "<serialNumber>x1</serialNumber><type>"))
+    assert run("burp_xml", bad).error.startswith("invalid_serial_number")
+
+
+def test_burp_issue_without_an_ip_is_skipped_and_marks_the_import_incomplete():
+    output = run("burp_xml", burp(burp_issue() + burp_issue(ip=""))).output
+    assert output["complete"] is False
+    assert len(output["observations"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        (burp(burp_issue(ip="example.test")), "invalid_address"),
+        (burp(burp_issue(url="ftp://app.example.test")), "invalid_host_url"),
+        (burp(burp_issue(url="https://u:p@app.example.test")), "invalid_host_url"),
+        (burp(burp_issue(url="https://app.example.test:99999")), "invalid_host_url"),
+        (burp(burp_issue(kind="nope")), "invalid_issue_type"),
+        (burp(burp_issue(severity="Spooky")), "invalid_severity"),
+        (burp(burp_issue(confidence="Maybe")), "invalid_confidence"),
+        (burp("", version="nope"), "invalid_version"),
+        (b"<report/>", "not_burp_xml"),
+    ],
+)
+def test_malformed_burp_exports_are_rejected_without_echoing_input(data, error):
+    outcome = run("burp_xml", data)
+    assert outcome.status is Status.INVALID_INPUT, outcome
+    assert outcome.error.startswith(error), outcome.error
+    for fragment in ("nope", "example.test", "Spooky", "Maybe", "u:p"):
+        assert fragment not in outcome.error
+
+
+def test_a_burp_file_is_another_format_for_the_other_scanner_readers():
+    """Its inline DTD names the Burp root: the Nessus and Greenbone readers call it a
+    format mismatch (stays quarantined) without reading the subset."""
+    from apps.parser import greenbone_xml, nessus_xml
+    from apps.parser.errors import ParseError
+
+    data = fixture("burp_xml")
+    for module, code in (
+        (greenbone_xml, "not_greenbone_xml"),
+        (nessus_xml, "not_nessus_v2"),
+    ):
+        with pytest.raises(ParseError, match=f"^{code}"):
+            module.parse(data)
+    assert adapter_for("burp_xml", "application/xml").parser == "burp_xml"
+    assert "Not yet checked against a real" in adapter_for("burp_xml", "text/xml").notes

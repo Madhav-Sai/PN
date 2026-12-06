@@ -506,6 +506,7 @@ CSV is canonical. Update both via generation; record actual test evidence before
 - [ ] **M8-02 — Add Burp/ZAP export adapters**
   - Dependency: M8-01
   - Acceptance: Sanitized issues mapped with source IDs; no active requests.
+  - Status: In progress
 
 - [ ] **M8-03 — Add versioned OWASP web coverage**
   - Dependency: M8-02

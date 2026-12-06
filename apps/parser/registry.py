@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from apps.parser import (
+    burp_xml,
     greenbone_xml,
     nessus_xml,
     nmap_xml,
@@ -42,6 +43,7 @@ def _parsers() -> dict[str, Parser]:
             Parser("scanrunner_results_v1", "1", scanrunner.parse),
             Parser("nessus_v2", "1", nessus_xml.parse),
             Parser("greenbone_xml", "1", greenbone_xml.parse),
+            Parser("burp_xml", "1", burp_xml.parse),
         )
     }
 

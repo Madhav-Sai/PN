@@ -84,7 +84,11 @@ def dashboard_router(store: AuthStore, engine: Engine) -> APIRouter:
                                 .filter(MethodologyCheck.status != "not_applicable")
                                 .label("applicable"),
                                 func.count()
-                                .filter(MethodologyCheck.status.in_(("pass", "fail", "partial")))
+                                .filter(
+                                    MethodologyCheck.status.in_(
+                                        ("pass", "fail", "partial")
+                                    )
+                                )
                                 .label("assessed"),
                             )
                             .where(MethodologyCheck.engagement_id.in_(ids))

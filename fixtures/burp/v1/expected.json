@@ -1,0 +1,56 @@
+{
+  "format": "burp-xml",
+  "scanner_version": "2024.11.2",
+  "started_at": "2026-12-02T10:15:00Z",
+  "complete": true,
+  "hosts": [
+    {
+      "address": "192.0.2.10",
+      "hostnames": [
+        "portal.example.test"
+      ],
+      "mac": null,
+      "observed_at": "2026-12-02T10:15:00Z"
+    },
+    {
+      "address": "198.51.100.20",
+      "hostnames": [
+        "api.example.test"
+      ],
+      "mac": null,
+      "observed_at": "2026-12-02T10:15:00Z"
+    }
+  ],
+  "observations": [
+    {
+      "observation_id": "192.0.2.10-tcp-443-burp-2097920",
+      "state": "open",
+      "scanner_severity": "high",
+      "cves": []
+    },
+    {
+      "observation_id": "192.0.2.10-tcp-443-burp-5244416",
+      "state": "open",
+      "scanner_severity": "info",
+      "cves": []
+    },
+    {
+      "observation_id": "192.0.2.10-tcp-443-burp-5245344",
+      "state": "open",
+      "scanner_severity": "low",
+      "cves": []
+    },
+    {
+      "observation_id": "192.0.2.10-tcp-443-burp-5245344~2",
+      "state": "open",
+      "scanner_severity": "low",
+      "cves": []
+    },
+    {
+      "observation_id": "198.51.100.20-tcp-8080-burp-7340288",
+      "state": "open",
+      "scanner_severity": "medium",
+      "cves": []
+    }
+  ]
+}

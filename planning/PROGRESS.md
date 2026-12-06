@@ -3757,3 +3757,22 @@ The owner asked for a check of drawbacks, missing functions and the UI, and then
   - New integration tests: the importer list, the check-listing fields, and the document downloads.
   - Suites: `scripts/check.sh` 1166 passed, `scripts/check-db.sh -q` 240 passed, `scripts/check-web-ui.sh` 15 PASS.
 - **Environment note:** in this container, image builds cannot reach the package registry through the loopback proxy unless they use the host network. DEVIL has direct internet, so this does not apply there.
+
+
+## 2026-12-06 — Dashboard charts, inbox, templates, background imports and Burp import
+
+The owner asked to build the remaining improvements ("Build that too"). Everything below is synthetic-data tested; nothing touched a real client or network.
+
+- **Dashboard charts.** `GET /v1/dashboard` returns counts only: findings by status, confirmed findings by severity, and check coverage of the 20 newest open engagements. Each part is computed only for roles that may read it, under row security. The overview shows them as bar charts backed by plain tables, so screen readers read the numbers.
+- **In-app inbox.** `GET /v1/inbox` counts, per engagement, the decisions waiting on the member's role: action approvals, scope drafts, candidate findings, unapproved N/A checks, out-of-scope assets awaiting review and undecided deletion requests. It is computed per request and stores nothing. Engagement names appear only where the role may read engagements. The header shows a badge, except on pages the role cannot open, which still make no API calls. `/inbox` links each entry to the screen where it is decided. No email (see DECISIONS).
+- **Finding templates.** Migration `0079_finding_templates` stores title, category, summary and CWE only. Leads can read, add and delete them under forced row security. The API refuses wording with a secret (any redactor hit) or an IP address, because a template is reused across clients, and the refusal names the problem, not the text. The new-finding form can start from a template and save its wording as one. Applying a template only fills the form.
+- **Background imports.** `POST /v1/artifacts/{id}/imports/background` runs the same checks, records a `queued` attempt (migration `0080_queued_imports`) and returns 202. The parse runs after the response, with the member's tenant context and the role checked again. Every failure is recorded and the file stays quarantined. A queued attempt older than 30 minutes is shown as interrupted and can be retried; while one is fresh, both import endpoints refuse with `import_in_progress`. `GET .../imports/latest` reports progress. The evidence page imports files over 2 MB this way and follows the result.
+- **Burp Suite importer (M8-02, part).** See the M8-02 row in BACKLOG. ZAP is not built: it needs host-name assets, an owner decision recorded in DECISIONS.
+- **Search:** equal matches are now newest first. This also made the search test deterministic.
+- **Tests added:** integration tests for the dashboard, inbox, templates, background import and Burp import; parser tests for Burp, covering the DTD, CANARY strings, malformed input, missing IPs, source IDs and format mismatch; and browser steps for the charts, inbox, templates and background import.
+- **Suites at this head:**
+  - `scripts/check.sh`: 1189 passed;
+  - `scripts/check-db.sh -q`: 246 passed;
+  - `scripts/check-web-ui.sh`: 15 PASS.
+- **Not reviewed yet.** None of this has had an independent review. M8-02 is In progress, because the ZAP part waits on the owner.
+- **Next:** the DEVIL install (`planning/DEVIL-HANDOVER.md`). The database migrates to `0080_queued_imports` there.
