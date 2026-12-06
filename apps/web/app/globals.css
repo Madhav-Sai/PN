@@ -384,3 +384,17 @@ div.scope {
 .shell-search input[type="search"] {
   max-width: 12rem;
 }
+
+/* Dashboard charts: numbers are always printed; bars only repeat them. */
+.chart-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+.chart { margin: 0 0 1rem; }
+.chart figcaption { font-weight: 600; margin-bottom: 0.25rem; }
+.chart table { width: 100%; }
+.chart th { text-align: left; font-weight: normal; text-transform: capitalize; white-space: nowrap; }
+.chart-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chart-bar { width: 50%; }
+.chart .bar { display: block; height: 0.75rem; min-width: 2px; background: currentColor; opacity: 0.55; border-radius: 2px; }
+.chart .bar-critical { background: #8b0000; opacity: 1; }
+.chart .bar-high { background: #c0392b; opacity: 1; }
+.chart .bar-medium { background: #d68910; opacity: 1; }
+.chart .bar-low { background: #2e86c1; opacity: 1; }

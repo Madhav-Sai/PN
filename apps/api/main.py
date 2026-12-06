@@ -19,6 +19,7 @@ from apps.api.auth import PRIVATE_HEADERS, auth_router
 from apps.api.checks import checks_router
 from apps.api.config import require_valid
 from apps.api.correlation import CorrelationMiddleware
+from apps.api.dashboard import dashboard_router
 from apps.api.engagements import engagements_router
 from apps.api.findings import findings_router
 from apps.api.inventory import inventory_router
@@ -219,6 +220,7 @@ def create_app(
                 retention_router(auth_store, tenant_engine, oidc.settings.public_origin)
             )
             app.include_router(search_router(auth_store, tenant_engine))
+            app.include_router(dashboard_router(auth_store, tenant_engine))
     return app
 
 

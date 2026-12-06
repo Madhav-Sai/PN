@@ -14763,6 +14763,7 @@ def test_search_finds_only_what_the_caller_may_see(
         json=draft_body(asset_id, service_id, observation),
         headers=plain,
     )
+
     def mine(found):
         return [h for h in found if h["engagement_id"] == str(engagement)]
 
@@ -14789,3 +14790,37 @@ def test_search_finds_only_what_the_caller_may_see(
         assert (
             client.get("/v1/search", params={"q": "legacy"}, headers=own).json() == []
         )
+
+
+def test_dashboard_counts_follow_role_and_tenant(
+    upload_client, organizations, artifact_store
+):
+    client = upload_client
+    engagement, plain, asset_id, service_id, observation = finding_setup(
+        client, organizations, "dashboard-target"
+    )
+    client.post(
+        f"/v1/engagements/{engagement}/findings",
+        json=draft_body(asset_id, service_id, observation),
+        headers=plain,
+    )
+    body = client.get("/v1/dashboard", headers=plain)
+    assert body.status_code == 200
+    data = body.json()
+    assert data["findings_by_status"].get("candidate", 0) >= 1
+    row = next(e for e in data["engagements"] if e["engagement_id"] == str(engagement))
+    assert row["open_findings"] == 1 and row["confirmed_findings"] == 0
+    assert row["applicable_checks"] is not None
+    # Counts only: no finding text leaves through this endpoint.
+    assert "legacy" not in body.text.lower()
+    # A role without finding access sees no finding numbers.
+    with other_session(client, organizations, "analyst") as analyst:
+        seen = client.get("/v1/dashboard", headers=analyst).json()
+        assert seen["findings_by_status"] is None
+        assert all(e["open_findings"] is None for e in seen["engagements"])
+    # Another organization sees none of this one's engagements.
+    foreign_lead(organizations)
+    with other_session(client, organizations, "foreign-lead") as attacker:
+        own = {**attacker, "X-Organization-ID": str(organizations.unrelated)}
+        other = client.get("/v1/dashboard", headers=own).json()
+        assert str(engagement) not in {e["engagement_id"] for e in other["engagements"]}
