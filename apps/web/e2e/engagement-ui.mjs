@@ -92,6 +92,16 @@ try {
       if (request.method() === "POST") {
         posts.push({ path, body: request.postDataJSON?.() ?? null, headers: request.headers() });
       }
+      if (path === "/v1/dashboard") {
+        return json({
+          findings_by_status: { confirmed: 3, candidate: 2 },
+          confirmed_by_severity: { high: 2, critical: 1 },
+          engagements: [
+            { engagement_id: ACTIVE, name: "Active", status: "active", applicable_checks: 4,
+              assessed_checks: 1, open_findings: 2, confirmed_findings: 3 },
+          ],
+        });
+      }
       if (path === "/v1/engagements" && request.method() === "GET") {
         return json(Object.keys(state.engagements).map(listItem));
       }
@@ -128,6 +138,12 @@ try {
   let page = await newPage();
   await page.goto(`${BASE}/?org=${ORG}`);
   await page.getByRole("heading", { name: "Engagements" }).waitFor();
+  await page.getByTestId("chart-coverage").waitFor();
+  // Charts print their numbers; severity reads worst first whatever order the server sent.
+  const severity = await page.getByTestId("chart-severity").locator("th").allInnerTexts();
+  check(severity.join(",").toLowerCase() === "critical,high", `severity order: ${severity}`);
+  check((await page.getByTestId("chart-status").innerText()).toLowerCase().includes("candidate\t2"), "status counts missing");
+  check((await page.getByTestId("chart-coverage").innerText()).includes("1/4 (25%)"), "coverage share missing");
   const active = page.locator(`tr[data-engagement="${ACTIVE}"] [data-scope]`);
   const draft = page.locator(`tr[data-engagement="${DRAFT}"] [data-scope]`);
   for (const problem of await audit(page, "dashboard")) failures.push(problem);
