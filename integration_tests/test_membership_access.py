@@ -14760,14 +14760,20 @@ def test_search_finds_only_what_the_caller_may_see(
     )
     client.post(
         f"/v1/engagements/{engagement}/findings",
-        json=draft_body(asset_id, service_id, observation),
+        # A title of its own: other tests draft "legacy TLS" findings in this org.
+        json={
+            **draft_body(asset_id, service_id, observation),
+            "title": "Legacy TLS searchable-marker",
+        },
         headers=plain,
     )
 
     def mine(found):
         return [h for h in found if h["engagement_id"] == str(engagement)]
 
-    hits = client.get("/v1/search", params={"q": "legacy tls"}, headers=plain).json()
+    hits = client.get(
+        "/v1/search", params={"q": "searchable-marker"}, headers=plain
+    ).json()
     assert [h["kind"] for h in mine(hits)] == ["finding"]
     by_ip = client.get("/v1/search", params={"q": "192.0.2.10"}, headers=plain).json()
     assert {h["kind"] for h in mine(by_ip)} == {"asset"}
@@ -14781,7 +14787,9 @@ def test_search_finds_only_what_the_caller_may_see(
     assert client.get("/v1/search", params={"q": "x"}, headers=plain).status_code == 422
     # A role without finding or inventory access gets neither.
     with other_session(client, organizations, "analyst") as analyst:
-        seen = client.get("/v1/search", params={"q": "legacy tls"}, headers=analyst)
+        seen = client.get(
+            "/v1/search", params={"q": "searchable-marker"}, headers=analyst
+        )
         assert seen.status_code == 200 and seen.json() == []
     # Another organization sees nothing.
     foreign_lead(organizations)
@@ -14863,3 +14871,58 @@ def test_inbox_lists_only_decisions_the_role_can_make(
     with other_session(client, organizations, "foreign-lead") as attacker:
         own = {**attacker, "X-Organization-ID": str(organizations.unrelated)}
         assert mine(client.get("/v1/inbox", headers=own).json()) == {}
+
+
+def test_finding_templates_are_lead_only_wording_without_secrets(
+    upload_client, organizations, artifact_store
+):
+    client = upload_client
+    _, plain, *_ = finding_setup(client, organizations, "template-target")
+    body = {
+        "title": "Weak TLS configuration",
+        "category": "crypto_weakness",
+        "summary": "The service accepts legacy protocol versions and weak ciphers.",
+        "cwe": "CWE-326",
+    }
+    saved = client.post("/v1/finding-templates", json=body, headers=plain)
+    assert saved.status_code == 201, saved.text
+    template = saved.json()["id"]
+    listed = client.get("/v1/finding-templates", headers=plain).json()
+    assert template in {t["id"] for t in listed}
+    # Reused across clients: no secrets and no addresses, and the refusal does not
+    # repeat the text.
+    key = "AKIA" + "Q" * 16
+    secret = client.post(
+        "/v1/finding-templates",
+        json={**body, "summary": f"Found key {key} in config."},
+        headers=plain,
+    )
+    assert secret.status_code == 422
+    assert secret.json()["detail"]["code"] == "contains_secret"
+    assert key not in secret.text
+    address = client.post(
+        "/v1/finding-templates",
+        json={**body, "summary": "Host 192.0.2.10 accepts SSLv3."},
+        headers=plain,
+    )
+    assert address.json()["detail"]["code"] == "contains_address"
+    for role in ("analyst", "reviewer"):
+        with other_session(client, organizations, role) as other:
+            assert client.get("/v1/finding-templates", headers=other).status_code == 403
+    foreign_lead(organizations)
+    with other_session(client, organizations, "foreign-lead") as attacker:
+        own = {**attacker, "X-Organization-ID": str(organizations.unrelated)}
+        theirs = client.get("/v1/finding-templates", headers=own).json()
+        assert template not in {t["id"] for t in theirs}
+        assert (
+            client.delete(f"/v1/finding-templates/{template}", headers=own).status_code
+            == 404
+        )
+    assert (
+        client.delete(f"/v1/finding-templates/{template}", headers=plain).status_code
+        == 204
+    )
+    assert (
+        client.delete(f"/v1/finding-templates/{template}", headers=plain).status_code
+        == 404
+    )

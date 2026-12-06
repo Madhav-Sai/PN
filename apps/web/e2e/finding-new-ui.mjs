@@ -18,6 +18,7 @@ const CSRF = "c".repeat(43);
 const LEAD = ["read_organization", "read_engagement_draft", "read_findings", "draft_finding", "read_inventory", "read_artifact"];
 
 const failures = [];
+const savedTemplates = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 let created = null;
 
@@ -44,6 +45,18 @@ try {
     if (path === "/v1/me") return json({ id: "u1", display_name: "Lena Lead" });
     if (path === "/v1/organizations") return json([{ id: ORG, name: "Acme", role: "lead", permissions: LEAD }]);
     if (path === `/v1/engagements/${ENG}/findings` && request.method() === "GET") return json([]);
+    if (path === "/v1/finding-templates" && request.method() === "GET") {
+      return json([{ id: "t1", title: "Weak SSH ciphers", category: "encryption",
+        summary: "The SSH service offers CBC ciphers.", cwe: "CWE-326" }]);
+    }
+    if (path === "/v1/finding-templates") {
+      const sent = request.postDataJSON();
+      savedTemplates.push(sent);
+      if (/\d+\.\d+\.\d+\.\d+/.test(sent.summary)) {
+        return json({ detail: { detail: "template refused", code: "contains_address" } }, 422);
+      }
+      return json({ id: "t2", ...sent }, 201);
+    }
     if (path === `/v1/engagements/${ENG}/findings`) {
       created = { body: request.postDataJSON(), headers: request.headers() };
       return json({ id: MADE }, 201);
@@ -68,6 +81,17 @@ try {
   await page.getByRole("link", { name: "New finding" }).click();
   await page.getByRole("heading", { name: "New finding" }).waitFor();
   check((await page.getByTestId("draft-state").innerText()).includes("needing evidence"), "evidence state not shown");
+  // Templates fill the wording only, and saving one refuses client addresses.
+  await page.getByLabel("Start from a template (optional)").selectOption("t1");
+  check((await page.getByLabel("Title").inputValue()) === "Weak SSH ciphers", "template title not applied");
+  check((await page.getByLabel("CWE (optional, e.g. CWE-327)").inputValue()) === "CWE-326", "template CWE not applied");
+  await page.getByLabel("What was found, and why it matters").fill("Host 192.0.2.10 offers CBC ciphers.");
+  await page.getByRole("button", { name: "Save this wording as a template" }).click();
+  await page.getByTestId("template-note").getByText("cannot contain IP addresses").waitFor();
+  await page.getByLabel("What was found, and why it matters").fill("The SSH service offers CBC and SHA-1 MACs.");
+  await page.getByRole("button", { name: "Save this wording as a template" }).click();
+  await page.getByTestId("template-note").getByText('Saved "Weak SSH ciphers" as a template.').waitFor();
+  check(savedTemplates.length === 2 && savedTemplates[1].cwe === "CWE-326", "template body wrong");
   await page.getByLabel("Title").fill("Legacy TLS accepted on the gateway");
   await page.getByLabel("Category").selectOption("encryption");
   await page.getByLabel("What was found, and why it matters").fill("TLS 1.0 and 1.1 are accepted.");

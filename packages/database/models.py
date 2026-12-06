@@ -1887,3 +1887,33 @@ class PurgedObject(Base):
     )
     object_key: Mapped[str] = mapped_column(String(101), primary_key=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FindingTemplate(Base):
+    """Reusable wording for a finding, saved by a lead (0079). No evidence or assets."""
+
+    __tablename__ = "finding_templates"
+    __table_args__ = (
+        CheckConstraint("btrim(title) <> ''", name="ck_finding_template_title"),
+        CheckConstraint("btrim(summary) <> ''", name="ck_finding_template_summary"),
+        CheckConstraint(
+            "category ~ '^[a-z_]{3,40}$'", name="ck_finding_template_category"
+        ),
+        CheckConstraint(
+            "cwe IS NULL OR cwe ~ '^CWE-[0-9]{1,5}$'", name="ck_finding_template_cwe"
+        ),
+        Index("ix_sentinel_finding_templates_org_title", "org_id", "title"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    org_id: Mapped[OrganizationUUID] = mapped_column(
+        Uuid(), ForeignKey("sentinel.organizations.id")
+    )
+    title: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(40))
+    summary: Mapped[str] = mapped_column(String(4000))
+    cwe: Mapped[str | None] = mapped_column(String(16))
+    created_by: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("sentinel.users.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
