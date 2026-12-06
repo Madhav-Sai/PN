@@ -47,7 +47,6 @@ from packages.database.downloads import (
 from packages.database.imports import (
     ImportRejected,
     ParseRunner,
-    import_in_progress,
     prepare_import,
     record_attempt,
     record_import,
@@ -563,8 +562,6 @@ def artifacts_router(
             Permission.IMPORT_ARTIFACT,
             csrf_origin=origin,
         ) as (connection, _, principal):
-            if import_in_progress(connection, artifact_id, QUEUED_FOR):
-                raise ImportRejected("import_in_progress")
             artifact, adapter, data = prepare_import(
                 connection, objects, artifact_id, name
             )
@@ -644,7 +641,9 @@ def artifacts_router(
     ) -> dict[str, str]:
         """For large files: check and queue now, parse after the response. The outcome
         appears as the artifact's last import; a queued import that never finishes is
-        reported as interrupted, and the file stays quarantined for another try."""
+        reported as interrupted, and the file stays quarantined for another try.
+        Nothing locks the file meanwhile: if two imports race, record_import's row
+        lock lets one win and the other's refusal is not recorded over it."""
         response.headers.update(PRIVATE_HEADERS)
 
         def run() -> tuple[Any, Any, bytes, UserId]:
@@ -669,20 +668,31 @@ def artifacts_router(
                 parse_and_record(access, artifact, adapter, data, actor)
             except ParseJobError:
                 pass  # Already recorded as unavailable.
+            except ImportRejected as rejected:
+                # Another import of this file finished first (the artifact row lock
+                # in record_import lets only one win): its outcome is the record.
+                if rejected.reason != "artifact_accepted":
+                    record_failure(rejected.reason)
             except Exception as failure:  # noqa: BLE001 - recorded, never raised.
-                reason = getattr(failure, "reason", type(failure).__name__)
-                try:
-                    with background_access(actor, org_id)() as connection:
-                        record_attempt(
-                            connection,
-                            artifact=artifact,
-                            adapter=adapter,
-                            outcome="failed",
-                            actor=actor,
-                            detail=str(reason),
-                        )
-                except Exception:  # noqa: BLE001
-                    pass  # Left queued; reported as interrupted later.
+                record_failure(getattr(failure, "reason", type(failure).__name__))
+
+        def record_failure(reason: str) -> None:
+            """Recorded in the member's tenant context without the role check, so a
+            member whose role changed mid-parse still closes their queued attempt.
+            If even that is refused, the attempt stays queued and is shown as
+            interrupted later; it never blocks another import."""
+            try:
+                with tenant_transaction(engine, actor, org_id) as (connection, _):
+                    record_attempt(
+                        connection,
+                        artifact=artifact,
+                        adapter=adapter,
+                        outcome="failed",
+                        actor=actor,
+                        detail=str(reason),
+                    )
+            except Exception:  # noqa: BLE001
+                pass
 
         tasks.add_task(finish)
         return {"status": "queued", "artifact_id": str(artifact.id)}

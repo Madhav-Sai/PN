@@ -14878,6 +14878,20 @@ def test_inbox_lists_only_decisions_the_role_can_make(
     with other_session(client, organizations, "foreign-lead") as attacker:
         own = {**attacker, "X-Organization-ID": str(organizations.unrelated)}
         assert mine(client.get("/v1/inbox", headers=own).json()) == {}
+    # The lead's own approval request is not theirs to decide.
+    request_export(organizations, engagement, "inbox-own-approval")
+    assert "approval" not in mine(client.get("/v1/inbox", headers=plain).json())
+    # A closed engagement leaves every role's inbox, the reviewer's included,
+    # though reviewers cannot read engagement rows (review 2026-12-06).
+    closed = client.post(
+        f"/v1/engagements/{engagement}/close",
+        json={"reason": "Synthetic engagement finished"},
+        headers=plain,
+    )
+    assert closed.status_code == 200, closed.text
+    with other_session(client, organizations, "reviewer") as reviewer:
+        assert mine(client.get("/v1/inbox", headers=reviewer).json()) == {}
+    assert mine(client.get("/v1/inbox", headers=plain).json()) == {}
 
 
 def test_finding_templates_are_lead_only_wording_without_secrets(
@@ -14959,7 +14973,8 @@ def test_background_import_queues_then_records_the_outcome(
     assets, _, _ = inventory(organizations, engagement)
     assert len(assets) == 4
 
-    # While a background import is queued, neither kind of import starts another.
+    # A queued attempt left behind (the server stopped mid-parse) reads as queued,
+    # and never blocks importing the file again (review 2026-12-06).
     second = uploaded(
         client, headers, engagement, NMAP_FIXTURE + b"\n", "application/xml"
     )
@@ -14973,18 +14988,18 @@ def test_background_import_queues_then_records_the_outcome(
             outcome="queued",
             actor=organizations.people["lead"],
         )
-    for path in ("imports", "imports/background"):
-        busy = client.post(
-            f"/v1/artifacts/{second}/{path}", json={"adapter": "nmap_xml"}, headers=sent
-        )
-        assert busy.status_code == 409
-        assert busy.json()["detail"]["code"] == "import_in_progress"
-    listed = client.get(f"/v1/engagements/{engagement}/artifacts", headers=sent).json()
-    row = next(item for item in listed if item["id"] == second)
-    assert row["state"] == "quarantined" and row["last_import"]["outcome"] == "queued"
     latest = client.get(f"/v1/artifacts/{second}/imports/latest", headers=sent).json()
     assert latest["state"] == "quarantined"
     assert latest["last_import"]["outcome"] == "queued"
+    again = client.post(
+        f"/v1/artifacts/{second}/imports/background",
+        json={"adapter": "nmap_xml"},
+        headers=sent,
+    )
+    assert again.status_code == 202, again.text
+    latest = client.get(f"/v1/artifacts/{second}/imports/latest", headers=sent).json()
+    assert latest["state"] == "accepted"
+    assert latest["last_import"]["outcome"] == "completed"
     done = client.get(f"/v1/artifacts/{artifact}/imports/latest", headers=sent).json()
     assert done["state"] == "accepted"
     assert done["last_import"]["outcome"] == "completed"
@@ -15018,3 +15033,12 @@ def test_burp_import_records_issues_without_request_content(
         assert set(assets) == {"192.0.2.10", "198.51.100.20"}
         stored = repr([row.attributes for row in observations])
         assert "CANARY" not in stored and "burp" in stored
+        # Sent first to every other XML importer, a Burp file stays quarantined
+        # (another tool's format), and Burp then imports it (review 2026-12-06).
+        again = uploaded(client, headers, engagement, BURP_FIXTURE + b"\n", "text/xml")
+        for name in ("nmap_xml", "greenbone_xml", "nessus_v2"):
+            tried = run_import(client, headers, again, name)
+            assert tried.status_code == 200, tried.text
+            assert tried.json()["state"] == "quarantined", name
+        final = run_import(client, headers, again, "burp_xml")
+        assert final.json()["state"] == "accepted", final.text

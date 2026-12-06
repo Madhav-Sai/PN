@@ -1,8 +1,9 @@
 """Parser for Burp Suite issue exports (XML "Report selected issues"), M8-02.
 
-Reads, per issue, only: Burp's serial number (the source issue ID), the host (its IP and URL, which give the endpoint and a
-hostname), the issue type and name, severity, confidence and the path without its
-query string. Request and response bodies, backgrounds, details and remediation
+Reads, per issue, only: Burp's serial number (the source issue ID), the host (its
+IP and URL, which give the endpoint and a hostname), the issue type and name,
+severity, confidence and the path when it is an ordinary route (see `_path`).
+Request and response bodies, backgrounds, details and remediation
 are never read, so captured credentials, cookies and tokens cannot reach the
 inventory. An issue whose host has no IP address cannot be placed on an asset: it
 is skipped and the import is marked incomplete, never guessed.
@@ -11,9 +12,10 @@ Exports carry an inline DTD of element and attribute declarations; the reader
 accepts that for this root only and still refuses entities and external DTDs.
 """
 
+import re
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from apps.parser import safe_xml
 from apps.parser.safe_xml import fail
@@ -40,6 +42,20 @@ SEVERITIES = {
 CONFIDENCES = frozenset({"certain", "firm", "tentative"})
 SCHEMES = {"http": 80, "https": 443}
 VERSION_CHARACTERS = frozenset("0123456789.")
+ROUTE_SEGMENT = re.compile(r"[A-Za-z0-9._~-]{1,32}")
+SENSITIVE_WORDS = (
+    "pass",
+    "pwd",
+    "token",
+    "secret",
+    "apikey",
+    "api_key",
+    "api-key",
+    "session",
+    "jwt",
+    "bearer",
+    "credential",
+)
 
 
 class Collector(safe_xml.Reader):
@@ -124,12 +140,33 @@ def _endpoint(url: str | None, where: str) -> tuple[int, str, str | None]:
 
 
 def _path(value: str | None) -> str | None:
-    """The path without query or fragment; dropped if it still looks like data."""
+    """The route only, or nothing. A path can carry secrets in its segments (reset
+    tokens, keys, passwords), and this isolated parser cannot run the redactor, so
+    it keeps a path only when every segment is a short, ordinary route word. Anything
+    else drops the whole path: losing context is safer than storing a credential."""
     if not value:
         return None
-    path = value.split("?", 1)[0].split("#", 1)[0]
-    if any(mark in path for mark in ("=", ";", "@")):
+    path = unquote(value.split("?", 1)[0].split("#", 1)[0])
+    if not path.startswith("/") or len(path) > 200:
         return None
+    for segment in path.split("/")[1:]:
+        if segment == "":
+            continue
+        if not ROUTE_SEGMENT.fullmatch(segment):
+            return None
+        lowered = segment.lower()
+        if any(word in lowered for word in SENSITIVE_WORDS):
+            return None
+        # Long segments, or shorter runs mixing letters and digits, look like an
+        # ID, key or token (AWS key IDs are 20 characters, JWTs far longer).
+        if len(segment) >= 20:
+            return None
+        if (
+            len(segment) >= 16
+            and any(c.isdigit() for c in segment)
+            and any(c.isalpha() for c in segment)
+        ):
+            return None
     return text(path)
 
 

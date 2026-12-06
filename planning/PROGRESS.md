@@ -3776,3 +3776,29 @@ The owner asked to build the remaining improvements ("Build that too"). Everythi
   - `scripts/check-web-ui.sh`: 15 PASS.
 - **Not reviewed yet.** None of this has had an independent review. M8-02 is In progress, because the ZAP part waits on the owner.
 - **Next:** the DEVIL install (`planning/DEVIL-HANDOVER.md`). The database migrates to `0080_queued_imports` there.
+
+
+## 2026-12-06 — Review of the batch: changes requested, all seven findings fixed
+
+The independent reviewer reproduced every suite at `eae15d4`. It confirmed that the XML hardening holds against every hostile DTD shape it tried, and that request and response text never reaches the inventory. It requested changes for M8-02 and found six more issues across the batch. Each was fixed and tested:
+
+1. **Major. A Burp file sent to the Nmap importer was rejected for good**, so it could never be imported with the right adapter.
+   - Fix: the Nmap reader now calls Burp's inline-DTD root a format mismatch, and any other DOCTYPE with a subset is still refused.
+   - Tests: the Burp file goes through every XML importer, in the parser tests and over the API.
+2. **Medium. Secrets in URL path segments were stored.**
+   - Fix: Burp now keeps a path only when every segment is a short, ordinary route word (decoded first, no long or mixed tokens, no words such as pass, token or session). Otherwise the whole path is left out.
+3. **Minor. A stuck queued import blocked new imports for 30 minutes.** The lock is removed: the row lock in `record_import` lets only one import win. A failure is now recorded without the role check, so a member whose role changed mid-parse still closes their queued attempt.
+4. **Minor. Racing background imports recorded the loser's failure** over the winner's result. A refusal because the file was already accepted is no longer recorded.
+5. **Minor. Template checks missed some identifiers and refused ordinary text.**
+   - Addresses are now checked with `ipaddress`, so compressed IPv6 is caught and times such as 12:30:45 are not refused.
+   - Email addresses, domain accounts and host names are refused. Well-known reference sites (OWASP, MITRE, NIST and others) are allowed.
+   - The form asks people to leave out client names, which cannot be told apart from ordinary words.
+6. **Minor. The inbox counted closed engagements for non-leads**, and members' own approval requests. Migration `0081_closed_engagements` adds `closed_engagement_ids()`, which is SECURITY DEFINER and returns only IDs, only to members of the tenant. Requesters no longer see their own approvals as decisions.
+7. **Minor. The evidence page kept polling** after the user left. Polling now stops when the page closes, and the page says when 30 minutes have passed.
+
+Suites:
+- `scripts/check.sh`: 1214 passed;
+- `scripts/check-db.sh -q`: 246 passed;
+- `scripts/check-web-ui.sh`: 15 PASS.
+
+Awaiting re-review. M8-02 stays In progress, because ZAP waits on the owner.

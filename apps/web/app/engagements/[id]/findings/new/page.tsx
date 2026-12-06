@@ -35,6 +35,8 @@ const TEMPLATE_REFUSALS: Record<string, string> = {
     "Not saved: the wording contains something that looks like a secret.",
   contains_address:
     "Not saved: templates are reused across clients, so they cannot contain IP addresses.",
+  contains_identifier:
+    "Not saved: templates are reused across clients, so they cannot contain host names, email addresses or accounts.",
 };
 type Instance = { asset: AssetSummary; services: Service[]; serviceId: string };
 type Cited = {
@@ -296,7 +298,11 @@ export default function NewFindingPage() {
             onClick={saveTemplate}
           >
             Save this wording as a template
-          </button>
+          </button>{" "}
+          <span className="hint">
+            Templates are shared across clients: leave out client names and
+            systems.
+          </span>
         </p>
         {templateNote && (
           <p role="status" data-testid="template-note">

@@ -6,6 +6,7 @@ the refusal names the kind of problem, never the matched text. Applying a templa
 only fills the draft form in the browser; nothing here creates a finding.
 """
 
+import ipaddress
 import re
 from datetime import datetime
 from typing import Annotated
@@ -26,9 +27,71 @@ from packages.domain.permissions import Permission
 from packages.domain.redaction import redact_text
 
 LIMIT = 500
-IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-IPV6 = re.compile(
-    r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{0,4}(?![0-9a-f:])"
+# Candidate address tokens: checked with ipaddress, so compressed IPv6 (fe80::1) is
+# caught and times or ratios (12:30:45, 1:2:3) are not.
+ADDRESS_TOKEN = re.compile(r"[0-9A-Fa-f.:]*[.:][0-9A-Fa-f.:]*")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+ACCOUNT = re.compile(r"\b[A-Za-z0-9][A-Za-z0-9_-]{0,30}\\[A-Za-z0-9._$-]{1,64}")
+HOST = re.compile(r"\b(?:[A-Za-z0-9-]{1,63}\.)+([A-Za-z]{2,24})\b")
+# Public references a finding may cite (any subdomain of these).
+REFERENCE_DOMAINS = frozenset(
+    {
+        "owasp.org",
+        "mitre.org",
+        "nist.gov",
+        "cve.org",
+        "cisa.gov",
+        "first.org",
+        "microsoft.com",
+        "portswigger.net",
+        "ietf.org",
+        "rfc-editor.org",
+        "w3.org",
+        "mozilla.org",
+        "cisecurity.org",
+        "sans.org",
+    }
+)
+# A two-label name counts as a host only with a common top-level or internal suffix,
+# so file names such as config.php or web.xml are not refused.
+HOST_SUFFIXES = frozenset(
+    {
+        "com",
+        "net",
+        "org",
+        "io",
+        "co",
+        "uk",
+        "in",
+        "ae",
+        "de",
+        "fr",
+        "au",
+        "ca",
+        "us",
+        "eu",
+        "info",
+        "biz",
+        "gov",
+        "edu",
+        "mil",
+        "int",
+        "local",
+        "lan",
+        "corp",
+        "internal",
+        "intranet",
+        "home",
+        "test",
+        "example",
+        "invalid",
+        "localhost",
+        "tech",
+        "cloud",
+        "app",
+        "dev",
+        "ai",
+    }
 )
 
 
@@ -54,14 +117,44 @@ class TemplateOut(BaseModel):
     created_at: datetime
 
 
+def _has_address(text: str) -> bool:
+    for token in ADDRESS_TOKEN.findall(text):
+        candidate = token.rstrip(".:").lstrip(".")
+        try:
+            ipaddress.ip_address(candidate)
+        except ValueError:
+            # Zero-padded IPv4 (010.000.000.001) is still an address.
+            parts = candidate.split(".")
+            if len(parts) == 4 and all(p.isdigit() and int(p) < 256 for p in parts):
+                return True
+            continue
+        return True
+    return False
+
+
+def _has_identifier(text: str) -> bool:
+    if EMAIL.search(text) or ACCOUNT.search(text):
+        return True
+    for match in HOST.finditer(text):
+        labels = match.group(0).lower().split(".")
+        if ".".join(labels[-2:]) in REFERENCE_DOMAINS:
+            continue  # A public reference, not a client system.
+        if len(labels) >= 3 or labels[-1] in HOST_SUFFIXES:
+            return True
+    return False
+
+
 def template_problem(body: TemplateBody) -> str | None:
-    """Why this text cannot be a template, or None."""
+    """Why this text cannot be a template, or None. Client names cannot be told
+    from ordinary words, so the form asks people to leave them out."""
     text = f"{body.title}\n{body.summary}"
     result = redact_text(text)
     if result.text is None or result.hits:
         return "contains_secret"
-    if IPV4.search(text) or IPV6.search(text):
+    if _has_address(text):
         return "contains_address"
+    if _has_identifier(text):
+        return "contains_identifier"
     return None
 
 

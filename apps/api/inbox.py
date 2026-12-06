@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, Engine
 
 from apps.api.access import organization_access
@@ -48,12 +48,15 @@ def _per_engagement(
 ) -> list[InboxItem]:
     # Only leads may read engagement rows, so the name is joined where visible and
     # left empty otherwise; the count never depends on it. Closed engagements drop
-    # out where the role can see them.
+    # out for every role through closed_engagement_ids() (0081).
+    closed = select(
+        func.sentinel.closed_engagement_ids().column_valued("closed_engagement")
+    )
     rows = connection.execute(
         select(model.engagement_id, Engagement.name, func.count())
         .select_from(model)
         .outerjoin(Engagement, Engagement.id == model.engagement_id)
-        .where(or_(Engagement.id.is_(None), Engagement.status != "closed"), *conditions)
+        .where(model.engagement_id.not_in(closed), *conditions)
         .group_by(model.engagement_id, Engagement.name)
         .order_by(Engagement.name, model.engagement_id)
     )
@@ -71,7 +74,7 @@ def inbox_router(store: AuthStore, engine: Engine) -> APIRouter:
         response.headers.update(PRIVATE_HEADERS)
         with organization_access(
             request, store, engine, org_id, Permission.READ_ORGANIZATION
-        ) as (connection, access, _):
+        ) as (connection, access, principal):
             role = access.role
             items: list[InboxItem] = []
             if permits(role, Permission.DECIDE_APPROVAL):
@@ -81,6 +84,8 @@ def inbox_router(store: AuthStore, engine: Engine) -> APIRouter:
                     Approval,
                     Approval.status == "pending",
                     Approval.expires_at > datetime.now(UTC),
+                    # A requester cannot decide their own request.
+                    Approval.requested_by != principal.id,
                 )
             if permits(role, Permission.DECIDE_SCOPE):
                 items += _per_engagement(

@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import { ApiError, api, uploadArtifact } from "../../../lib/api";
 import { can, useSession } from "../../../lib/session";
@@ -344,6 +351,14 @@ function ImportControl({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const field = useId();
+  // Polling stops when the row or page goes away (review 2026-12-06).
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   if (choices.length === 0)
     return <span className="hint">No importer accepts this file type.</span>;
   async function run() {
@@ -361,6 +376,7 @@ function ImportControl({
         );
         for (let attempt = 0; attempt < POLLS; attempt++) {
           await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+          if (!mounted.current) return;
           const latest = await api<LatestImport>(
             `/v1/artifacts/${item.id}/imports/latest`,
             org,
@@ -376,6 +392,9 @@ function ImportControl({
             return;
           }
         }
+        setMessage(
+          "Still not finished after 30 minutes. Reload the page later to see the result; if it shows as interrupted, import it again.",
+        );
         return;
       }
       const result = await api<ImportResult>(
@@ -389,16 +408,12 @@ function ImportControl({
       setMessage(importSummary(result));
       onDone(result.state, importSummary(result));
     } catch (failure) {
-      const code = failure instanceof ApiError ? failure.code : null;
+      if (!mounted.current) return;
       setMessage(
-        code === "import_in_progress"
-          ? "This file is already being imported in the background."
-          : failure instanceof ApiError
-            ? failure.message
-            : "The import failed",
+        failure instanceof ApiError ? failure.message : "The import failed",
       );
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
   return (

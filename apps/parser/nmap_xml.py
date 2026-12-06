@@ -15,6 +15,7 @@ from typing import Any
 from xml.parsers import expat
 
 from apps.parser.errors import ParseError
+from apps.parser.safe_xml import INLINE_DTD_ROOTS
 
 FORMAT = "nmap-xml"
 MAX_DEPTH = 32
@@ -178,7 +179,13 @@ def _no_external(*_: object) -> int:
 
 
 def _doctype(name: str, sysid: str | None, pubid: str | None, internal: int) -> None:
-    if name != "nmaprun" or sysid is not None or pubid is not None or internal:
+    local = sysid is None and pubid is None
+    # Another supported format (Burp's inline DTD on `issues`): a format mismatch,
+    # so the evidence stays quarantined for the right adapter. This runs before
+    # the subset is read, so it is never parsed (review 2026-12-06).
+    if local and name != "nmaprun" and name in INLINE_DTD_ROOTS:
+        raise _fail("not_nmap_xml")
+    if name != "nmaprun" or not local or internal:
         raise _fail("forbidden_xml_construct")
 
 

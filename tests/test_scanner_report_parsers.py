@@ -500,11 +500,46 @@ def test_a_burp_file_is_another_format_for_the_other_scanner_readers():
     from apps.parser.errors import ParseError
 
     data = fixture("burp_xml")
+    from apps.parser import nmap_xml
+
+    # Every other XML reader, Nmap included (review 2026-12-06: Nmap rejected it,
+    # so the file could never be imported with the right adapter).
     for module, code in (
         (greenbone_xml, "not_greenbone_xml"),
         (nessus_xml, "not_nessus_v2"),
+        (nmap_xml, "not_nmap_xml"),
     ):
         with pytest.raises(ParseError, match=f"^{code}"):
             module.parse(data)
+    # Nmap still refuses any other DOCTYPE with a subset outright.
+    with pytest.raises(ParseError, match="^forbidden_xml_construct"):
+        nmap_xml.parse(b'<!DOCTYPE x [<!ENTITY e "x">]><x/>')
     assert adapter_for("burp_xml", "application/xml").parser == "burp_xml"
     assert "Not yet checked against a real" in adapter_for("burp_xml", "text/xml").notes
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/reset/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+        "/files/AKIA" + "Q" * 16,
+        "/files/AKIA1234567890ABCDEF",
+        "/login/password/Winter2026!",
+        "/a%3Fsession%3Dabc",
+        "/api/token/abc",
+        "/x/550e8400-e29b-41d4-a716-446655440000",
+        "/user/jdoe@client.example",
+    ],
+)
+def test_burp_paths_that_may_carry_secrets_are_dropped(path):
+    output = run("burp_xml", burp(burp_issue(path=path))).output
+    assert "path" not in output["observations"][0]["attributes"]
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [("/login", "/login"), ("/api/v1/users", "/api/v1/users"), ("/a?b=c", "/a")],
+)
+def test_burp_ordinary_routes_are_kept(path, kept):
+    output = run("burp_xml", burp(burp_issue(path=path))).output
+    assert output["observations"][0]["attributes"]["path"] == kept
