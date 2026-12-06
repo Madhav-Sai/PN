@@ -14892,6 +14892,12 @@ def test_inbox_lists_only_decisions_the_role_can_make(
     with other_session(client, organizations, "reviewer") as reviewer:
         assert mine(client.get("/v1/inbox", headers=reviewer).json()) == {}
     assert mine(client.get("/v1/inbox", headers=plain).json()) == {}
+    # The ID list is for staff with an inbox: the client role learns nothing.
+    query = text("SELECT * FROM sentinel.closed_engagement_ids()")
+    with as_member(organizations, "reviewer") as (connection, _):
+        assert engagement in set(connection.execute(query).scalars())
+    with as_member(organizations, "client") as (connection, _):
+        assert list(connection.execute(query).scalars()) == []
 
 
 def test_finding_templates_are_lead_only_wording_without_secrets(

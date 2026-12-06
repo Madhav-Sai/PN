@@ -529,6 +529,9 @@ def test_a_burp_file_is_another_format_for_the_other_scanner_readers():
         "/api/token/abc",
         "/x/550e8400-e29b-41d4-a716-446655440000",
         "/user/jdoe@client.example",
+        "/pay/4111111111111111",
+        "/emp/123-45-6789",
+        "/login/%70asscode",
     ],
 )
 def test_burp_paths_that_may_carry_secrets_are_dropped(path):
@@ -538,7 +541,13 @@ def test_burp_paths_that_may_carry_secrets_are_dropped(path):
 
 @pytest.mark.parametrize(
     ("path", "kept"),
-    [("/login", "/login"), ("/api/v1/users", "/api/v1/users"), ("/a?b=c", "/a")],
+    [
+        ("/login", "/login"),
+        ("/api/v1/users", "/api/v1/users"),
+        ("/a?b=c", "/a"),
+        # Percent-encoding is decoded before the checks: kept only once decoded.
+        ("/docs%2Dv2", "/docs-v2"),
+    ],
 )
 def test_burp_ordinary_routes_are_kept(path, kept):
     output = run("burp_xml", burp(burp_issue(path=path))).output

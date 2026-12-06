@@ -3802,3 +3802,21 @@ Suites:
 - `scripts/check-web-ui.sh`: 15 PASS.
 
 Awaiting re-review. M8-02 stays In progress, because ZAP waits on the owner.
+
+
+## 2026-12-06 — Re-review accepted; notes applied
+
+The re-review at `0dc9e58` accepted all seven fixes. For M8-02 (the Burp part) the verdict was Accept with notes. The reviewer reproduced each original failure and confirmed it fixed. It also probed `closed_engagement_ids()`: it returns nothing to another tenant, to a spoofed tenant setting or without context.
+
+Notes applied:
+- **Burp paths:** digit runs of 12 or more, such as card numbers, and SSN-shaped segments are now dropped.
+- **Decoding test:** a new test changes outcome only if percent-decoding runs, and removing the decoding was checked to fail it.
+- **Migration 0081:** it now leaves out the client role, which has no inbox. A test covers this.
+- **Residual risk, documented:** a short password-like word or a user name in a URL path can still be kept. Imported paths must be treated as client data.
+
+Suites:
+- `scripts/check.sh`: 1218 passed;
+- `scripts/check-db.sh -q`: 246 passed;
+- `scripts/check-web-ui.sh`: 15 PASS.
+
+M8-02 stays In progress, because ZAP waits on the owner. With the batch reviewed, main is fast-forwarded to this branch, as the owner asked.

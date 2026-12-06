@@ -2,8 +2,8 @@
 
 Only leads may read engagement rows, so the inbox could not leave out work in
 closed engagements for reviewers and owners. This function returns the IDs of the
-caller's organization's closed engagements, and only to a member of that
-organization: no names, no other columns, nothing from another tenant.
+caller's organization's closed engagements, and only to a staff member of that
+organization (not the client role, which has no inbox): no names, no other columns, nothing from another tenant.
 """
 
 from alembic import op
@@ -26,6 +26,7 @@ def upgrade() -> None:
               AND EXISTS (
                   SELECT 1 FROM sentinel.memberships AS membership
                   WHERE membership.org_id = {TENANT} AND membership.user_id = {ACTOR}
+                    AND membership.role <> 'client'
               )
         $$
     """)

@@ -42,6 +42,7 @@ SEVERITIES = {
 CONFIDENCES = frozenset({"certain", "firm", "tentative"})
 SCHEMES = {"http": 80, "https": 443}
 VERSION_CHARACTERS = frozenset("0123456789.")
+SSN = re.compile(r"\d{3}-\d{2}-\d{4}")
 ROUTE_SEGMENT = re.compile(r"[A-Za-z0-9._~-]{1,32}")
 SENSITIVE_WORDS = (
     "pass",
@@ -156,6 +157,11 @@ def _path(value: str | None) -> str | None:
             return None
         lowered = segment.lower()
         if any(word in lowered for word in SENSITIVE_WORDS):
+            return None
+        # Long digit runs (card or account numbers) and SSN-shaped numbers are
+        # personal data, not routes (re-review 2026-12-06).
+        digits = segment.replace("-", "")
+        if digits.isdigit() and (len(digits) >= 12 or SSN.fullmatch(segment)):
             return None
         # Long segments, or shorter runs mixing letters and digits, look like an
         # ID, key or token (AWS key IDs are 20 characters, JWTs far longer).
